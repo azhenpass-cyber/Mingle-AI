@@ -25,6 +25,7 @@ import { SmoothImage } from './SmoothImage.jsx';
 import { ImageStudio } from './ImageStudio.jsx';
 import { confirmDialog } from './confirm.js';
 import { normalizeProviderBaseUrl } from './providerUrl.js';
+import { normalizeImageRule } from './imageRule.js';
 import { getDiagnostics, recordDiagnostic } from './diagnostics.js';
 import { extractChatOptions } from './chatOptions.js';
 import { extractChapterInfo, hasCompleteZw, stripIncompleteAuxTail, stripOldPartialAfterLastZw, unclosedAuxTag } from './chatMeta.js';
@@ -360,6 +361,7 @@ export default function App() {
         : DEFAULT_QUICK_PROMPTS.slice();
       next.settings.imagePromptConfirm = next.settings.imagePromptConfirm === true;
       next.settings.imagePromptMode = normalizeImagePromptMode(next.settings.imagePromptMode);
+      next.settings.imageRule = normalizeImageRule(next.settings.imageRule);
       next.settings.imageUpscaleEnabled = next.settings.imageUpscaleEnabled !== false;
       next.settings.worldbookScanDepth = Math.min(50, Math.max(1, Math.round(Number(next.settings.worldbookScanDepth) || 6)));
       next.settings.worldbookRecursive = next.settings.worldbookRecursive === true;
@@ -2141,6 +2143,7 @@ export default function App() {
           appearances: collectCharacterAppearances(stNow.worldBooks),
           promptMode: normalizeImagePromptMode(stNow.settings.imagePromptMode),
           realism: isRealisticWorkflow(stNow.workflows.find((item) => item.id === stNow.settings.activeWorkflowId) || null),
+          rule: normalizeImageRule(stNow.settings.imageRule),
         }
       : null;
     const shortCount = Math.min(200, Math.max(4, Number(stNow.settings.shortMemoryCount) || 50));
@@ -2534,6 +2537,7 @@ export default function App() {
           promptMode: normalizeImagePromptMode(stNow.settings.imagePromptMode),
           realism: isRealisticWorkflow(fillWorkflow),
           styleExamples: [...existingBlocks, ...validBlocks].map((block) => block.prompt).filter(Boolean),
+          rule: normalizeImageRule(stNow.settings.imageRule),
         })
           + (existingSummary ? `\n- 已生成的图片（不要重复标题和画面）：${existingSummary}。` : '')
           + '\n- 每个代码块必须有非空 title 和完整剧情 prompt（场景+动作/互动+景别），不要大头照/证件照；至少 10 个英文词，不要用 HTML 标签。'

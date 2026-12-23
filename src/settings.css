@@ -316,3 +316,7 @@ html[data-theme] .settings-page .settings-nav .settings-nav-item kbd{color:var(-
 
 .st-memory-head .icon-button.on{color:#337f74;background:#e6f1ed;border-color:#b8d8d0}
 .st-memory-category{width:100%;height:32px;padding:0 10px;border:1px solid #e1e6e3;border-radius:8px;background:#fff;font-size:12px;color:var(--t-ink,#2f3d41)}
+
+.st-rule-checks{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px 12px}
+.st-rule-checks .st-check{min-width:0}
+.st-rule-preview{margin:0;max-height:280px;overflow:auto;padding:10px 12px;border:1px solid var(--t-line,#e6e6e2);border-radius:8px;background:var(--t-input,#fff);color:var(--t-ink,#2f3d41);font:11.5px/1.65 Consolas,"Cascadia Mono",monospace;white-space:pre-wrap;word-break:break-word}

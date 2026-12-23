@@ -1,4 +1,5 @@
 import { buildRealismInstruction } from './imageRealism.js';
+import { DEFAULT_IMAGE_RULE, normalizeImageRule } from './imageRule.js';
 
 /**
  * 聊天配图：解析 AI 回复中的图片请求块，并支持在正文任意位置插入。
@@ -601,8 +602,9 @@ function promptModeOption(options) {
 }
 
 /** 只给补图请求用的轻量指令：模型只输出 img 代码块，不写正文。 */
-export function buildImageFillInstruction({ missing = 1, expected = 0, actual = 0, appearances = [], promptMode = 'moss', realism = false, styleExamples = [] } = {}) {
+export function buildImageFillInstruction({ missing = 1, expected = 0, actual = 0, appearances = [], promptMode = 'moss', realism = false, styleExamples = [], rule } = {}) {
   const { mode, names } = promptModeOption({ appearances, promptMode, realism });
+  const normalizedRule = normalizeImageRule(rule);
   const formatRule = mode === 'tags'
     ? 'prompt 用英文逗号分隔标签（通用 tag 风格），简短明确'
     : 'prompt 用 Moss 自然语言英文（1~2 句自然短语/句子，不必堆标签）';
@@ -614,42 +616,50 @@ export function buildImageFillInstruction({ missing = 1, expected = 0, actual = 
   const styleRule = examples.length
     ? `- 必须按照之前已有图片的提示词格式/风格来写（句子结构、词序、标签或自然语言写法、镜头与光线表达都保持一致，不要突然换风格）：\n${examples.map((item) => `  · ${item.slice(0, 400)}`).join('\n')}`
     : '- 若上下文里已有图片，必须按照之前图片的提示词格式/风格来写，不要突然换写法。';
+  const immediateAppearanceRule = normalizedRule.forbidFixedAppearance
+    ? '角色固定外观由系统自动拼在 prompt 最前面（最高优先级，后台会强制注入）；prompt 只写动作、表情、互动、场景、光线、镜头、构图、道具，不要重复角色固定外貌；如本图需要换装，再在 prompt 里补充换装描述。'
+    : '角色固定外观由系统自动拼在 prompt 最前面（最高优先级，后台会强制注入）；prompt 只写动作、表情、互动、场景、光线、镜头、构图、道具；如本图需要换装，再在 prompt 里补充换装描述。';
+  const customRule = normalizedRule.customInstruction
+    ? `\n- 全局补充规则（不得违反上面的格式、数量和角色规则）：${normalizedRule.customInstruction}`
+    : '';
   const expectedText = expected ? `要求配 ${expected} 张图，目前只有 ${actual} 张` : `目前还缺 ${missing} 张图`;
   return `上一轮${expectedText}。请不要再写剧情正文，只补输出 ${missing} 个独立的 \`\`\`img 代码块，每个代码块一行 JSON：
 {"title":"短标题","characters":["角色名"],"prompt":"英文画面提示词"}
 - characters：按本图人物从左到右列出实际出场的角色名（可用别名）；没有人物写 []。
-- 角色固定外观由系统自动拼在 prompt 最前面（最高优先级，后台会强制注入）；prompt 只写动作、表情、互动、场景、光线、镜头、构图、道具，不要重复角色固定外貌；如本图需要换装，再在 prompt 里补充换装描述。
-- ${formatRule}；控制在约 25~60 个英文词，不要过长；画面承接最新剧情且彼此不同。
+- ${immediateAppearanceRule}
+- ${formatRule}；控制在约 ${normalizedRule.minWords}~${normalizedRule.maxWords} 个英文词，不要过长；画面承接最新剧情且彼此不同。
 - 每张必须是完整剧情画面：人物 + 具体动作/互动 + 场景 + 景别；不要只写大头照、正面证件照、纯单人肖像；除非剧情明确要求特写，默认用 medium shot / two-shot / full scene。
 - 每个代码块必须包含非空 title（短中文标题）和 prompt（至少 10 个英文词）；禁止输出 HTML/XML 标签、解释文字或其他字段。
 ${styleRule}
 ${realismRule ? `- ${realismRule}` : ''}
 ${names.length ? `- 可用角色：${names.join('、')}` : ''}
-只输出代码块，不要解释。`;
+只输出代码块，不要解释。${customRule}`;
 }
 
 export function buildImageInstruction(count = 'auto', options = {}) {
   const policy = parseImageCountPolicy(count);
   const { mode, names, realism } = promptModeOption(options);
+  const rule = normalizeImageRule(options?.rule);
   let countRule = '';
   let opening = '';
   let closing = '';
   if (policy.mode === 'fixed') {
     const n = policy.count;
-    opening = '你必须在回复正文中直接配图：在需要配图的位置（两个段落之间）单独放一个 ```img 代码块，块内是一行 JSON：';
+    opening = '你必须在回复正文中直接配图：在需要配图的位置（两个段落之间）单独放一个 \`\`\`img 代码块，块内是一行 JSON：';
     countRule = `硬性要求：本轮回复正文中必须插入 ${n} 个 \`\`\`img 代码块，一个都不能少。不管本轮是长剧情、短对话还是选项，都要按当前场景与出场人物配满 ${n} 张图；即使用户只回复了数字、选项或一两个字的短句，也要照常配满 ${n} 张。`;
-    closing = '输出前自查：数一遍正文里的 ```img 代码块数量，必须符合上面的数量要求，不足就补齐后再输出。';
+    closing = '输出前自查：数一遍正文里的 \`\`\`img 代码块数量，必须符合上面的数量要求，不足就补齐后再输出。';
   } else if (policy.mode === 'soft') {
     const n = policy.count;
-    opening = '本轮需要配图时，在回复正文中直接插入 ```img 代码块（两个段落之间），块内是一行 JSON：';
-    countRule = `本轮最多配 ${n} 张图。普通问答、解释、确认、选项、闲聊或极短回复可以少配甚至 0 张，不要硬凑；但只要回复进入剧情（约 300 字以上）或出现多个画面，就要尽量配满 ${n} 张：约每 250~350 字至少 1 张，长剧情（约 800 字以上）至少配到 ${Math.max(1, n - 1)} 张（最多 ${n} 张），不要偷懒只给 1~3 张或把所有图堆在一起。每张图必须对应不同画面。`;
+    opening = '本轮需要配图时，在回复正文中直接插入 \`\`\`img 代码块（两个段落之间），块内是一行 JSON：';
+    const stackComplaint = rule.forbidStacking ? '或把所有图堆在一起' : '';
+    countRule = `本轮最多配 ${n} 张图。普通问答、解释、确认、选项、闲聊或极短回复可以少配甚至 0 张，不要硬凑；但只要回复进入剧情（约 300 字以上）或出现多个画面，就要尽量配满 ${n} 张：约每 250~350 字至少 1 张，长剧情（约 800 字以上）至少配到 ${Math.max(1, n - 1)} 张（最多 ${n} 张），不要偷懒只给 1~3 张${stackComplaint}。每张图必须对应不同画面。`;
     closing = '输出前自查：长剧情是否配足张数（不超过上限、不少于长剧情下限），每张图是否都放在对应剧情段落之后；不合格就调整后再输出。';
   } else if (policy.mode === 'story') {
-    opening = '仅当本轮回复包含明确的剧情/场景/人物画面描写时，才在正文中直接插入 ```img 代码块（两个段落之间），块内是一行 JSON：';
+    opening = '仅当本轮回复包含明确的剧情/场景/人物画面描写时，才在正文中直接插入 \`\`\`img 代码块（两个段落之间），块内是一行 JSON：';
     countRule = '仅剧情配图：普通问答、解释、确认、闲聊、选项、极短回复或没有画面感的内容，不要配图（0 个 img 块）；只有剧情推进、场景切换、人物亮相、情绪转折等有画面的内容才配图。数量按剧情篇幅自然决定：约每 150~250 字 1 张，最多 6 张；不要为了凑数强行配图。';
-    closing = '输出前自查：如果本轮没有剧情画面，正文里不应出现任何 ```img 块；有剧情画面时再核对数量与提示词。';
+    closing = '输出前自查：如果本轮没有剧情画面，正文里不应出现任何 \`\`\`img 块；有剧情画面时再核对数量与提示词。';
   } else {
-    opening = '在回复正文中需要配图的位置直接插入 ```img 代码块（两个段落之间），块内是一行 JSON：';
+    opening = '在回复正文中需要配图的位置直接插入 \`\`\`img 代码块（两个段落之间），块内是一行 JSON：';
     countRule = '本轮配图数量根据篇幅和剧情自行决定：约每 150~250 字插入 1 张，最多 6 张；篇幅较长（400 字以上）至少配 1~3 张；普通短问答可以少配或不配，不要为了凑数强行配图。';
     closing = '输出前自查：图片数量与剧情篇幅匹配，不要重复画面或强行凑数。';
   }
@@ -660,21 +670,37 @@ export function buildImageInstruction(count = 'auto', options = {}) {
   const characterLines = names.length
     ? `- 可用角色（按世界书/角色卡）：${names.join('、')}。characters 字段只能使用这些角色名或它们在世界书里的别名。`
     : '- 当前世界书没有配置固定角色外观；如画面有人物，characters 仍可按剧情角色名填写。';
+  const positionLine = rule.forbidStacking
+    ? '- 位置（最高优先级，必须遵守）：每个 img 块必须紧跟它所描写的那个剧情段落之后、下一个剧情段落之前，形成「剧情段落 → img 块 → 下一段剧情」；写完一个画面段落后立刻插入对应 img 块，再继续往下写。禁止两个以上 img 块连续堆在一起，禁止把 img 块集中放在回复末尾、选项列表之后或 NPC 状态栏之前；你想怎么做/选项列表、NPC状态栏、其他代码块必须排在所有剧情与 img 块之后。'
+    : '- 位置：每个 img 块放在它所描写的剧情段落之后、下一个剧情段落之前，形成「剧情段落 → img 块 → 下一段剧情」；写完一个画面段落后插入对应 img 块，再继续往下写。';
+  const fixedAppearanceLine = rule.forbidFixedAppearance
+    ? '- 角色外观（最高优先级）：角色固定外貌由后台自动放在 prompt 最前面，你不需要在 prompt 里重复写发色/发型/瞳色/体型/常穿服饰，也不得改写这些固定特征。'
+    : '- 角色外观：角色固定外貌由后台自动放在 prompt 最前面。';
+  const noRepeat = rule.forbidFixedAppearance ? '；不要重复固定角色外貌' : '';
+  const styleLine = rule.styleConsistency
+    ? '- 风格一致：必须按照之前图片的提示词格式/风格来写（沿用上文已有 img 块的句子结构、词序、自然语言或标签写法、镜头/光线表达），不要突然换成另一种格式。'
+    : '';
+  const optionalLine = rule.allowOptionalFields
+    ? '- 可选字段：可用 "negativePrompt" 提供负向词（如 blurry, low quality），"width"/"height" 提供 64~4096 的 8 的倍数尺寸，"seed" 提供非负整数；不要指定 providerId 或 workflowId。'
+    : '- 不要指定 providerId 或 workflowId。';
+  const customLine = rule.customInstruction
+    ? `\n- 全局补充规则（不得违反上面的格式、数量和角色规则）：${rule.customInstruction}`
+    : '';
   return `【本轮配图要求（必须遵守）】
 ${opening}
 \`\`\`img
 {"title":"5-12字的中文画面标题","characters":["角色名A","角色名B"],"prompt":"英文画面提示词"}
 \`\`\`
 - 数量：${countRule}如果用户在本轮消息里明确说了要几张图或说了不要配图，以用户说的为准。
-- 位置（最高优先级，必须遵守）：每个 img 块必须紧跟它所描写的那个剧情段落之后、下一个剧情段落之前，形成「剧情段落 → img 块 → 下一段剧情」；写完一个画面段落后立刻插入对应 img 块，再继续往下写。禁止两个以上 img 块连续堆在一起，禁止把 img 块集中放在回复末尾、选项列表之后或 NPC 状态栏之前；你想怎么做/选项列表、NPC状态栏、其他代码块必须排在所有剧情与 img 块之后。
-- 角色外观（最高优先级）：角色固定外貌由后台自动放在 prompt 最前面，你不需要在 prompt 里重复写发色/发型/瞳色/体型/常穿服饰，也不得改写这些固定特征。
+${positionLine}
+${fixedAppearanceLine}
 - characters：按本图人物从左到右列出实际出场的角色名（可用别名），只列本图出现的角色；没有人物写 []。后台会按这个顺序自动拼接对应固定外观。
 ${characterLines}
 ${realismRule ? `- ${realismRule}` : ''}
-- 提示词：${formatRule} 只写动作、表情、互动、场景、光线、镜头、构图、道具等；不要重复固定角色外貌；如本图有换装，再在 prompt 里补充换装描述。控制在约 25~60 个英文词，不要太长；多张图之间要变化姿势、景别、场景或光线，不要重复。
-- 风格一致：必须按照之前图片的提示词格式/风格来写（沿用上文已有 img 块的句子结构、词序、自然语言或标签写法、镜头/光线表达），不要突然换成另一种格式。
-- 可选字段：可用 "negativePrompt" 提供负向词（如 blurry, low quality），"width"/"height" 提供 64~4096 的 8 的倍数尺寸，"seed" 提供非负整数；不要指定 providerId 或 workflowId。
+- 提示词：${formatRule} 只写动作、表情、互动、场景、光线、镜头、构图、道具等${noRepeat}；如本图有换装，再在 prompt 里补充换装描述。控制在约 ${rule.minWords}~${rule.maxWords} 个英文词，不要太长；多张图之间要变化姿势、景别、场景或光线，不要重复。
+${styleLine}
+${optionalLine}
 - 正文照常写故事，不要提到“提示词”“生成”“标签”“代码块”等机制。
-- 位置自查：所有 img 块必须分布在对应剧情段落之后；绝不允许把多个 img 块连续堆在一起或全部放在选项/状态栏附近。位置不合格就重新调整后再输出。
-- ${closing}`;
+${rule.forbidStacking ? '- 位置自查：所有 img 块必须分布在对应剧情段落之后；绝不允许把多个 img 块连续堆在一起或全部放在选项/状态栏附近。位置不合格就重新调整后再输出。' : ''}
+- ${closing}${customLine}`;
 }

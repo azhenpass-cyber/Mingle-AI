@@ -11,6 +11,10 @@ import { getDirtyStates } from './dirtyBus.js';
 import { TickCheck } from './TickCheck.jsx';
 import { normalizeProviderBaseUrl, defaultGeneratePath } from './providerUrl.js';
 import { normalizeImageLoras } from './imageOptions.js';
+import { DEFAULT_IMAGE_RULE, normalizeImageRule } from './imageRule.js';
+import { buildImageInstruction } from './chatImages.js';
+import { collectCharacterAppearances } from './imageAppearance.js';
+import { isRealisticWorkflow } from './imageRealism.js';
 
 const templates = [
   { type: 'chat', kind: 'openai', name: 'OpenAI 兼容', baseUrl: 'https://api.openai.com', model: 'gpt-4o-mini', chatPath: '/v1/chat/completions' },
@@ -61,7 +65,7 @@ const NAV_ITEMS = [
   { key: 'general', label: '设置', icon: Settings2 },
 ];
 const NAV_KEYWORDS = {
-  image: '生图 API 接口 生图设置 每轮 图片数 数量 配图 滑块 画布 比例 分辨率 自定义 comfyui 工作流 提示词 角色外观',
+  image: '生图 API 接口 生图设置 每轮 图片数 数量 配图 滑块 画布 比例 分辨率 自定义 comfyui 工作流 提示词 角色外观 出图规则 配图规则 提示词规则 生图规则 AI 出图规则 词数 补充规则',
   models: '模型 接口 api 聊天 语音 朗读 tts 请求路径 模型列表 测试连接 v1',
   characters: '角色 角色卡 角色编辑器 删除角色',
   images: '图片 图片创作 生图 张数 数量 每轮 配图 滑块 画布 比例 分辨率 自定义 comfyui 工作流',
@@ -79,6 +83,11 @@ const SEARCH_FIELDS = [
     key: 'chat-image-count', label: '每轮生成图片数', badge: '生图设置', icon: ImageIcon,
     section: 'image', panel: '', anchor: 'chat-image-count',
     keywords: '图片数 每轮 每轮图片数 配图数量 数量 张数 配图 滑块 聊天配图 chatImageCount',
+  },
+  {
+    key: 'ai-image-rule', label: 'AI 出图规则', badge: '生图设置', icon: ImageIcon,
+    section: 'image', panel: '', anchor: 'ai-image-rule',
+    keywords: '出图规则 配图规则 提示词规则 生图规则 规则 prompt rule 最小英文词数 最大英文词数 补充规则 禁止堆叠 风格一致 固定外貌 可选字段',
   },
   {
     key: 'tts-settings', label: '语音设置', badge: '朗读', icon: Volume2,
@@ -868,7 +877,7 @@ function ImageSettingsSection({ state, onSaveProvider, onRemoveProvider, onSaveW
     </section>
     <section className="st-group" style={{ marginTop: 18 }}>
       <h2>生图设置</h2>
-      <ImageSettingsPanel settings={settings} providers={providers} workflows={workflows} onUpdateSettings={onUpdateSettings} onSaveWorkflow={onSaveWorkflow} onToast={onToast} onDirtyChange={onDirtyChange} />
+      <ImageSettingsPanel settings={settings} providers={providers} workflows={workflows} state={state} onUpdateSettings={onUpdateSettings} onSaveWorkflow={onSaveWorkflow} onToast={onToast} onDirtyChange={onDirtyChange} />
     </section>
   </>;
 }
@@ -879,7 +888,7 @@ function snapSizeSetting(value, fallback = 1024) {
   return Math.min(4096, Math.max(64, Math.round(numeric / 8) * 8));
 }
 
-function ImageSettingsPanel({ settings, providers, workflows, onUpdateSettings, onSaveWorkflow, onToast, onDirtyChange }) {
+function ImageSettingsPanel({ settings, providers, workflows, state, onUpdateSettings, onSaveWorkflow, onToast, onDirtyChange }) {
   const imageProviders = providers.filter((item) => item.type === 'image');
   const [providerId, setProviderId] = useState(settings.activeImageProviderId || '');
   const savedSize = String(settings.defaultImageSize || '768x1360');
@@ -958,6 +967,28 @@ function ImageSettingsPanel({ settings, providers, workflows, onUpdateSettings, 
   const [countValue, setCountValue] = useState(initialSoft ? initialSoft[1] : (initialFixed ? initialCount : '3'));
   const [promptConfirm, setPromptConfirm] = useState(settings.imagePromptConfirm === true);
   const [promptMode, setPromptMode] = useState(settings.imagePromptMode === 'tags' ? 'tags' : 'moss');
+  const savedImageRule = normalizeImageRule(settings.imageRule);
+  const [ruleMinWords, setRuleMinWords] = useState(String(savedImageRule.minWords));
+  const [ruleMaxWords, setRuleMaxWords] = useState(String(savedImageRule.maxWords));
+  const [ruleForbidStacking, setRuleForbidStacking] = useState(savedImageRule.forbidStacking);
+  const [ruleStyleConsistency, setRuleStyleConsistency] = useState(savedImageRule.styleConsistency);
+  const [ruleForbidFixedAppearance, setRuleForbidFixedAppearance] = useState(savedImageRule.forbidFixedAppearance);
+  const [ruleAllowOptionalFields, setRuleAllowOptionalFields] = useState(savedImageRule.allowOptionalFields);
+  const [ruleCustomInstruction, setRuleCustomInstruction] = useState(savedImageRule.customInstruction);
+  const [rulePreviewOpen, setRulePreviewOpen] = useState(false);
+  const ruleDraft = normalizeImageRule({
+    minWords: ruleMinWords,
+    maxWords: ruleMaxWords,
+    forbidStacking: ruleForbidStacking,
+    styleConsistency: ruleStyleConsistency,
+    forbidFixedAppearance: ruleForbidFixedAppearance,
+    allowOptionalFields: ruleAllowOptionalFields,
+    customInstruction: ruleCustomInstruction,
+  });
+  const ruleDirty = JSON.stringify(ruleDraft) !== JSON.stringify(savedImageRule);
+  const rawRuleMin = Number(ruleMinWords);
+  const rawRuleMax = Number(ruleMaxWords);
+  const ruleSwapHint = Number.isFinite(rawRuleMin) && Number.isFinite(rawRuleMax) && rawRuleMin > rawRuleMax;
   // 与 save() 的归一化保持一致，避免保存后因 "3" / "03" 之类的写法差异仍被判为未保存
   const fixedCount = normalizeCount(countValue);
   const effectiveCount = countMode === 'fixed'
@@ -965,6 +996,12 @@ function ImageSettingsPanel({ settings, providers, workflows, onUpdateSettings, 
     : (countMode === 'fixed_soft' ? `soft:${fixedCount}` : countMode);
   // 滑块没有硬上限：默认覆盖到 100，输入更大的数字时滑块范围会自动跟着扩展
   const sliderMax = Math.max(100, fixedCount);
+  const rulePreviewText = buildImageInstruction(effectiveCount, {
+    promptMode,
+    appearances: collectCharacterAppearances(state?.worldBooks || []),
+    realism: isRealisticWorkflow(activeWorkflow),
+    rule: ruleDraft,
+  });
   const savedCountRaw = normalizeCountSetting(settings.chatImageCount ?? 'story');
   const savedCount = savedCountRaw;
   const dirty = providerId !== (settings.activeImageProviderId || '')
@@ -974,6 +1011,7 @@ function ImageSettingsPanel({ settings, providers, workflows, onUpdateSettings, 
     || effectiveCount !== savedCount
     || promptConfirm !== (settings.imagePromptConfirm === true)
     || promptMode !== (settings.imagePromptMode === 'tags' ? 'tags' : 'moss')
+    || ruleDirty
     || upscaleEnabled !== (settings.imageUpscaleEnabled !== false)
     || workflowParamsDirty;
   useDirtyFlag(onDirtyChange, 'image-settings', '生图设置', dirty);
@@ -990,10 +1028,12 @@ function ImageSettingsPanel({ settings, providers, workflows, onUpdateSettings, 
     const chatImageCount = countMode === 'fixed'
       ? String(normalizeCount(countValue))
       : (countMode === 'fixed_soft' ? `soft:${normalizeCount(countValue)}` : countMode);
+    const imageRule = normalizeImageRule(ruleDraft);
     const settingsPatch = {
       activeImageProviderId: providerId, defaultImageSize: size, activeWorkflowId: workflowId,
       chatImageCount, imagePromptConfirm: promptConfirm === true,
       imagePromptMode: promptMode === 'tags' ? 'tags' : 'moss',
+      imageRule,
       imageUpscaleEnabled: upscaleEnabled !== false,
     };
     if (activeWorkflow) {
@@ -1018,7 +1058,27 @@ function ImageSettingsPanel({ settings, providers, workflows, onUpdateSettings, 
       };
     }
     onUpdateSettings(settingsPatch);
+    // 把交换/截断后的合法值回填到表单，避免 min>max 或越界输入在保存后仍显示原始写法。
+    setRuleMinWords(String(imageRule.minWords));
+    setRuleMaxWords(String(imageRule.maxWords));
+    setRuleCustomInstruction(imageRule.customInstruction);
+    setRuleForbidStacking(imageRule.forbidStacking);
+    setRuleStyleConsistency(imageRule.styleConsistency);
+    setRuleForbidFixedAppearance(imageRule.forbidFixedAppearance);
+    setRuleAllowOptionalFields(imageRule.allowOptionalFields);
     onToast('生图设置已保存。');
+  }
+
+  function resetImageRuleDefaults() {
+    const defaults = normalizeImageRule(DEFAULT_IMAGE_RULE);
+    setRuleMinWords(String(defaults.minWords));
+    setRuleMaxWords(String(defaults.maxWords));
+    setRuleForbidStacking(defaults.forbidStacking);
+    setRuleStyleConsistency(defaults.styleConsistency);
+    setRuleForbidFixedAppearance(defaults.forbidFixedAppearance);
+    setRuleAllowOptionalFields(defaults.allowOptionalFields);
+    setRuleCustomInstruction(defaults.customInstruction);
+    setRulePreviewOpen(false);
   }
 
   const enabledLoraCount = wfLoras.filter((lora) => lora.enabled !== false).length;
@@ -1153,6 +1213,40 @@ function ImageSettingsPanel({ settings, providers, workflows, onUpdateSettings, 
         </label>
         <span className="field-hint">角色的固定外观来自「世界书条目 → 角色外观」字段：系统会按本图出场角色从左到右，把固定外观自动放在提示词最前面（最高优先级）；这里选择使用 Moss 自然语言版还是通用标签版。生成时 AI 只写动作/场景/镜头，不再重复改写角色外貌。</span>
       </div>
+      <details className="st-workflow-advanced" data-settings-anchor="ai-image-rule" open>
+        <summary className="st-advanced-summary" title="展开/收起全局 AI 出图规则">
+          <span className="st-advanced-head"><SlidersHorizontal size={15} aria-hidden="true" /><b>AI 出图规则（全局）</b></span>
+          <span className="st-advanced-values">词数 {ruleDraft.minWords}~{ruleDraft.maxWords} · {ruleDraft.forbidStacking ? '禁止堆叠' : '不强制堆叠'} · {ruleDraft.styleConsistency ? '沿用前文风格' : '不强制沿用风格'}</span>
+          <ChevronUp size={15} className="st-details-chevron" aria-hidden="true" />
+        </summary>
+        <div className="st-advanced-body">
+          <p className="st-panel-desc" style={{ margin: 0 }}>只影响聊天配图和自动补图时 AI 生成的 img 提示词；图片工作室手动提示词与 AI 改写不受影响。默认值保持旧行为，修改后仍需点击下方「保存设置」。</p>
+          <div className="st-row2">
+            <label className="st-field">最小英文词数（5~200）
+              <input type="number" min="5" max="200" step="1" value={ruleMinWords} onChange={(event) => setRuleMinWords(event.target.value)} />
+            </label>
+            <label className="st-field">最大英文词数（5~200）
+              <input type="number" min="5" max="200" step="1" value={ruleMaxWords} onChange={(event) => setRuleMaxWords(event.target.value)} />
+            </label>
+          </div>
+          {ruleSwapHint && <span className="field-hint" style={{ color: 'var(--t-danger, #b94a48)' }}>最小值大于最大值；保存时会自动交换为 {ruleDraft.minWords}~{ruleDraft.maxWords}。</span>}
+          <div className="st-rule-checks">
+            <label className="st-check"><input type="checkbox" checked={ruleForbidStacking} onChange={(event) => setRuleForbidStacking(event.target.checked)} />禁止 img 堆叠</label>
+            <label className="st-check"><input type="checkbox" checked={ruleStyleConsistency} onChange={(event) => setRuleStyleConsistency(event.target.checked)} />沿用前文风格</label>
+            <label className="st-check"><input type="checkbox" checked={ruleForbidFixedAppearance} onChange={(event) => setRuleForbidFixedAppearance(event.target.checked)} />不重复固定外貌</label>
+            <label className="st-check"><input type="checkbox" checked={ruleAllowOptionalFields} onChange={(event) => setRuleAllowOptionalFields(event.target.checked)} />允许可选字段</label>
+          </div>
+          <label className="st-field">补充规则（最多 600 字）
+            <textarea rows={3} maxLength={600} value={ruleCustomInstruction} onChange={(event) => setRuleCustomInstruction(event.target.value)} placeholder="例如：所有图优先使用自然光；不要出现文字水印……" />
+            <small>{ruleCustomInstruction.length}/600；会追加到聊天配图/补图规则末尾，不得违反上面的格式、数量和角色规则。</small>
+          </label>
+          <div className="st-actions" style={{ justifyContent: 'flex-start' }}>
+            <button type="button" className="test-button" onClick={() => setRulePreviewOpen(true)}>预览当前规则文本</button>
+            <button type="button" className="test-button" onClick={resetImageRuleDefaults}>恢复默认</button>
+          </div>
+          {rulePreviewOpen && <pre className="st-rule-preview">{rulePreviewText}</pre>}
+        </div>
+      </details>
       <div className="st-field">
         <label className="st-check"><input type="checkbox" checked={promptConfirm} onChange={(event) => setPromptConfirm(event.target.checked)} />生图前先确认提示词（默认关闭：AI 输出完直接生图）</label>
         <span className="field-hint">默认关闭：AI 输出后直接开始生图，不弹窗询问。只有手动开启后才会弹出提示词确认框，可修改标题/提示词/尺寸或让 AI 重写。</span>

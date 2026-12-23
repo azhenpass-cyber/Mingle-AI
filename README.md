@@ -35,6 +35,7 @@ Windows x64 桌面 AI 聊天与图片创作工具。当前版本只连接 AI 服
 - **会话扩展菜单**：会话行右键或「⋯」按钮弹出菜单：置顶 / 取消置顶、改名、开始新聊天（沿用该会话的角色/模型/预设）、复制聊天、导出（Markdown / TXT / JSON）、删除。
 - **工作流中心**：导入 ComfyUI API 格式工作流 JSON、分类管理、设为当前、自动识别正向/负向提示词、宽高、步数、CFG、采样器与 LoRA 节点（支持 rgthree Power Lora Loader 的多个 LoRA），支持手动修正映射与 LoRA 权重，并保留手动映射（重新打开/保存不会被自动识别覆盖）；支持 SDXL 的 `text_g` / `text_l` 提示词字段、KSamplerAdvanced 的 `noise_seed`、带自定义请求头的 ComfyUI 取图与进度查询。
 - **聊天内配图**：配置好生图接口后，AI 会在正文需要配图的段落之间插入一个 ` ```img ` 代码块（内容为 `{"title":"…","prompt":"…"}`），应用按块所在位置把图片卡片插入正文并自动生成（支持查看大图、保存、重画、失败重试、取消）。在「设置 → 模型与服务 → 生图设置 → 聊天每轮配图数量」可选择自动（按篇幅和剧情，最多 6 张）/ 指定张数（1–12 张）/ 关闭；用户也可在消息里直接指定张数。旧版 `<image>…</image>` 格式仅用于兼容历史消息。每次生成随机 seed，重新生成时按版本分别保存各自的图片。**图片缓存**：已生成的图片按「提示词 + 负向词 + 尺寸 + 接口/工作流版本/模型 + 步数/CFG/采样器/LoRA」缓存并落盘，相同请求（包括重启后对账、失败重试）直接复用缓存不再调用生图服务；上次退出时未完成的聊天配图在启动时自动恢复排队，已完成的直接显示缓存；聊天里点「重画」或图片工作室点「重画（忽略缓存）」才会强制生成新图。清空图片历史会清理磁盘文件，并把聊天中引用的图片标为可重试。
+- **AI 出图规则（全局）**：设置 → 生图设置 → 「AI 出图规则（全局）」折叠区可配置聊天配图/自动补图时 AI 的提示词规则：英文词数范围 5~200、禁止 img 堆叠、沿用前文风格、不重复固定外貌、允许可选字段（negativePrompt/width/height/seed）以及最多 600 字补充规则；支持用当前未保存设置预览最终规则文本、一键恢复默认。默认配置保持旧行为；只影响聊天配图和补图，图片工作室手动提示词与 AI 改写不受影响。
 - **图片工作室 / 生图接口**：支持 OpenAI 兼容生图、中转站 `/v1/images/generations`（返回 b64 或图片 URL 均可）、Gemini 原生生图（`/v1beta/models/{模型}:generateContent`，自动换算宽高比并在不支持 imageConfig 时降级重试）、NovelAI / NAI（`/ai/generate-image`，Bearer 密钥，自动解析返回的 zip 压缩包，支持 NAI Diffusion 4.5 / 4 / 3 等模型与 v4 提示词结构）、ComfyUI、SD WebUI、自定义 HTTP 接口；生图任务队列（排队/生成中/完成/失败/取消）、进度提示、失败重试、任务历史、图片详情页（提示词、尺寸、接口、模型、工作流等参数回溯）；图片工作室提供「重画（忽略缓存）」按钮。缓存键包含提示词、负向词、尺寸、接口、工作流版本、模型、步数/CFG/采样器/LoRA 等参数；清空图片历史时会同步清理磁盘图片并把聊天中引用到的图片标为可重试，不再卡在排队。图片文件保存在用户数据目录 `images/` 下，`state.json` 只记录文件名。
 - **语音**：朗读 AI 回复（Windows 系统语音，语速可调，可开启自动朗读）。当前版本不包含语音输入/语音识别功能。
 - **聊天接口**：OpenAI 兼容接口、Anthropic、Google Gemini、Ollama。Ollama 会传递最大输出长度（`num_predict`）；Anthropic 会自动合并连续同角色消息并处理开场白导致的 assistant 开头。
@@ -81,7 +82,7 @@ AI 协作
 ### 测试与主要模块
 
 ```powershell
-npm test                 # 182 项：聊天配图、模型、提示词、导入兼容、appCore、sessionModel、chatMeta、imagePresets、texttools、providerUrl、workflows、security、role-guard、content-pack、worldinfo-extra、prompt-slots、prompt-budget、structured-memory
+npm test                 # 195 项：聊天配图、模型、提示词、导入兼容、appCore、sessionModel、chatMeta、imagePresets、texttools、providerUrl、workflows、security、role-guard、content-pack、worldinfo-extra、prompt-slots、prompt-budget、structured-memory、image-rule
 npm run test:workflows   # 1 项 ComfyUI 工作流解析测试
 npm run build            # 生产构建
 ```

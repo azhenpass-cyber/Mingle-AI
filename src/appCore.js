@@ -2,6 +2,7 @@ import { BUILTIN_PRESETS, DEFAULT_PRESET_ID, normalizePreset } from './library.j
 import { greetingMessage } from './characters.js';
 import { personaAuthorFields } from './sessionModel.js';
 import { stripImageBlocks } from './chatImages.js';
+import { DEFAULT_IMAGE_RULE } from './imageRule.js';
 
 /** 从 App.jsx 顶部迁出的纯函数与常量；不依赖 React / DOM（loadStoredDrafts 仅在调用时读取 localStorage）。 */
 
@@ -30,7 +31,7 @@ export const defaults = {
     temperature: 0.7, maxTokens: 2048, ttsRate: 1, autoSpeak: false,
     zoom: 1.15, userName: '你', userColor: '#c8795b', defaultImageSize: '768x1360', chatImageCount: 'story',
     memoryEnabled: true, shortMemoryCount: 50, memoryInterval: 20, memoryProviderId: '', memoryTokenBudget: 0, theme: 'paper',
-    quickPrompts: DEFAULT_QUICK_PROMPTS, imagePromptConfirm: false, imagePromptMode: 'moss', imageUpscaleEnabled: true,
+    quickPrompts: DEFAULT_QUICK_PROMPTS, imagePromptConfirm: false, imagePromptMode: 'moss', imageRule: { ...DEFAULT_IMAGE_RULE }, imageUpscaleEnabled: true,
     worldbookScanDepth: 6, worldbookRecursive: false, worldbookTokenBudget: 0,
     contextTokenBudget: 0,
     imageStudioSize: '768x1360', imageStudioKeepSize: false, workflowLastUsed: {},
