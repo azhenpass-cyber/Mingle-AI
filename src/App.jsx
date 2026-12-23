@@ -111,6 +111,7 @@ export default function App() {
   const [filterMode, setFilterMode] = useState('all');
   const [folderFilter, setFolderFilter] = useState('');
   const [personaFilter, setPersonaFilter] = useState('');
+  const [tagFilter, setTagFilter] = useState('');
   const [editingSessionId, setEditingSessionId] = useState('');
   const [sessionDraft, setSessionDraft] = useState({ title: '', folder: '', tags: '' });
   const [editingMessageId, setEditingMessageId] = useState('');
@@ -239,6 +240,7 @@ export default function App() {
   const latestChapter = chapterEntries.length ? chapterEntries[chapterEntries.length - 1] : null;
 
   const folders = useMemo(() => Array.from(new Set(state.sessions.map((item) => item.folder).filter(Boolean))), [state.sessions]);
+  const tags = useMemo(() => Array.from(new Set(state.sessions.flatMap((item) => (Array.isArray(item.tags) ? item.tags : [])).filter(Boolean))), [state.sessions]);
   const filteredSessions = useMemo(() => {
     const q = query.trim().toLowerCase();
     return state.sessions.filter((item) => {
@@ -246,21 +248,24 @@ export default function App() {
       if (personaFilter && (item.personaId || state.personas[0]?.id || '') !== personaFilter) return false;
       if (folderFilter === '__none' && item.folder) return false;
       if (folderFilter && folderFilter !== '__none' && item.folder !== folderFilter) return false;
+      if (tagFilter && !(item.tags || []).includes(tagFilter)) return false;
       if (!q) return true;
       if (item.title.toLowerCase().includes(q)) return true;
       if ((item.folder || '').toLowerCase().includes(q)) return true;
       if ((item.tags || []).some((tag) => tag.toLowerCase().includes(q))) return true;
       return item.messages.some((m) => !m.hidden && (m.content || '').toLowerCase().includes(q));
     });
-  }, [state.sessions, query, filterMode, folderFilter, personaFilter, state.personas]);
+  }, [state.sessions, query, filterMode, folderFilter, personaFilter, tagFilter, state.personas]);
   const orderedSessions = useMemo(() => sortSessionsByList(filteredSessions), [filteredSessions]);
   const personaFilterName = personaFilter ? (state.personas.find((item) => item.id === personaFilter)?.name || '未命名角色') : '';
   const folderFilterName = folderFilter ? (folderFilter === '__none' ? '未分类' : folderFilter) : '';
-  const sessionFilterTitle = [filterMode === 'favorite' ? '收藏' : '全部聊天', personaFilterName ? `角色：${personaFilterName}` : '', folderFilterName ? `文件夹：${folderFilterName}` : ''].filter(Boolean).join(' · ');
+  const tagFilterName = tagFilter || '';
+  const sessionFilterTitle = [filterMode === 'favorite' ? '收藏' : '全部聊天', personaFilterName ? `角色：${personaFilterName}` : '', folderFilterName ? `文件夹：${folderFilterName}` : '', tagFilterName ? `标签：${tagFilterName}` : ''].filter(Boolean).join(' · ');
   const activeSessionFilters = [];
   if (filterMode === 'favorite') activeSessionFilters.push({ key: 'favorite', label: '收藏' });
   if (personaFilter) activeSessionFilters.push({ key: 'persona', label: `角色：${personaFilterName}` });
   if (folderFilter) activeSessionFilters.push({ key: 'folder', label: `文件夹：${folderFilterName}` });
+  if (tagFilter) activeSessionFilters.push({ key: 'tag', label: `标签：${tagFilterName}` });
   if (query.trim()) activeSessionFilters.push({ key: 'query', label: `搜索：${query.trim()}` });
   const hasActiveSessionFilters = activeSessionFilters.length > 0;
   const memoryStats = current ? memoryStatsOf(current, state.settings) : null;
@@ -583,6 +588,10 @@ export default function App() {
   useEffect(() => {
     if (personaFilter && !(state.personas || []).some((item) => item.id === personaFilter)) setPersonaFilter('');
   }, [state.personas, personaFilter]);
+
+  useEffect(() => {
+    if (tagFilter && !tags.includes(tagFilter)) setTagFilter('');
+  }, [tags, tagFilter]);
 
   useEffect(() => {
     if (!filterMenuOpen) return undefined;
@@ -1422,12 +1431,14 @@ export default function App() {
     if (key === 'favorite') setFilterMode('all');
     else if (key === 'persona') setPersonaFilter('');
     else if (key === 'folder') setFolderFilter('');
+    else if (key === 'tag') setTagFilter('');
     else if (key === 'query') setQuery('');
   }
   function clearSessionFilters() {
     setFilterMode('all');
     setPersonaFilter('');
     setFolderFilter('');
+    setTagFilter('');
     setQuery('');
     setFilterMenuOpen(false);
   }
@@ -4546,6 +4557,10 @@ export default function App() {
             <option value="__none">未分类</option>
             {folders.map((folder) => <option key={folder} value={folder}>{folder}</option>)}
           </select>}
+          {tags.length > 0 && <select value={tagFilter} onChange={(event) => { setTagFilter(event.target.value); setFilterMenuOpen(false); }} aria-label="按标签筛选">
+            <option value="">所有标签</option>
+            {tags.map((tag) => <option key={tag} value={tag}>{tag}</option>)}
+          </select>}
           {hasActiveSessionFilters && <button type="button" className="tavo-filter-reset" onClick={clearSessionFilters}><X size={12} />清除全部筛选</button>}
         </div>}
       </div>
@@ -4852,7 +4867,7 @@ export default function App() {
     </>}
     {sessionMenu && menuSession && <div className="session-menu" style={{ left: sessionMenu.x, top: sessionMenu.y }} onContextMenu={(event) => event.preventDefault()}>
       <button onClick={() => { toggleSessionFlag(menuSession, 'pinned'); setSessionMenu(null); }}><Pin size={14} />{menuSession.pinned ? '取消置顶' : '置顶'}</button>
-      <button onClick={() => { setSessionMenu(null); beginEditSession(menuSession); }}><Pencil size={14} />改名</button>
+      <button onClick={() => { setSessionMenu(null); beginEditSession(menuSession); }}><Pencil size={14} />编辑会话信息</button>
       <button onClick={() => { setSessionMenu(null); newSessionFrom(menuSession); }}><MessageSquarePlus size={14} />开始新聊天</button>
       <button onClick={() => { setSessionMenu(null); duplicateSession(menuSession); }}><Copy size={14} />复制聊天</button>
       <button onClick={() => { setSessionMenu(null); setExportTargetId(menuSession.id); setExportOpen(true); }}><Download size={14} />导出</button>

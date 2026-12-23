@@ -23,14 +23,16 @@
 
 ## 本会话进行中（其他智能体不要领取）
 
-- 暂无。T7、T8 已完成，见下方“已完成”。
-- **T1–T5 已由用户分派给其他对话的智能体**，其他智能体不要重复领取；完成后由主 Agent 统一验收与合并。
-- 因 `App.jsx` 单写入，**T6、T10 同一时间只允许一个智能体领取**；**T9 文档同步**等 T1–T5 合并后再做。
+- **T11 安全加固方案（只读）**：`security-plan` 正在基于 T2 审计产出 `改动记录/2026-12-23 安全加固方案.md`；不修改源码。
+- **T6 长会话性能**：可领取，但涉及 `App.jsx`，同一时间只允许一个智能体；领取前先看 `git status`。
+- **T1–T5 已由其他对话完成并合并**，其他智能体不要重复领取。
 
 ## 已完成（第二批）
 
-- **T7 图片工作室细节优化**：`src/ImageStudio.jsx`、`src/imageStudio.css`（顶部保留唯一主生成按钮；已完成/已取消任务折叠；批量全部取消确认；详见 `改动记录/2026-12-23 AppDialogs与图片工作室优化.md`）。
+- **T7 图片工作室细节优化**：`src/ImageStudio.jsx`、`src/imageStudio.css`（顶部保留唯一主生成按钮；已完成/已取消任务折叠；批量全部取消确认；详见 `改动记录/2026-12-23 T1-T5集成与T7-T8完成.md`）。
 - **T8 内联弹窗拆分 + useModalA11y**：`src/App.jsx`、`src/AppDialogs.jsx`（导出、角色选择、开场白、改写、反馈、划词工具栏迁出；弹窗接入 `useModalA11y` 焦点陷阱/恢复，Esc 仍由 App 全局分支处理；详见同一记录）。
+- **T10 会话列表细节**：`src/App.jsx`（会话菜单「改名」改为「编辑会话信息」；新增标签筛选、生效标签与清除逻辑；详见同一记录）。
+- **T12 主题可读性 M1–M3**：`src/themes.css`、`src/characters.css`、`src/tavo.css`、`src/imageStudio.css`、`src/dialogs.css`（sand accent、classic 图片详情 fallback、角色封面 scrim、对话设置/任务重试字号；详见同一记录）。
 
 ## 已完成（T1–T5，其他对话完成，主 Agent 已合并）
 
@@ -95,9 +97,9 @@ T1–T5 已由其他对话的智能体完成并报告，主 Agent 已验收、�
 - **T7. 图片工作室后续**（已完成，见“已完成（第二批）”）：顶部/底部主生成按钮合并、已完成任务折叠、批量取消确认。
 - **T8. 剩余内联弹窗接入 `useModalA11y`**（已完成，见“已完成（第二批）”）：导出、开场白、角色选择、反馈、改写等。
 - **T9. 文档同步**（已完成，见“已完成（T1–T5）”）：README / AGENTS / 改动记录测试计数与架构说明已更新为 117 项 `npm test` + 1 项 workflows。
-- **T10. 会话列表细节**（可领取）：`改名` 文案改为 `编辑会话信息`、标签筛选、筛选标签细节。
-- **T11. 安全加固第一批**（高优先级，建议先出方案）：依据 `改动记录/2026-12-23 依赖与安全审计.md`，处理插件隔离、主窗口 `will-navigate`/`will-redirect` 拦截、IPC `event.sender` 校验、CSP、发布包签名/校验值。涉及 `main.cjs`、`preload.cjs`、`src/pluginRuntime.js`、`src/pluginPermissions.js`、`index.html`、`package.json`；风险高，需单独评审。
-- **T12. 主题可读性修复**（可领取）：依据 `改动记录/2026-12-23 主题可读性审查.md` 的 M1–M3（sand accent、角色封面文字 scrim、对话设置面板/任务重试按钮字号）；涉及 `themes.css`、`characters.css`、`tavo.css`、`imageStudio.css`。M4/M5 需实际渲染验证。
+- **T10. 会话列表细节**（已完成，见“已完成（第二批）”）：`改名` 文案改为 `编辑会话信息`、标签筛选、筛选标签细节。
+- **T11. 安全加固第一批**（方案进行中，见“本会话进行中”）：依据 `改动记录/2026-12-23 依赖与安全审计.md`，处理插件隔离、主窗口 `will-navigate`/`will-redirect` 拦截、IPC `event.sender` 校验、CSP、发布包签名/校验值。涉及 `main.cjs`、`preload.cjs`、`src/pluginRuntime.js`、`src/pluginPermissions.js`、`index.html`、`package.json`；风险高，需单独评审。
+- **T12. 主题可读性修复**（已完成，见“已完成（第二批）”）：M1–M3 已修；M4/M5 仍需实际渲染验证。
 
 ## 当前基线（供领取任务时参考）
 

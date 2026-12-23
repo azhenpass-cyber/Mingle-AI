@@ -499,7 +499,7 @@
 /* 确保高级参数折叠关闭时真正隐藏（避免子元素的 display 覆盖原生 details 行为） */
 .studio-image-controls .studio-advanced:not([open]) .studio-advanced-body{display:none!important}
 
-.task-panel .task-actions .task-retry-button{width:auto;padding:0 7px;display:inline-flex;align-items:center;gap:4px;font-size:11px}
+.task-panel .task-actions .task-retry-button{width:auto;height:24px;padding:0 7px;display:inline-flex;align-items:center;gap:4px;font-size:12px;line-height:1.2;white-space:nowrap}
 
 /* 任务队列：已完成 / 已取消折叠为摘要行 */
 .task-panel .task-finished-toggle {
