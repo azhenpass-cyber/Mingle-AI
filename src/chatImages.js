@@ -592,29 +592,39 @@ export function fixedImageCount(value = 'auto') {
   return policy.mode === 'fixed' ? policy.count : 0;
 }
 
-/** 根据设置生成“聊天配图”的系统提示词。count 支持 off/auto/story/soft:N/数字。 */
+/**
+ * 根据设置生成“聊天配图”的系统提示词。count 支持 off/auto/story/soft:N/数字。
+ * T32 起提示词统一为标签（tags）风格，旧 promptMode 参数一律忽略。
+ */
 function promptModeOption(options) {
-  const mode = options && options.promptMode === 'tags' ? 'tags' : 'moss';
   const appearances = options && Array.isArray(options.appearances) ? options.appearances : [];
   const names = appearances.map((item) => String(item?.name || '').trim()).filter(Boolean);
   const realism = Boolean(options && options.realism);
-  return { mode, names, realism };
+  const userItem = appearances.find((item) => item && item.isUser);
+  // 兼容直接传入 userName 的调用；App 正常路径由 synthetic user（isUser）提供名字
+  const explicitUserName = cleanText(options && options.userName);
+  const userName = cleanText(userItem?.name) || explicitUserName;
+  return { mode: 'tags', names, realism, userName };
+}
+
+/** 用户/主角入画时的强制 characters 规则；没有用户外观或未传 userName 时为空。 */
+function userPresenceLine(userName) {
+  if (!userName) return '';
+  return `- 用户/主角「${userName}」如入画，characters 必须包含「${userName}」，并按实际左右位置排列；其固定外观由后台自动拼接。`;
 }
 
 /** 只给补图请求用的轻量指令：模型只输出 img 代码块，不写正文。 */
-export function buildImageFillInstruction({ missing = 1, expected = 0, actual = 0, appearances = [], promptMode = 'moss', realism = false, styleExamples = [], rule } = {}) {
-  const { mode, names } = promptModeOption({ appearances, promptMode, realism });
+export function buildImageFillInstruction({ missing = 1, expected = 0, actual = 0, appearances = [], realism = false, styleExamples = [], rule, userName = '' } = {}) {
+  const { names, userName: userLabel } = promptModeOption({ appearances, realism, userName });
   const normalizedRule = normalizeImageRule(rule);
-  const formatRule = mode === 'tags'
-    ? 'prompt 用英文逗号分隔标签（通用 tag 风格），简短明确'
-    : 'prompt 用 Moss 自然语言英文（1~2 句自然短语/句子，不必堆标签）';
+  const formatRule = 'prompt 用英文逗号分隔标签（通用 tag 风格），简短明确';
   const realismRule = buildRealismInstruction(realism);
   const examples = (Array.isArray(styleExamples) ? styleExamples : [])
     .map((item) => cleanText(item))
     .filter(Boolean)
     .slice(-3);
   const styleRule = examples.length
-    ? `- 必须按照之前已有图片的提示词格式/风格来写（句子结构、词序、标签或自然语言写法、镜头与光线表达都保持一致，不要突然换风格）：\n${examples.map((item) => `  · ${item.slice(0, 400)}`).join('\n')}`
+    ? `- 必须按照之前已有图片的提示词格式/风格来写（标签写法、词序、镜头与光线表达都保持一致，不要突然换风格）：\n${examples.map((item) => `  · ${item.slice(0, 400)}`).join('\n')}`
     : '- 若上下文里已有图片，必须按照之前图片的提示词格式/风格来写，不要突然换写法。';
   const immediateAppearanceRule = normalizedRule.forbidFixedAppearance
     ? '角色固定外观由系统自动拼在 prompt 最前面（最高优先级，后台会强制注入）；prompt 只写动作、表情、互动、场景、光线、镜头、构图、道具，不要重复角色固定外貌；如本图需要换装，再在 prompt 里补充换装描述。'
@@ -622,14 +632,15 @@ export function buildImageFillInstruction({ missing = 1, expected = 0, actual = 
   const customRule = normalizedRule.customInstruction
     ? `\n- 全局补充规则（不得违反上面的格式、数量和角色规则）：${normalizedRule.customInstruction}`
     : '';
+  const userLine = userPresenceLine(userLabel);
   const expectedText = expected ? `要求配 ${expected} 张图，目前只有 ${actual} 张` : `目前还缺 ${missing} 张图`;
   return `上一轮${expectedText}。请不要再写剧情正文，只补输出 ${missing} 个独立的 \`\`\`img 代码块，每个代码块一行 JSON：
 {"title":"短标题","characters":["角色名"],"prompt":"英文画面提示词"}
 - characters：按本图人物从左到右列出实际出场的角色名（可用别名）；没有人物写 []。
-- ${immediateAppearanceRule}
-- ${formatRule}；控制在约 ${normalizedRule.minWords}~${normalizedRule.maxWords} 个英文词，不要过长；画面承接最新剧情且彼此不同。
+${userLine ? `${userLine}\n` : ''}- ${immediateAppearanceRule}
+- ${formatRule}；控制在约 ${normalizedRule.minWords}~${normalizedRule.maxWords} 个英文标签，不要过长；画面承接最新剧情且彼此不同。
 - 每张必须是完整剧情画面：人物 + 具体动作/互动 + 场景 + 景别；不要只写大头照、正面证件照、纯单人肖像；除非剧情明确要求特写，默认用 medium shot / two-shot / full scene。
-- 每个代码块必须包含非空 title（短中文标题）和 prompt（至少 10 个英文词）；禁止输出 HTML/XML 标签、解释文字或其他字段。
+- 每个代码块必须包含非空 title（短中文标题）和 prompt（至少 10 个英文标签）；禁止输出 HTML/XML 标签、解释文字或其他字段。
 ${styleRule}
 ${realismRule ? `- ${realismRule}` : ''}
 ${names.length ? `- 可用角色：${names.join('、')}` : ''}
@@ -638,7 +649,7 @@ ${names.length ? `- 可用角色：${names.join('、')}` : ''}
 
 export function buildImageInstruction(count = 'auto', options = {}) {
   const policy = parseImageCountPolicy(count);
-  const { mode, names, realism } = promptModeOption(options);
+  const { names, realism, userName } = promptModeOption(options);
   const rule = normalizeImageRule(options?.rule);
   let countRule = '';
   let opening = '';
@@ -663,13 +674,12 @@ export function buildImageInstruction(count = 'auto', options = {}) {
     countRule = '本轮配图数量根据篇幅和剧情自行决定：约每 150~250 字插入 1 张，最多 6 张；篇幅较长（400 字以上）至少配 1~3 张；普通短问答可以少配或不配，不要为了凑数强行配图。';
     closing = '输出前自查：图片数量与剧情篇幅匹配，不要重复画面或强行凑数。';
   }
-  const formatRule = mode === 'tags'
-    ? 'prompt 用英文逗号分隔的通用标签（tag 风格），标签简短明确；写清动作、表情、互动、场景、镜头与光线，不要写成大段句子。'
-    : 'prompt 用 Moss 自然语言英文（1~2 句自然短语或句子，可适当用逗号；不必堆砌标签）。写清动作、表情、互动、场景、光线与镜头（如 35mm lens, shallow depth of field）。';
+  const formatRule = 'prompt 用英文逗号分隔的通用标签（tag 风格），标签简短明确；写清动作、表情、互动、场景、镜头与光线，不要写成大段句子。';
   const realismRule = buildRealismInstruction(realism);
   const characterLines = names.length
-    ? `- 可用角色（按世界书/角色卡）：${names.join('、')}。characters 字段只能使用这些角色名或它们在世界书里的别名。`
+    ? `- 可用角色（按世界书/角色卡/用户外观）：${names.join('、')}。characters 字段只能使用这些角色名或它们的别名。`
     : '- 当前世界书没有配置固定角色外观；如画面有人物，characters 仍可按剧情角色名填写。';
+  const userLine = userPresenceLine(userName);
   const positionLine = rule.forbidStacking
     ? '- 位置（最高优先级，必须遵守）：每个 img 块必须紧跟它所描写的那个剧情段落之后、下一个剧情段落之前，形成「剧情段落 → img 块 → 下一段剧情」；写完一个画面段落后立刻插入对应 img 块，再继续往下写。禁止两个以上 img 块连续堆在一起，禁止把 img 块集中放在回复末尾、选项列表之后或 NPC 状态栏之前；你想怎么做/选项列表、NPC状态栏、其他代码块必须排在所有剧情与 img 块之后。'
     : '- 位置：每个 img 块放在它所描写的剧情段落之后、下一个剧情段落之前，形成「剧情段落 → img 块 → 下一段剧情」；写完一个画面段落后插入对应 img 块，再继续往下写。';
@@ -678,7 +688,7 @@ export function buildImageInstruction(count = 'auto', options = {}) {
     : '- 角色外观：角色固定外貌由后台自动放在 prompt 最前面。';
   const noRepeat = rule.forbidFixedAppearance ? '；不要重复固定角色外貌' : '';
   const styleLine = rule.styleConsistency
-    ? '- 风格一致：必须按照之前图片的提示词格式/风格来写（沿用上文已有 img 块的句子结构、词序、自然语言或标签写法、镜头/光线表达），不要突然换成另一种格式。'
+    ? '- 风格一致：必须按照之前图片的提示词格式/风格来写（沿用上文已有 img 块的标签写法、词序、镜头/光线表达），不要突然换成另一种格式。'
     : '';
   const optionalLine = rule.allowOptionalFields
     ? '- 可选字段：可用 "negativePrompt" 提供负向词（如 blurry, low quality），"width"/"height" 提供 64~4096 的 8 的倍数尺寸，"seed" 提供非负整数；不要指定 providerId 或 workflowId。'
@@ -696,8 +706,7 @@ ${positionLine}
 ${fixedAppearanceLine}
 - characters：按本图人物从左到右列出实际出场的角色名（可用别名），只列本图出现的角色；没有人物写 []。后台会按这个顺序自动拼接对应固定外观。
 ${characterLines}
-${realismRule ? `- ${realismRule}` : ''}
-- 提示词：${formatRule} 只写动作、表情、互动、场景、光线、镜头、构图、道具等${noRepeat}；如本图有换装，再在 prompt 里补充换装描述。控制在约 ${rule.minWords}~${rule.maxWords} 个英文词，不要太长；多张图之间要变化姿势、景别、场景或光线，不要重复。
+${userLine ? `${userLine}\n` : ''}${realismRule ? `- ${realismRule}\n` : ''}${!userLine && !realismRule ? '\n' : ''}- 提示词：${formatRule} 只写动作、表情、互动、场景、光线、镜头、构图、道具等${noRepeat}；如本图有换装，再在 prompt 里补充换装描述。控制在约 ${rule.minWords}~${rule.maxWords} 个英文标签，不要太长；多张图之间要变化姿势、景别、场景或光线，不要重复。
 ${styleLine}
 ${optionalLine}
 - 正文照常写故事，不要提到“提示词”“生成”“标签”“代码块”等机制。

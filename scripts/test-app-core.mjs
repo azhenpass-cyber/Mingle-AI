@@ -333,6 +333,8 @@ test('appCore: defaults 与 DEFAULT_QUICK_PROMPTS 默认状态', () => {
   assert.equal(defaults.settings.zoom, 1.15);
   assert.equal(defaults.settings.userName, '你');
   assert.equal(defaults.settings.userColor, '#c8795b');
+  assert.equal(defaults.settings.userDescription, '');
+  assert.equal(defaults.settings.userAppearanceTags, '');
   assert.equal(defaults.settings.defaultImageSize, '768x1360');
   assert.equal(defaults.settings.chatImageCount, 'story');
   assert.equal(defaults.settings.memoryEnabled, true);
@@ -341,7 +343,7 @@ test('appCore: defaults 与 DEFAULT_QUICK_PROMPTS 默认状态', () => {
   assert.equal(defaults.settings.memoryProviderId, '');
   assert.equal(defaults.settings.theme, 'paper');
   assert.equal(defaults.settings.imagePromptConfirm, false);
-  assert.equal(defaults.settings.imagePromptMode, 'moss');
+  assert.equal(defaults.settings.imagePromptMode, 'tags');
   assert.equal(defaults.settings.imageUpscaleEnabled, true);
   assert.equal(defaults.settings.worldbookScanDepth, 6);
   assert.equal(defaults.settings.worldbookRecursive, false);

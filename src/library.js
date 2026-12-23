@@ -304,7 +304,7 @@ export function normalizeLoreEntry(raw) {
     caseSensitive: normalizeBooleanFlag(e.caseSensitive ?? e.case_sensitive, false),
     matchWholeWords: normalizeBooleanFlag(e.matchWholeWords ?? e.match_whole_words, false),
     content: String(e.content || ''),
-    // 生图角色固定外观（最高优先级）：Moss 自然语言 + 通用标签；简短，可留空
+    // 生图角色固定外观（最高优先级）：统一使用通用标签；旧 appearanceMoss 仅保留兼容，不丢弃
     appearanceMoss: String(e.appearanceMoss ?? e.appearance_moss ?? '').trim().slice(0, 600),
     appearanceTags: String(e.appearanceTags ?? e.appearance_tags ?? '').trim().slice(0, 600),
     constant: Boolean(e.constant),

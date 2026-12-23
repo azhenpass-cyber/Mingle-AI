@@ -45,6 +45,16 @@
    - 不要改：`src/workflows.js`、`src/workflows.jsx`、`src/characters.js`、`src/imageRule.js`、`src/imageAppearance.js`、`src/imageRealism.js`、`src/ImageStudio.jsx`、`src/library.js`。
    - 详见 `改动记录/2026-12-23 T30-T31-下一步目标.md` 的 T31 部分。
 
+## 已完成（T32，本会话）
+
+- **T32 标签化出图与用户身份**（已实现，待主 Agent 验收合并）
+  - 移除 Moss 自然语言出图模式：`IMAGE_PROMPT_MODES` 只保留 tags，`normalizeImagePromptMode()` 恒返回 `'tags'`；`appearanceTags` 统一外观，旧 `appearanceMoss` 仅在 tags 为空时兼容回退且保存不丢；聊天配图/补图提示词只保留英文逗号标签风格；设置页移除“角色外观提示词风格”下拉，保存固定 `imagePromptMode: 'tags'`；T29 的 `minWords`/`maxWords` 字段名保留，语义改为标签数，默认输出哈希按 tags 重新生成 16 组基线。
+  - 新增 `settings.userDescription`（聊天最高优先级固定块，角色锁之后、角色卡之前，始终注入；与预设/世界书/角色卡冲突以用户身份为准）与 `settings.userAppearanceTags`（生图 synthetic user 放在角色列表最前，`characters` 含用户并按顺序拼 tags 前缀；可用角色名单含用户）；旧数据无新字段时为空、不注入、不生成 synthetic user。
+  - 写入范围：`src/imageAppearance.js`、`src/chatImages.js`、`src/characters.js`、`src/appCore.js`、`src/App.jsx`、`src/settings.jsx`、`src/dialogs.jsx`、`src/library.jsx`、`src/library.js`、`scripts/test-user-identity.mjs`、`scripts/test-*.mjs`、`package.json`、文档。
+  - 不要改：`src/imageRealism.js`、`src/workflows.*`、`main.cjs`、`preload.cjs`、`src/ImageStudio.jsx`、用户 `state.json`。
+  - 主 Agent 补充：同步移除 `src/imagePromptTools.js` 的“Moss 自然语言”片段分组，AI 改写统一标签风格（`ImageStudio.jsx` 未改）。
+  - 实现记录：`改动记录/2026-12-23 T32-标签化出图与用户身份.md`；测试：`scripts/test-user-identity.mjs`（9 项）；`npm test` 237 项 / 22 脚本。
+
 ## 已完成（第二批）
 
 - **T7 图片工作室细节优化**：`src/ImageStudio.jsx`、`src/imageStudio.css`（顶部保留唯一主生成按钮；已完成/已取消任务折叠；批量全部取消确认；详见 `改动记录/2026-12-23 T1-T5集成与T7-T8完成.md`）。
@@ -123,7 +133,7 @@ T1–T5 已由其他对话的智能体完成并报告，主 Agent 已验收、�
 - **T23. 全提示词上下文预算（已完成，本会话）**：新增 `src/promptBudget.js`、上下文预算设置、请求预览统计与历史裁剪；只裁历史、保护固定块/最新消息/平台锁。记录同上。
 - **T25. 结构化长期记忆（已完成，本会话）**：会话重要事实、全局记忆重要/分类、记忆注入预算；确定性注入，尚未实现向量检索。记录同上。
 - **QA 双智能体测试与全量修复（已完成，本会话）**：修复思考过程 OOC、仅思考停止、清空记忆文案、超预算可见提示、重试快照、ComfyUI 取消/竞态、2× 放大元数据、固定 seed 批量重复、state.json EPERM 重试；实现记录见 `改动记录/2026-12-23 QA测试与全量修复.md`。
-- **T29. 全局 AI 出图规则（可配置，已完成，本会话）**：聊天配图/补图的 AI img 提示词规则全局可配置（词数、堆叠、风格一致、固定外貌、可选字段、补充规则），设置页折叠区支持预览/恢复默认；默认规则与旧输出逐字节一致。实现见 `改动记录/2026-12-23 T29-全局出图规则.md`，测试 `scripts/test-image-rule.mjs` 已接入 `npm test`。
+- **T29. 全局 AI 出图规则（可配置，已完成，本会话）**：聊天配图/补图的 AI img 提示词规则全局可配置（标签数、堆叠、风格一致、固定外貌、可选字段、补充规则），设置页折叠区支持预览/恢复默认。T32 起 `minWords`/`maxWords` 语义改为标签数，默认输出基线按 tags 重新生成；实现见 `改动记录/2026-12-23 T29-全局出图规则.md` 与 `改动记录/2026-12-23 T32-标签化出图与用户身份.md`，测试 `scripts/test-image-rule.mjs` 已接入 `npm test`。
 - **T30. 开放工作流导入 + 提示词节点手动映射（已完成，主 Agent 已验收合并）**：任意 API 工作流照收、未知节点原样透传；识别不到提示词加载器时工作流中心手动选择正/负向节点（可搜索、支持显式无负向与自定义字段）；`main.cjs` 已去掉强制 `CLIPTextEncode` 依赖；不做节点/模型适配、不预检。详见 `改动记录/2026-12-23 T30-开放工作流导入.md` 与 `改动记录/2026-12-23 T30-T31-下一步目标.md`。
 - **T31. 便携数据目录 + 首次启动 ComfyUI 检测（已完成，主 Agent 已验收合并）**：数据默认放解压目录 `data/`、旧数据迁移、ComfyUI 服务探测；不扫描磁盘、不自动启动。实现见 `改动记录/2026-12-23 T31-便携数据目录与首次启动.md`，测试见 `scripts/test-data-root.mjs`。
 - **流式配图提前启动与截断消息保留（已完成）**：完整 img 块流式出现即入队生图；截断/空回复/流错误时保留已输出正文、思考过程与已开始图片。详见 `改动记录/2026-12-23 流式配图提前启动与截断消息保留.md`。
@@ -151,7 +161,7 @@ T1–T5 已由其他对话的智能体完成并报告，主 Agent 已验收、�
 
 ## 当前基线（供领取任务时参考）
 
-- `npm test`：225 项（21 个测试脚本：chat-images 11、models 14、image-prompt 17、import-compat 6、app-core 15、session-model 9、chat-meta 10、image-presets 10、texttools 9、provider-url 5、workflows-extra 12、workflow-open 14、security 14、role-guard 8、content-pack 13、worldinfo-extra 16、prompt-slots 5、prompt-budget 6、structured-memory 3、image-rule 13、data-root 15）
+- `npm test`：237 项（22 个测试脚本：chat-images 12、models 14、image-prompt 18、import-compat 6、app-core 15、session-model 9、chat-meta 10、image-presets 10、texttools 9、provider-url 5、workflows-extra 12、workflow-open 14、security 14、role-guard 8、content-pack 13、worldinfo-extra 16、prompt-slots 5、prompt-budget 6、structured-memory 3、image-rule 14、data-root 15、user-identity 9）
 - `npm run test:workflows`：1 项
 - `npm run build`：通过
 - 便携包：`release-package/Mingle AI-0.1.0-win.zip`（本地构建，不入库）

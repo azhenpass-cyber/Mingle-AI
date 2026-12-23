@@ -628,11 +628,9 @@ export function LibraryCenter({ presets, worldBooks, sessions = [], activePreset
                     </label>
                   </div>
                   <textarea className="lib-textarea" rows={3} value={entry.content} onChange={(event) => patchEntry(index, { content: event.target.value })} placeholder="命中关键词时注入给模型的设定内容" />
-                  <label className="lib-entry-keywords">角色外观 · Moss 自然语言（生图最高优先级，英文，1~2 句、简短）
-                    <textarea className="lib-textarea" rows={2} value={entry.appearanceMoss || ''} onChange={(event) => patchEntry(index, { appearanceMoss: event.target.value })} placeholder="例如：tall slender girl with long black hair in a high ponytail, violet eyes behind thin glasses, white shirt and dark pleated skirt" />
-                  </label>
-                  <label className="lib-entry-keywords">角色外观 · 通用标签（可选，逗号分隔；生图设置切到「通用标签」时使用）
+                  <label className="lib-entry-keywords">角色外观 · 通用标签（生图最高优先级，英文逗号标签）
                     <input value={entry.appearanceTags || ''} onChange={(event) => patchEntry(index, { appearanceTags: event.target.value })} placeholder="例如：1girl, long black hair, high ponytail, glasses, white shirt, dark pleated skirt" />
+                    <small className="field-hint">T32 起统一使用通用标签；旧版 Moss 自然语言外观字段仅作兼容保留（不会丢失），不再用于生图；仅当通用标签留空时才会回退读取旧字段。</small>
                   </label>
                 </div>)}
                 {!(draft.entries || []).length && <p className="cc-empty-text">还没有条目，点击右上角「添加条目」。</p>}

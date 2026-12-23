@@ -6,7 +6,6 @@ export const CUSTOM_SNIPPET_LIMIT = 50;
 /** 片段分类（顺序即 UI 下拉顺序；custom 分类只展示自定义片段）。 */
 export const PROMPT_SNIPPET_GROUPS = [
   { id: 'style', label: '画风' },
-  { id: 'moss', label: 'Moss 自然语言' },
   { id: 'camera', label: '镜头' },
   { id: 'lighting', label: '光线' },
   { id: 'quality', label: '质量' },
@@ -49,14 +48,6 @@ export const builtInPromptSnippets = [
     ['neon-lighting', 'neon lighting', '霓虹灯光'],
     ['dramatic-rim-light', 'dramatic rim light', '戏剧轮廓光'],
     ['overcast-soft-light', 'overcast soft light', '阴天柔光'],
-  ]),
-  ...builtInGroup('moss', 'Moss 自然语言', 'positive', [
-    ['moss-window-light', 'soft natural window light from the left', '左侧自然窗光'],
-    ['moss-candid', 'candid moment, natural expressions', '抓拍瞬间·自然表情'],
-    ['moss-film', '35mm lens, shallow depth of field, fine film grain', '35mm 浅景深·胶片颗粒'],
-    ['moss-low-angle', 'shot from a slightly low angle', '轻微仰拍'],
-    ['moss-skin', 'clean composition, realistic skin texture', '干净构图·真实肤质'],
-    ['moss-grading', 'cinematic color grading, gentle contrast', '电影调色·柔和对比'],
   ]),
   ...builtInGroup('quality', '质量', 'positive', [
     ['masterpiece', 'masterpiece', '杰作（老 SD 常用）'],
@@ -203,25 +194,25 @@ export function insertPromptFragment(current, fragment, { separator = ', ' } = {
 }
 
 export const AI_PROMPT_ACTIONS = [
-  { id: 'polish_en', label: '润色英文' },
-  { id: 'shorten', label: '缩短' },
-  { id: 'expand', label: '扩写' },
-  { id: 'rewrite', label: '重写' },
+  { id: 'polish_en', label: '润色英文标签' },
+  { id: 'shorten', label: '缩短标签' },
+  { id: 'expand', label: '扩写标签' },
+  { id: 'rewrite', label: '重写标签' },
 ];
 
 const AI_PROMPT_BASE_INSTRUCTION = [
-  '你是专业的 AI 绘画提示词编辑。请把用户给出的画面描述改写为适合生图模型的英文提示词。',
+  '你是专业的 AI 绘画提示词编辑。请把用户给出的画面描述改写为适合生图模型的英文标签提示词（tag 风格）。',
   '只输出改写后的英文生图提示词：不要解释、不要标题、不要编号、不要引号、不要前缀、不要 Markdown 代码块，也不要输出中文说明；最终只输出一行英文提示词。',
-  '保留原描述中的主体、人物数量、外貌、服装、场景、构图与核心意图，不要添加与原意冲突的内容；多个画面要素用英文逗号分隔。',
+  '必须使用英文逗号分隔的标签/短语，不要写完整句子、不要用句号、不要写自然语言段落；保留原描述中的主体、人物数量、外貌、服装、场景、构图与核心意图，多个画面要素用英文逗号分隔。',
   '若原文包含 {{char}}、{{user}}、{{appearance:角色名}} 等 {{...}} 占位符，请原样保留，不要替换或删除；不要编造新的占位符。',
-  '如果原提示词已经是标签风格（逗号分隔），保持标签风格；如果是自然语言，保持自然语言；不要强行改写画风或添加与当前工作流冲突的风格词。',
+  '保持标签风格，不要改成自然语言句子；不要强行改写画风或添加与当前工作流冲突的风格词。',
 ].join('\n');
 
 const AI_PROMPT_MODE_RULES = {
-  polish_en: '当前任务：润色英文。把原提示词润色为更自然、准确、地道的英文生图提示词，修正语法、拼写和语序，替换重复或含糊的用词；在不改变原意的前提下让表达更清晰、更有画面感，信息量与原文大致相当，不要大幅扩写或删减。',
-  shorten: '当前任务：缩短。把原提示词压缩为更精炼的英文生图提示词，保留主体、关键外观、场景、构图、风格以及最重要的光线和氛围，删除重复、空泛和次要修饰，尽量控制在 50 个英文单词以内。',
-  expand: '当前任务：扩写。在保留原意的前提下，把原提示词扩写为更完整、更有画面感的英文生图提示词，补充合理的光线、镜头、色彩、材质、背景与氛围细节；不要改变核心主体、人物数量和构图意图，不要堆砌互相矛盾的描述。',
-  rewrite: '当前任务：重写。在保留核心主体、人物数量、场景和构图意图的前提下，重新组织表达，把原提示词改写为更清晰、更有画面感、更适合生图模型的英文提示词；可以调整句式、语序和用词，并补充恰当的光线、镜头、材质与氛围细节，但不能偏离原意。',
+  polish_en: '当前任务：润色英文标签。把原标签润色为更准确、地道的英文标签，修正拼写、大小写和用词；在不改变原意的前提下让标签更清晰、更有画面感，标签数量与原文大致相当，不要大幅扩写或删减。',
+  shorten: '当前任务：缩短标签。把原标签压缩为更精炼的英文标签，保留主体、关键外观、场景、构图、风格以及最重要的光线和氛围，删除重复、空泛和次要修饰，尽量控制在 50 个英文标签以内。',
+  expand: '当前任务：扩写标签。在保留原意的前提下，把原标签扩写为更完整的英文标签，补充合理的光线、镜头、色彩、材质、背景与氛围标签；不要改变核心主体、人物数量和构图意图，不要堆砌互相矛盾的标签。',
+  rewrite: '当前任务：重写标签。在保留核心主体、人物数量、场景和构图意图的前提下，重新组织英文标签，让标签更清晰、更有画面感、更适合生图模型；可以调整词序和用词，并补充恰当的光线、镜头、材质与氛围标签，但不能偏离原意。',
 };
 
 /** 返回供对话模型使用的 system 指令；未知 mode 按 rewrite 处理。 */

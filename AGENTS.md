@@ -17,7 +17,7 @@
 
 ```powershell
 npm install                 # 首次安装
-npm test                    # 225 项（21 个脚本：chat-images / models / image-prompt / import-compat / app-core / session-model / chat-meta / image-presets / texttools / provider-url / workflows-extra / workflow-open / security / role-guard / content-pack / worldinfo-extra / prompt-slots / prompt-budget / structured-memory / image-rule / data-root）
+npm test                    # 237 项（22 个脚本：chat-images / models / image-prompt / import-compat / app-core / session-model / chat-meta / image-presets / texttools / provider-url / workflows-extra / workflow-open / security / role-guard / content-pack / worldinfo-extra / prompt-slots / prompt-budget / structured-memory / image-rule / data-root / user-identity）
 npm run test:data-root      # 15 项数据目录/迁移/ComfyUI 探测纯逻辑测试（无 Electron）
 npm run test:workflows      # 1 项 ComfyUI 工作流测试
 npm run build               # Vite 生产构建到 dist/
@@ -116,10 +116,11 @@ npm start
 截至 2026-12-23：
 
 - 仓库已初始化并推送；`main` 包含 UX 优化、双栏布局、生图高级参数收纳、导入兼容测试与工作流脱敏。
-- 测试：`npm test` 225 项（21 个脚本）+ `npm run test:workflows` 1 项，全部通过。
+- 测试：`npm test` 237 项（22 个脚本）+ `npm run test:workflows` 1 项，全部通过。
 - 第二批参考项目任务：T21 防出戏、T22 提示词槽位、T23 上下文预算、T24 世界书高级语义、T25 结构化长期记忆、T26 内容包核心已完成并验收；T27/T28 低优先登记。
 - T30 开放工作流导入 + 提示词节点手动映射已完成并验收：任意 API 格式工作流照收、未知节点原样透传、提示词节点可手动映射与搜索、主进程去掉强制 `CLIPTextEncode` 依赖；实现见 `改动记录/2026-12-23 T30-开放工作流导入.md`，测试见 `scripts/test-workflow-open.mjs`。
 - T31 便携数据目录 + 首次启动 ComfyUI 检测已完成并验收：数据根解析/回退、旧数据迁移计划与确认、首次启动卡片、本机 ComfyUI 短超时探测；实现见 `改动记录/2026-12-23 T31-便携数据目录与首次启动.md`，测试见 `scripts/test-data-root.mjs`（15 项）。T30 的 `workflowPrompt.cjs`、`src/workflows.js`、`src/workflows.jsx` 未被 T31 修改。
+- T32 标签化出图与用户身份已完成（待主 Agent 验收合并）：移除 Moss 自然语言出图模式，统一英文逗号标签（`imagePromptMode` 恒为 `tags`，旧 `appearanceMoss` 仅作 tags 为空时的兼容 fallback）；新增 `settings.userDescription`（聊天最高优先级固定注入，位于角色锁之后、角色卡之前）与 `settings.userAppearanceTags`（生图 synthetic user，放在角色列表最前，`characters` 含用户并按顺序拼 tags 前缀）。实现见 `改动记录/2026-12-23 T32-标签化出图与用户身份.md`，测试见 `scripts/test-user-identity.mjs`（9 项）；T29 的 `minWords`/`maxWords` 字段名保留，语义改为标签数，默认输出哈希已按 tags 重新生成 16 组基线。
 - 流式配图提前启动与截断消息保留已完成：完整 img 块流式出现即入队生图，截断/空回复/流错误保留已输出正文、思考过程与已开始图片；详见 `改动记录/2026-12-23 流式配图提前启动与截断消息保留.md`。
 - 便携包：`release-package/Mingle AI-0.1.0-win.zip`（本地构建，不入库）。
 - 可继续优化的方向见 `改动记录/2026-12-23 UX体验优化记录.md` 与 `2026-12-23 第二轮界面与导入优化.md` 的“未完成/后续”：

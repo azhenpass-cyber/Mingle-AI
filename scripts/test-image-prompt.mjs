@@ -11,6 +11,7 @@ import { buildImageFillInstruction, buildImageInstruction, mergeBlocksIntoStory,
 import { applyRealismLock, isRealisticWorkflow } from '../src/imageRealism.js';
 import { buildWorldInfoDetailed, normalizeWorldBook } from '../src/library.js';
 import { buildChatMessages, normalizePersona } from '../src/characters.js';
+import { aiPromptInstruction, builtInPromptSnippets, PROMPT_SNIPPET_GROUPS } from '../src/imagePromptTools.js';
 
 let passed = 0;
 const test = (name, fn) => {
@@ -58,22 +59,22 @@ test('只收集已启用世界书里带外观的角色', () => {
   assert.deepEqual(list[0].aliases.includes('爱莉'), true);
 });
 
-test('角色外观按左到右确定性放在提示词最前面（Moss）', () => {
+test('角色外观统一按通用标签、按左到右确定性放在提示词最前面（旧 moss 设置也归一为 tags）', () => {
   const list = collectCharacterAppearances([book]);
   const [item] = enrichImageBlocksWithAppearances([{
     title: '图书馆', characters: ['兰馨', '爱莉'],
     prompt: 'holding books and talking by the window',
   }], [book], { imagePromptMode: 'moss' });
-  assert.equal(item.prompt.startsWith('left to right: tall slender girl with a high black ponytail'), true);
-  assert.equal(item.prompt.includes('petite girl with long golden twin tails'), true);
-  assert.equal(item.prompt.indexOf('tall slender') < item.prompt.indexOf('petite girl'), true);
+  assert.equal(item.prompt.startsWith('left to right: 1girl, black high ponytail, violet eyes, glasses, white shirt, dark pleated skirt; 1girl, golden twin tails'), true);
+  assert.equal(item.prompt.includes('golden twin tails, blue eyes, red bow tie, beige cardigan'), true);
+  assert.equal(item.prompt.indexOf('black high ponytail') < item.prompt.indexOf('golden twin tails'), true);
   assert.equal(item.prompt.endsWith('holding books and talking by the window'), true);
   assert.deepEqual(item.characters, ['林兰馨', '秋月爱莉']);
-  assert.equal(item.promptMode, 'moss');
+  assert.equal(item.promptMode, 'tags');
   assert.equal(list.length, 2);
 });
 
-test('通用标签模式可选，单人不串、多人按左到右分组', () => {
+test('通用标签：单人不串、多人按左到右分组；normalize 恒为 tags', () => {
   const list = collectCharacterAppearances([book]);
   const single = applyCharacterAppearanceToPrompt('sitting in a classroom', {
     characters: ['秋月爱莉'],
@@ -88,29 +89,31 @@ test('通用标签模式可选，单人不串、多人按左到右分组', () =>
   assert.equal(duo.prompt.includes('golden twin tails, blue eyes, red bow tie, beige cardigan; 1girl'), true);
   assert.equal(duo.prompt.endsWith('sitting in a classroom'), true);
   assert.equal(normalizeImagePromptMode('tags'), 'tags');
-  assert.equal(normalizeImagePromptMode(''), 'moss');
+  assert.equal(normalizeImagePromptMode('moss'), 'tags');
+  assert.equal(normalizeImagePromptMode(''), 'tags');
+  assert.equal(normalizeImagePromptMode(undefined), 'tags');
 });
 
-test('宏 {{appearance:别名}} / {{user}} 可解析', () => {
+test('宏 {{appearance:别名}} / {{user}} 可解析（标签外观）', () => {
   const list = collectCharacterAppearances([book]);
   const resolved = resolveImagePromptMacros('{{appearance:兰馨}} hands a book to {{user}}', {
     appearances: list, mode: 'moss', userName: '阿振',
   });
   assert.equal(resolved.includes('{{'), false);
-  assert.equal(resolved.includes('tall slender girl'), true);
+  assert.equal(resolved.includes('1girl, black high ponytail, violet eyes, glasses'), true);
   assert.equal(resolved.includes('hands a book to 阿振'), true);
 });
 
 test('没有 characters 时按标题/提示词里的角色名兜底', () => {
   const { prompt, characters } = applyCharacterAppearanceToPrompt('秋月爱莉在舞台上唱歌', {}, collectCharacterAppearances([book]), 'moss');
   assert.deepEqual(characters, ['秋月爱莉']);
-  assert.equal(prompt.startsWith('petite girl with long golden twin tails'), true);
+  assert.equal(prompt.startsWith('1girl, golden twin tails, blue eyes, red bow tie, beige cardigan'), true);
   assert.equal(prompt.endsWith('秋月爱莉在舞台上唱歌'), true);
 });
 
 test('已有完整外观时不重复拼接', () => {
   const list = collectCharacterAppearances([book]);
-  const base = 'petite girl with long golden twin tails, blue eyes, red bow tie and beige cardigan, singing on stage';
+  const base = '1girl, golden twin tails, blue eyes, red bow tie, beige cardigan, singing on stage';
   const { prompt } = applyCharacterAppearanceToPrompt(base, { characters: ['秋月爱莉'] }, list, 'moss');
   assert.equal(prompt, base);
 });
@@ -122,26 +125,34 @@ test('img 块解析 characters 并规范去重', () => {
   assert.deepEqual(blocks[0].characters, ['秋月爱莉', '林兰馨']);
 });
 
-test('聊天生图指令包含 characters 规则与可用角色，且不硬编码 photorealistic', () => {
+test('聊天生图指令统一标签风格，包含 characters 规则与可用角色，且不硬编码 photorealistic', () => {
   const list = collectCharacterAppearances([book]);
-  const mossText = buildImageInstruction('story', { appearances: list, promptMode: 'moss' });
-  assert.match(mossText, /"characters":\[/);
-  assert.match(mossText, /characters：按本图人物从左到右/);
-  assert.match(mossText, /秋月爱莉、林兰馨/);
-  assert.equal(mossText.includes('用英文，以 photorealistic 开头'), false);
-  assert.match(mossText, /Moss 自然语言英文/);
+  const text = buildImageInstruction('story', { appearances: list, promptMode: 'moss' });
+  assert.match(text, /"characters":\[/);
+  assert.match(text, /characters：按本图人物从左到右/);
+  assert.match(text, /秋月爱莉、林兰馨/);
+  assert.equal(text.includes('用英文，以 photorealistic 开头'), false);
+  assert.equal(text.includes('Moss 自然语言'), false);
+  assert.match(text, /英文逗号分隔的通用标签/);
+  assert.match(text, /约 25~60 个英文标签/);
+  assert.equal(text.includes('英文词'), false);
   const realismText = buildImageInstruction('story', { appearances: list, promptMode: 'moss', realism: true });
   assert.match(realismText, /写实固定/);
   assert.match(realismText, /photorealistic 开头/);
   const tagsText = buildImageInstruction('story', { appearances: list, promptMode: 'tags' });
   assert.match(tagsText, /通用标签/);
+  assert.equal(tagsText, text);
   const fillText = buildImageFillInstruction({ missing: 1, expected: 2, actual: 1, appearances: list, promptMode: 'moss', styleExamples: ['photorealistic, a girl standing by the window, medium shot'] });
   assert.match(fillText, /"characters":\[/);
   assert.match(fillText, /秋月爱莉、林兰馨/);
   assert.equal(fillText.includes('photorealistic ...'), false);
+  assert.equal(fillText.includes('Moss 自然语言'), false);
+  assert.match(fillText, /英文逗号分隔标签/);
+  assert.match(fillText, /约 25~60 个英文标签/);
+  assert.equal(fillText.includes('英文词'), false);
   assert.match(fillText, /必须按照之前已有图片的提示词格式\/风格来写/);
   assert.match(fillText, /a girl standing by the window/);
-  assert.match(mossText, /风格一致/);
+  assert.match(text, /风格一致/);
 });
 
 test('写实工作流固定写实：补 photorealistic 并追加二次元负向词', () => {
@@ -264,6 +275,15 @@ test('补图校验：过滤 HTML/过短/只有风格词，补全空标题', () =
 test('buildAppearancePrefix 空列表返回空串', () => {
   assert.equal(buildAppearancePrefix([], 'moss'), '');
   assert.equal(buildAppearancePrefix([], 'tags'), '');
+});
+
+test('提示词辅助工具不再提供 Moss 自然语言片段，AI 改写统一标签风格', () => {
+  assert.equal(PROMPT_SNIPPET_GROUPS.some((group) => group.id === 'moss' || /Moss 自然语言/.test(group.label)), false);
+  assert.equal(builtInPromptSnippets.some((snippet) => /Moss 自然语言/.test(snippet.group || '')), false);
+  const instruction = aiPromptInstruction('rewrite');
+  assert.match(instruction, /英文标签提示词/);
+  assert.match(instruction, /英文逗号分隔/);
+  assert.equal(instruction.includes('保持自然语言'), false);
 });
 
 console.log(`\n${passed} tests passed.`);

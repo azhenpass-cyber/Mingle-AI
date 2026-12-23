@@ -65,7 +65,7 @@ const NAV_ITEMS = [
   { key: 'general', label: '设置', icon: Settings2 },
 ];
 const NAV_KEYWORDS = {
-  image: '生图 API 接口 生图设置 每轮 图片数 数量 配图 滑块 画布 比例 分辨率 自定义 comfyui 工作流 提示词 角色外观 出图规则 配图规则 提示词规则 生图规则 AI 出图规则 词数 补充规则',
+  image: '生图 API 接口 生图设置 每轮 图片数 数量 配图 滑块 画布 比例 分辨率 自定义 comfyui 工作流 提示词 角色外观 通用标签 用户外观 出图规则 配图规则 提示词规则 生图规则 AI 出图规则 标签数 英文标签 补充规则',
   models: '模型 接口 api 聊天 语音 朗读 tts 请求路径 模型列表 测试连接 v1',
   characters: '角色 角色卡 角色编辑器 删除角色',
   images: '图片 图片创作 生图 张数 数量 每轮 配图 滑块 画布 比例 分辨率 自定义 comfyui 工作流',
@@ -75,10 +75,15 @@ const NAV_KEYWORDS = {
   regex: '正则 规则 替换 匹配 过滤 显示',
   memory: '记忆 长记忆 总结 全局记忆 前情提要 摘要',
   plugins: '插件 卸载 运行 安装 权限 错误',
-  general: '设置 用户身份 昵称 名字 头像 颜色 我 主题 外观 纸白 夜墨 青绿 暖砂 雾蓝 数据 目录 备份 恢复 导出 导入 反馈 报错 诊断 zip 关于 版本 便携 迁移 comfyui 检测',
+  general: '设置 用户身份 用户描述 用户外观 用户外观标签 主角 人设 性别 年龄 身份 昵称 名字 头像 颜色 我 主题 外观 纸白 夜墨 青绿 暖砂 雾蓝 数据 目录 备份 恢复 导出 导入 反馈 报错 诊断 zip 关于 版本 便携 迁移 comfyui 检测',
 };
 /** 设置搜索的字段级结果：切换 section/panel 后按 data-settings-anchor 滚动到具体字段并短暂高亮。 */
 const SEARCH_FIELDS = [
+  {
+    key: 'user-identity', label: '用户身份与描述', badge: '设置', icon: UserRound,
+    section: 'general', panel: '', anchor: 'user-identity',
+    keywords: '用户身份 用户描述 用户外观 用户外观标签 主角 人设 性别 年龄 身份 外貌 服装 性格 昵称 名字 头像 颜色 userName userDescription userAppearanceTags',
+  },
   {
     key: 'chat-image-count', label: '每轮生成图片数', badge: '生图设置', icon: ImageIcon,
     section: 'image', panel: '', anchor: 'chat-image-count',
@@ -87,7 +92,7 @@ const SEARCH_FIELDS = [
   {
     key: 'ai-image-rule', label: 'AI 出图规则', badge: '生图设置', icon: ImageIcon,
     section: 'image', panel: '', anchor: 'ai-image-rule',
-    keywords: '出图规则 配图规则 提示词规则 生图规则 规则 prompt rule 最小英文词数 最大英文词数 补充规则 禁止堆叠 风格一致 固定外貌 可选字段',
+    keywords: '出图规则 配图规则 提示词规则 生图规则 规则 prompt rule 最小标签数 最大标签数 英文标签 标签数 补充规则 禁止堆叠 风格一致 固定外貌 可选字段',
   },
   {
     key: 'tts-settings', label: '语音设置', badge: '朗读', icon: Volume2,
@@ -966,7 +971,7 @@ function ImageSettingsPanel({ settings, providers, workflows, state, onUpdateSet
   const [countMode, setCountMode] = useState(initialSoft ? 'fixed_soft' : (initialFixed ? 'fixed' : initialCount));
   const [countValue, setCountValue] = useState(initialSoft ? initialSoft[1] : (initialFixed ? initialCount : '3'));
   const [promptConfirm, setPromptConfirm] = useState(settings.imagePromptConfirm === true);
-  const [promptMode, setPromptMode] = useState(settings.imagePromptMode === 'tags' ? 'tags' : 'moss');
+  // T32：出图提示词统一为标签（tags），不再暴露「角色外观提示词风格」下拉；保存时仍写 tags 兼容旧数据。
   const savedImageRule = normalizeImageRule(settings.imageRule);
   const [ruleMinWords, setRuleMinWords] = useState(String(savedImageRule.minWords));
   const [ruleMaxWords, setRuleMaxWords] = useState(String(savedImageRule.maxWords));
@@ -997,8 +1002,7 @@ function ImageSettingsPanel({ settings, providers, workflows, state, onUpdateSet
   // 滑块没有硬上限：默认覆盖到 100，输入更大的数字时滑块范围会自动跟着扩展
   const sliderMax = Math.max(100, fixedCount);
   const rulePreviewText = buildImageInstruction(effectiveCount, {
-    promptMode,
-    appearances: collectCharacterAppearances(state?.worldBooks || []),
+    appearances: collectCharacterAppearances(state?.worldBooks || [], settings),
     realism: isRealisticWorkflow(activeWorkflow),
     rule: ruleDraft,
   });
@@ -1010,7 +1014,6 @@ function ImageSettingsPanel({ settings, providers, workflows, state, onUpdateSet
     || workflowId !== (settings.activeWorkflowId || '')
     || effectiveCount !== savedCount
     || promptConfirm !== (settings.imagePromptConfirm === true)
-    || promptMode !== (settings.imagePromptMode === 'tags' ? 'tags' : 'moss')
     || ruleDirty
     || upscaleEnabled !== (settings.imageUpscaleEnabled !== false)
     || workflowParamsDirty;
@@ -1032,7 +1035,7 @@ function ImageSettingsPanel({ settings, providers, workflows, state, onUpdateSet
     const settingsPatch = {
       activeImageProviderId: providerId, defaultImageSize: size, activeWorkflowId: workflowId,
       chatImageCount, imagePromptConfirm: promptConfirm === true,
-      imagePromptMode: promptMode === 'tags' ? 'tags' : 'moss',
+      imagePromptMode: 'tags',
       imageRule,
       imageUpscaleEnabled: upscaleEnabled !== false,
     };
@@ -1204,32 +1207,24 @@ function ImageSettingsPanel({ settings, providers, workflows, state, onUpdateSet
             : '严格模式：无论长短都必须配满 N 张，短回复/选项也照常强行配满；只有明确需要固定张数时再用。'}</span>
         </div>}
       </div>
-      <div className="st-field">
-        <label className="st-field">角色外观提示词风格
-          <select value={promptMode} onChange={(event) => setPromptMode(event.target.value)}>
-            <option value="moss">Moss 自然语言（推荐，默认；多人也稳定）</option>
-            <option value="tags">通用标签（适合单人 / SDXL / NAI；Moss 多人可能串属性）</option>
-          </select>
-        </label>
-        <span className="field-hint">角色的固定外观来自「世界书条目 → 角色外观」字段：系统会按本图出场角色从左到右，把固定外观自动放在提示词最前面（最高优先级）；这里选择使用 Moss 自然语言版还是通用标签版。生成时 AI 只写动作/场景/镜头，不再重复改写角色外貌。</span>
-      </div>
+      <p className="field-hint" style={{ margin: 0 }}>角色固定外观统一使用「通用标签」：世界书条目 →「角色外观 · 通用标签」与「设置 → 用户身份 → 用户外观标签」；旧版 Moss 自然语言外观仅作兼容保留（仅当通用标签为空时回退读取）。系统会按本图出场角色从左到右把固定外观自动放在提示词最前面（最高优先级）；AI 只写动作/场景/镜头，不再重复改写角色外貌。</p>
       <details className="st-workflow-advanced" data-settings-anchor="ai-image-rule" open>
         <summary className="st-advanced-summary" title="展开/收起全局 AI 出图规则">
           <span className="st-advanced-head"><SlidersHorizontal size={15} aria-hidden="true" /><b>AI 出图规则（全局）</b></span>
-          <span className="st-advanced-values">词数 {ruleDraft.minWords}~{ruleDraft.maxWords} · {ruleDraft.forbidStacking ? '禁止堆叠' : '不强制堆叠'} · {ruleDraft.styleConsistency ? '沿用前文风格' : '不强制沿用风格'}</span>
+          <span className="st-advanced-values">标签数 {ruleDraft.minWords}~{ruleDraft.maxWords} · {ruleDraft.forbidStacking ? '禁止堆叠' : '不强制堆叠'} · {ruleDraft.styleConsistency ? '沿用前文风格' : '不强制沿用风格'}</span>
           <ChevronUp size={15} className="st-details-chevron" aria-hidden="true" />
         </summary>
         <div className="st-advanced-body">
-          <p className="st-panel-desc" style={{ margin: 0 }}>只影响聊天配图和自动补图时 AI 生成的 img 提示词；图片工作室手动提示词与 AI 改写不受影响。默认值保持旧行为，修改后仍需点击下方「保存设置」。</p>
+          <p className="st-panel-desc" style={{ margin: 0 }}>只影响聊天配图和自动补图时 AI 生成的 img 提示词（英文逗号标签风格）；图片工作室手动提示词与 AI 改写不受影响。修改后仍需点击下方「保存设置」。</p>
           <div className="st-row2">
-            <label className="st-field">最小英文词数（5~200）
+            <label className="st-field">最小标签数（5~200）
               <input type="number" min="5" max="200" step="1" value={ruleMinWords} onChange={(event) => setRuleMinWords(event.target.value)} />
             </label>
-            <label className="st-field">最大英文词数（5~200）
+            <label className="st-field">最大标签数（5~200）
               <input type="number" min="5" max="200" step="1" value={ruleMaxWords} onChange={(event) => setRuleMaxWords(event.target.value)} />
             </label>
           </div>
-          {ruleSwapHint && <span className="field-hint" style={{ color: 'var(--t-danger, #b94a48)' }}>最小值大于最大值；保存时会自动交换为 {ruleDraft.minWords}~{ruleDraft.maxWords}。</span>}
+          {ruleSwapHint && <span className="field-hint" style={{ color: 'var(--t-danger, #b94a48)' }}>最小标签数大于最大标签数；保存时会自动交换为 {ruleDraft.minWords}~{ruleDraft.maxWords}。</span>}
           <div className="st-rule-checks">
             <label className="st-check"><input type="checkbox" checked={ruleForbidStacking} onChange={(event) => setRuleForbidStacking(event.target.checked)} />禁止 img 堆叠</label>
             <label className="st-check"><input type="checkbox" checked={ruleStyleConsistency} onChange={(event) => setRuleStyleConsistency(event.target.checked)} />沿用前文风格</label>
@@ -1261,18 +1256,32 @@ function ImageSettingsPanel({ settings, providers, workflows, state, onUpdateSet
 function IdentitySection({ settings, onUpdateSettings, onToast, onDirtyChange }) {
   const [name, setName] = useState(settings.userName || '你');
   const [color, setColor] = useState(settings.userColor || IDENTITY_COLORS[0]);
+  const [description, setDescription] = useState(String(settings.userDescription || ''));
+  const [appearanceTags, setAppearanceTags] = useState(String(settings.userAppearanceTags || ''));
   const display = name.trim() || '你';
-  const dirty = display !== (settings.userName || '你') || color !== (settings.userColor || IDENTITY_COLORS[0]);
+  const savedDescription = String(settings.userDescription || '').trim();
+  const savedAppearanceTags = String(settings.userAppearanceTags || '').trim();
+  const nextDescription = description.trim();
+  const nextAppearanceTags = appearanceTags.trim();
+  const dirty = display !== (settings.userName || '你')
+    || color !== (settings.userColor || IDENTITY_COLORS[0])
+    || nextDescription !== savedDescription
+    || nextAppearanceTags !== savedAppearanceTags;
   useDirtyFlag(onDirtyChange, 'identity', '用户身份', dirty);
 
   function save() {
-    onUpdateSettings({ userName: display, userColor: color });
+    onUpdateSettings({
+      userName: display,
+      userColor: color,
+      userDescription: nextDescription,
+      userAppearanceTags: nextAppearanceTags,
+    });
     onToast('用户身份已保存。');
   }
 
   return <>
-    <p className="st-panel-desc">设置你在对话中的显示名称和头像颜色，会用于聊天气泡署名和对话导出。</p>
-    <div className="st-form">
+    <p className="st-panel-desc">设置你在对话中的显示名称、头像颜色、用户描述与用户外观标签；前两项用于聊天气泡署名和对话导出，后两项用于 AI 角色扮演与生图。</p>
+    <div className="st-form" data-settings-anchor="user-identity">
       <div className="st-identity-preview">
         <span className="st-user-avatar" style={{ background: color }}>{display.slice(0, 1)}</span>
         <div><b style={{ fontSize: 13 }}>{display}</b><div style={{ fontSize: 11.5, color: 'var(--st-muted, #5f6b67)', marginTop: 3 }}>这是你在对话里的样子</div></div>
@@ -1283,6 +1292,14 @@ function IdentitySection({ settings, onUpdateSettings, onToast, onDirtyChange })
           {IDENTITY_COLORS.map((swatch) => <button key={swatch} style={{ background: swatch, '--swatch': swatch }} className={color === swatch ? 'picked' : ''} title={swatch} onClick={() => setColor(swatch)}>{color === swatch && <Check size={13} />}</button>)}
         </div>
       </div>
+      <label className="st-field">用户描述
+        <textarea rows={4} maxLength={2000} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="例如：阿振，男，20 岁，大学生；黑色短发，常穿深色连帽外套；性格沉稳、话不多。" />
+        <small>AI 每次都会读到，最高优先级；建议写清性别/年龄/身份/外貌/服装/性格。与预设或世界书冲突时以这里为准；留空则不注入。{description.length}/2000</small>
+      </label>
+      <label className="st-field">用户外观标签
+        <input value={appearanceTags} maxLength={600} onChange={(event) => setAppearanceTags(event.target.value)} placeholder="例如：1boy, male, 20-year-old, short black hair, dark hoodie, jeans" />
+        <small>英文逗号标签，用于生图时作为用户的固定外观（例如 1boy, male, 18-year-old, ...）；会按本图出场顺序拼在提示词最前面（最高优先级）。留空则不生成用户固定外观。</small>
+      </label>
       <div className="st-actions"><button className="save-button" onClick={save}><Save size={15} />保存设置</button></div>
     </div>
   </>;

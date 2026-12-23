@@ -1,76 +1,45 @@
-﻿import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { DEFAULT_IMAGE_RULE, normalizeImageRule } from '../src/imageRule.js';
 import { buildImageFillInstruction, buildImageInstruction } from '../src/chatImages.js';
 import { defaults } from '../src/appCore.js';
 
+// T32：统一 tags 后重新生成的新基线（16 组：auto/story/soft:4/固定 3 × 写实/非写实 × 无角色/两角色）。
 const BASELINE_INSTRUCTION_HASHES = {
-  "auto|moss|non|nochars": "d77da2c53bea4fb8281eba7e2608675a7dffe7ecdc6271c0c18d2ba3996330b6",
-  "auto|moss|non|twochars": "0192d624834d77bae7810a9c940dcc41694b6cc2c9cd9afee5fa84af9385f9be",
-  "auto|moss|real|nochars": "5340462fd5796d711718abe6b2ac9f9ab719fb3301226e183b3f470ce20745f2",
-  "auto|moss|real|twochars": "8f7fb41112c1f663380c840c775b420249984ca0ec947de62a4d0a2e2fb4201a",
-  "auto|tags|non|nochars": "e518a77cef7f215cc3fc768e8b0e02029c1b42598549873a821dd9a8c1aebb29",
-  "auto|tags|non|twochars": "21364428995a5be35063168fa0f95ddcafe79c2a76fce8e2a74e3ff330381692",
-  "auto|tags|real|nochars": "a8ef4fe616c3b6594832d19ba0a7720d8151525f2ea31daecd6ac89e01c00000",
-  "auto|tags|real|twochars": "3e17d7ea95e18ef56dfdd1916e05b108be2d6b38fc2b99c0bf915905e20712c7",
-  "story|moss|non|nochars": "e87eab6dd31be6872aaa64235caa57cb143d9b42c4b8985232dedef6e122996c",
-  "story|moss|non|twochars": "e68f74c21ed78a9770ec4f1b301bb0867aa068a8bc2a10e2cda263f8c33b236b",
-  "story|moss|real|nochars": "a31559df3eb1f4042b2b93d765bcbd139a9d0494e7053e8d4ce208407f5f01e1",
-  "story|moss|real|twochars": "75f094d6747b73a08565acf4474dc760f8fde9ee2e69432ea797bd1d33d803f7",
-  "story|tags|non|nochars": "b6b0954adb56757eda980ddf08323a28a717070e9e8078f97998f291e938f645",
-  "story|tags|non|twochars": "b226282f539e473beea6f035231115be3388c6d405af97580dea21b5e1e533b1",
-  "story|tags|real|nochars": "0412c7587b01c040e778f13adfd32a63b6006069a913544f10737918c089b8ef",
-  "story|tags|real|twochars": "e5d138861547abcc7a5407aa6aca992b17c77abc94fe14d5bded8461f3fda1c5",
-  "soft:4|moss|non|nochars": "726029e952ae9c427d6fe6fcea1ea1472910b37f2ac1c9fac749ed55bda6073d",
-  "soft:4|moss|non|twochars": "c89360173818de89385c097dd322b82dec59950be986ca4cab857a888634fb2f",
-  "soft:4|moss|real|nochars": "2a40ae301d15c125308f8a323a7ff8f9e466db1c1bdd9ee85323ca4c4210f407",
-  "soft:4|moss|real|twochars": "254b054859c426f3fb46f478da7adaa4dd1cf411c40b9b9940cc70b6f4fec928",
-  "soft:4|tags|non|nochars": "3d39e7c8e232d1432d9f490d108a2e237e4b828e623414bfb9d1db14eae58c9b",
-  "soft:4|tags|non|twochars": "75a042b82ca03a3facf6c6157bab2350e64d68e33999b6a2467129e4c94490ff",
-  "soft:4|tags|real|nochars": "003e5778cd0325a22cd14dc9501f589e5e6c47d0a1b31a1f7f612ae2ae9d88d4",
-  "soft:4|tags|real|twochars": "7efe3d047dd4b4afff3e34a4fc59d7656ee7ebd25bb19de12eda1e46d18928fd",
-  "3|moss|non|nochars": "6c565c30e5700d65ed65d45b38b6c0c121b47ee622da5e182641aa8e29571204",
-  "3|moss|non|twochars": "5e7bfe38febfb695da272dcb83d2b982d2e2af6c9f97fa733c7d8195dedace02",
-  "3|moss|real|nochars": "39745c3f4a25d42acdc2dc5c55c58257616992ba7e8291d5f2d9022b7a7cd68e",
-  "3|moss|real|twochars": "30d43d857c7161cea7b2c51c89b0dca6b7fc0cca04f96b8ccfa738e41eb7ed71",
-  "3|tags|non|nochars": "b0ea79bea62fa375e5dcb43d388a60825acef5cdcaf371c5fe407d2bc11e50d8",
-  "3|tags|non|twochars": "ed5aca88daa602401a2cab5512cbfc84388514477fc2867a37d4e6e4874ccfff",
-  "3|tags|real|nochars": "52a4c42ec1e6d9c49c82daecf6d71bace6272e155c06f0a2b6240e648d617fa5",
-  "3|tags|real|twochars": "0f4d5a79b2e44021d723c00cc45eb71eeaea8da7eaea863c4d417f8d59d5553c"
+  "auto|tags|non|nochars": "ebe329877dcec6087b8639a5cae25ee95d2f5eaaa17d9cbb48a6d99da498ca24",
+  "auto|tags|non|twochars": "705cea9f05f462e89058f6d22eebb57a61b4d44667e0891f551635cd3cbbe26d",
+  "auto|tags|real|nochars": "742313f83b189db9961633529d0ac796df7c35f07d52115f7df61ce6238c4b36",
+  "auto|tags|real|twochars": "bd95843d5a76e5a533cd635a01be5c890070c10c949f1a8036c34d91a3a5c349",
+  "story|tags|non|nochars": "67105fe5a5c5bd747ba12b0ae6835594ac38a2c422abdb2bea87711083684358",
+  "story|tags|non|twochars": "8d812750c566e184f23fc14d03d267bc100645e2815f65f378798f3c16d2676e",
+  "story|tags|real|nochars": "71913e2ff006f22dcc0b51e176f18217396aa9b5ec7f5f0ace9cebe859fc4923",
+  "story|tags|real|twochars": "b0f9b32b8099d278ad5811cea249098553402107fe8e38c0038df9d7bce45b69",
+  "soft:4|tags|non|nochars": "813c8e7fadcd854df7ed53fd002efc7a36f20a72d0797b544c61fc7b884f1ca4",
+  "soft:4|tags|non|twochars": "02fa003db03c6e6c306dd7a37e7e6969e5769041ffa8733c089d6523c2bd8ef5",
+  "soft:4|tags|real|nochars": "0f65ff2f81b6dd9a396d5810f177d91db5b877ebac563f25d2c472596dc5a46c",
+  "soft:4|tags|real|twochars": "5d8f216143ddb8166e8fa8ef363ac725590214653489717223cf5e99ef53cd9d",
+  "3|tags|non|nochars": "edae7c4018986045e4fb377eb06379f049b99c1d104474154356cc9dd38d0d4e",
+  "3|tags|non|twochars": "924b71ad65c35d2c74d4ec0b6096dde2a68c9b24fb52a2ae9f0b8d00e51d1f05",
+  "3|tags|real|nochars": "f191130c036ce6c32faf954d15ea324e4164b0850a337e8eedb4b7a6ae824da6",
+  "3|tags|real|twochars": "6993e10310f92924c94eb1f43291253f11102814e785987234473a7da8b3fc37"
 };
 const BASELINE_FILL_HASHES = {
-  "auto|moss|non|nochars": "4d55a7ba3cefd9cf5ccd58d765e7fc845ad10d83793c9a8c4ee190753b1374f7",
-  "auto|moss|non|twochars": "5e0af72a4b304912de14dc43b02a6e3e341bbec498fb965b6db91f18ffe502cb",
-  "auto|moss|real|nochars": "79753ce5ffa9767704e7a51b3d26452f113c588f456f2a49c0125dbc5e76384e",
-  "auto|moss|real|twochars": "060d9f6bd70cb04f76593ee8b226fd85c9db3f2decd58576481d4c4c038175e7",
-  "auto|tags|non|nochars": "9d0bff7cb7abeecb30dc26409e58073bcc3374725da69bf699fc17cfed458bc9",
-  "auto|tags|non|twochars": "850d05f0431524d2deb05dc9b3eb6eb19f8fc37206a277f4e74d405b7a001316",
-  "auto|tags|real|nochars": "9eca4a8c7a48aab3cf05e093321b39eec53124c729377b954de87613d670c550",
-  "auto|tags|real|twochars": "9a17d99ad36c0b262591e943e2b1399097304034e24a3ac74711bb23abb00e73",
-  "story|moss|non|nochars": "4d55a7ba3cefd9cf5ccd58d765e7fc845ad10d83793c9a8c4ee190753b1374f7",
-  "story|moss|non|twochars": "5e0af72a4b304912de14dc43b02a6e3e341bbec498fb965b6db91f18ffe502cb",
-  "story|moss|real|nochars": "79753ce5ffa9767704e7a51b3d26452f113c588f456f2a49c0125dbc5e76384e",
-  "story|moss|real|twochars": "060d9f6bd70cb04f76593ee8b226fd85c9db3f2decd58576481d4c4c038175e7",
-  "story|tags|non|nochars": "9d0bff7cb7abeecb30dc26409e58073bcc3374725da69bf699fc17cfed458bc9",
-  "story|tags|non|twochars": "850d05f0431524d2deb05dc9b3eb6eb19f8fc37206a277f4e74d405b7a001316",
-  "story|tags|real|nochars": "9eca4a8c7a48aab3cf05e093321b39eec53124c729377b954de87613d670c550",
-  "story|tags|real|twochars": "9a17d99ad36c0b262591e943e2b1399097304034e24a3ac74711bb23abb00e73",
-  "soft:4|moss|non|nochars": "4d55a7ba3cefd9cf5ccd58d765e7fc845ad10d83793c9a8c4ee190753b1374f7",
-  "soft:4|moss|non|twochars": "5e0af72a4b304912de14dc43b02a6e3e341bbec498fb965b6db91f18ffe502cb",
-  "soft:4|moss|real|nochars": "79753ce5ffa9767704e7a51b3d26452f113c588f456f2a49c0125dbc5e76384e",
-  "soft:4|moss|real|twochars": "060d9f6bd70cb04f76593ee8b226fd85c9db3f2decd58576481d4c4c038175e7",
-  "soft:4|tags|non|nochars": "9d0bff7cb7abeecb30dc26409e58073bcc3374725da69bf699fc17cfed458bc9",
-  "soft:4|tags|non|twochars": "850d05f0431524d2deb05dc9b3eb6eb19f8fc37206a277f4e74d405b7a001316",
-  "soft:4|tags|real|nochars": "9eca4a8c7a48aab3cf05e093321b39eec53124c729377b954de87613d670c550",
-  "soft:4|tags|real|twochars": "9a17d99ad36c0b262591e943e2b1399097304034e24a3ac74711bb23abb00e73",
-  "3|moss|non|nochars": "4d55a7ba3cefd9cf5ccd58d765e7fc845ad10d83793c9a8c4ee190753b1374f7",
-  "3|moss|non|twochars": "5e0af72a4b304912de14dc43b02a6e3e341bbec498fb965b6db91f18ffe502cb",
-  "3|moss|real|nochars": "79753ce5ffa9767704e7a51b3d26452f113c588f456f2a49c0125dbc5e76384e",
-  "3|moss|real|twochars": "060d9f6bd70cb04f76593ee8b226fd85c9db3f2decd58576481d4c4c038175e7",
-  "3|tags|non|nochars": "9d0bff7cb7abeecb30dc26409e58073bcc3374725da69bf699fc17cfed458bc9",
-  "3|tags|non|twochars": "850d05f0431524d2deb05dc9b3eb6eb19f8fc37206a277f4e74d405b7a001316",
-  "3|tags|real|nochars": "9eca4a8c7a48aab3cf05e093321b39eec53124c729377b954de87613d670c550",
-  "3|tags|real|twochars": "9a17d99ad36c0b262591e943e2b1399097304034e24a3ac74711bb23abb00e73"
+  "auto|tags|non|nochars": "511198e45c2c93e673d55d55b2de206b876f29b05fbd6a80d0d72312cacf5a71",
+  "auto|tags|non|twochars": "4e14971c9489a97372e1828473405785715e95cbceb2af4481f1c3823ce3f963",
+  "auto|tags|real|nochars": "98f3223f0ec56232263422ec60257da7e063c21a854691f4ca836492bd0f7a04",
+  "auto|tags|real|twochars": "4795ca8aa9039728c2c2395309b6c2f317440a813b075d8918b1997484f020d0",
+  "story|tags|non|nochars": "511198e45c2c93e673d55d55b2de206b876f29b05fbd6a80d0d72312cacf5a71",
+  "story|tags|non|twochars": "4e14971c9489a97372e1828473405785715e95cbceb2af4481f1c3823ce3f963",
+  "story|tags|real|nochars": "98f3223f0ec56232263422ec60257da7e063c21a854691f4ca836492bd0f7a04",
+  "story|tags|real|twochars": "4795ca8aa9039728c2c2395309b6c2f317440a813b075d8918b1997484f020d0",
+  "soft:4|tags|non|nochars": "511198e45c2c93e673d55d55b2de206b876f29b05fbd6a80d0d72312cacf5a71",
+  "soft:4|tags|non|twochars": "4e14971c9489a97372e1828473405785715e95cbceb2af4481f1c3823ce3f963",
+  "soft:4|tags|real|nochars": "98f3223f0ec56232263422ec60257da7e063c21a854691f4ca836492bd0f7a04",
+  "soft:4|tags|real|twochars": "4795ca8aa9039728c2c2395309b6c2f317440a813b075d8918b1997484f020d0",
+  "3|tags|non|nochars": "511198e45c2c93e673d55d55b2de206b876f29b05fbd6a80d0d72312cacf5a71",
+  "3|tags|non|twochars": "4e14971c9489a97372e1828473405785715e95cbceb2af4481f1c3823ce3f963",
+  "3|tags|real|nochars": "98f3223f0ec56232263422ec60257da7e063c21a854691f4ca836492bd0f7a04",
+  "3|tags|real|twochars": "4795ca8aa9039728c2c2395309b6c2f317440a813b075d8918b1997484f020d0"
 };
 
 let passed = 0;
@@ -88,14 +57,12 @@ const hashOf = (text) => crypto.createHash('sha256').update(text, 'utf8').digest
 const appearancesSets = [[], [{ name: '角色甲', aliases: ['甲'] }, { name: '角色乙', aliases: ['乙'] }]];
 const baselineCases = [];
 for (const count of ['auto', 'story', 'soft:4', '3']) {
-  for (const promptMode of ['moss', 'tags']) {
-    for (const realism of [false, true]) {
-      for (const [index, appearances] of appearancesSets.entries()) {
-        baselineCases.push({
-          key: count + '|' + promptMode + '|' + (realism ? 'real' : 'non') + '|' + (index === 0 ? 'nochars' : 'twochars'),
-          count, promptMode, realism, appearances,
-        });
-      }
+  for (const realism of [false, true]) {
+    for (const [index, appearances] of appearancesSets.entries()) {
+      baselineCases.push({
+        key: count + '|tags|' + (realism ? 'real' : 'non') + '|' + (index === 0 ? 'nochars' : 'twochars'),
+        count, promptMode: 'tags', realism, appearances,
+      });
     }
   }
 }
@@ -124,7 +91,7 @@ test('imageRule: normalize 缺失/非法值回退默认且不共享引用', () =
   assert.equal(DEFAULT_IMAGE_RULE.customInstruction, '');
 });
 
-test('imageRule: 词数边界、非法输入与 min>max 交换', () => {
+test('imageRule: 标签数边界（minWords/maxWords 字段名保留）、非法输入与 min>max 交换', () => {
   assert.equal(normalizeImageRule({ minWords: 1, maxWords: 999 }).minWords, 5);
   assert.equal(normalizeImageRule({ minWords: 1, maxWords: 999 }).maxWords, 200);
   assert.deepEqual([normalizeImageRule({ minWords: 80, maxWords: 20 }).minWords, normalizeImageRule({ minWords: 80, maxWords: 20 }).maxWords], [20, 80]);
@@ -146,7 +113,7 @@ test('imageRule: 开关归一化、字符串限制与 trim', () => {
   assert.equal(normalizeImageRule({ customInstruction: '  柔和光线  ' }).customInstruction, '柔和光线');
 });
 
-test('imageRule: 默认 rule 与重构前 32 组 instruction/fill 输出哈希一致', () => {
+test('imageRule: 默认 rule 下 16 组 tags instruction/fill 输出哈希与新基线一致', () => {
   for (const item of baselineCases) {
     const instruction = buildImageInstruction(item.count, { promptMode: item.promptMode, realism: item.realism, appearances: item.appearances });
     const fill = buildImageFillInstruction({ missing: 1, expected: 0, actual: 0, promptMode: item.promptMode, realism: item.realism, appearances: item.appearances, styleExamples: [] });
@@ -155,15 +122,35 @@ test('imageRule: 默认 rule 与重构前 32 组 instruction/fill 输出哈希�
   }
 });
 
-test('imageRule: 默认文案保留旧约束与可选字段', () => {
+test('imageRule: 旧 promptMode=moss 一律按 tags 输出，不再出现 Moss 自然语言', () => {
+  for (const count of ['auto', 'story', 'soft:4', '3']) {
+    const mossInput = buildImageInstruction(count, { promptMode: 'moss', realism: false, appearances: [] });
+    const tagsInput = buildImageInstruction(count, { promptMode: 'tags', realism: false, appearances: [] });
+    assert.equal(mossInput, tagsInput, 'instruction ' + count);
+    assert.equal(mossInput.includes('Moss 自然语言'), false);
+    assert.equal(mossInput.includes('英文词'), false);
+    assert.match(mossInput, /个英文标签/);
+    const mossFill = buildImageFillInstruction({ missing: 1, expected: 0, actual: 0, promptMode: 'moss', realism: false, appearances: [], styleExamples: [] });
+    const tagsFill = buildImageFillInstruction({ missing: 1, expected: 0, actual: 0, promptMode: 'tags', realism: false, appearances: [], styleExamples: [] });
+    assert.equal(mossFill, tagsFill, 'fill ' + count);
+    assert.equal(mossFill.includes('Moss 自然语言'), false);
+    assert.equal(mossFill.includes('英文词'), false);
+    assert.match(mossFill, /个英文标签/);
+  }
+});
+
+test('imageRule: 默认文案保留旧约束与可选字段，并改用标签数表述', () => {
   const text = buildImageInstruction('story', { promptMode: 'moss' });
   for (const expected of [
-    '约 25~60 个英文词', '禁止两个以上 img 块连续堆在一起', '位置自查', '风格一致：必须按照之前图片',
+    '约 25~60 个英文标签', '禁止两个以上 img 块连续堆在一起', '位置自查', '风格一致：必须按照之前图片',
     '不要重复固定角色外貌', '"negativePrompt"', '不要指定 providerId 或 workflowId',
     '角色固定外貌由后台自动放在 prompt 最前面',
   ]) assert.equal(text.includes(expected), true, expected);
+  assert.equal(text.includes('英文词'), false);
+  assert.equal(text.includes('Moss 自然语言'), false);
   const fill = buildImageFillInstruction({ missing: 1, expected: 0, actual: 0 });
-  assert.equal(fill.includes('约 25~60 个英文词'), true);
+  assert.equal(fill.includes('约 25~60 个英文标签'), true);
+  assert.equal(fill.includes('英文词'), false);
   assert.equal(fill.includes('不要重复角色固定外貌'), true);
   assert.equal(fill.includes('角色固定外观由系统自动拼在 prompt 最前面'), true);
 });
@@ -210,14 +197,16 @@ test('imageRule: allowOptionalFields false 省略可选字段但保留 providerI
   assert.equal(on.includes('"negativePrompt"'), true);
 });
 
-test('imageRule: minWords/maxWords 与 customInstruction 生效', () => {
+test('imageRule: minWords/maxWords 作为标签数生效，customInstruction 追加', () => {
   const rule = normalizeImageRule({ minWords: 12, maxWords: 34, customInstruction: '  光线柔和，不要文字  ' });
   const text = buildImageInstruction('story', { rule });
-  assert.equal(text.includes('约 12~34 个英文词'), true);
-  assert.equal(text.includes('约 25~60 个英文词'), false);
+  assert.equal(text.includes('约 12~34 个英文标签'), true);
+  assert.equal(text.includes('约 25~60 个英文标签'), false);
+  assert.equal(text.includes('英文词'), false);
   assert.equal(text.endsWith('\n- 全局补充规则（不得违反上面的格式、数量和角色规则）：光线柔和，不要文字'), true);
   const fill = buildImageFillInstruction({ missing: 1, expected: 0, actual: 0, rule });
-  assert.equal(fill.includes('约 12~34 个英文词'), true);
+  assert.equal(fill.includes('约 12~34 个英文标签'), true);
+  assert.equal(fill.includes('英文词'), false);
   assert.equal(fill.endsWith('\n- 全局补充规则（不得违反上面的格式、数量和角色规则）：光线柔和，不要文字'), true);
 });
 
@@ -227,7 +216,7 @@ test('imageRule: 补图保留 styleExamples 并支持 rule；不传 rule 仍按�
   const off = buildImageFillInstruction({ missing: 1, expected: 2, actual: 1, styleExamples: ['EXAMPLE_STYLE_1'], rule: { ...DEFAULT_IMAGE_RULE, styleConsistency: false } });
   assert.equal(off.includes('EXAMPLE_STYLE_1'), true);
   const noRuleDefault = buildImageInstruction('auto', { promptMode: 'moss', realism: false, appearances: [] });
-  assert.equal(hashOf(noRuleDefault), BASELINE_INSTRUCTION_HASHES['auto|moss|non|nochars']);
+  assert.equal(hashOf(noRuleDefault), BASELINE_INSTRUCTION_HASHES['auto|tags|non|nochars']);
 });
 
 test('imageRule: 旧设置无 imageRule 时 normalize/defaults 回退默认', () => {

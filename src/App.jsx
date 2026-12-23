@@ -364,6 +364,8 @@ export default function App() {
         : DEFAULT_QUICK_PROMPTS.slice();
       next.settings.imagePromptConfirm = next.settings.imagePromptConfirm === true;
       next.settings.imagePromptMode = normalizeImagePromptMode(next.settings.imagePromptMode);
+      next.settings.userDescription = String(next.settings.userDescription ?? '').trim();
+      next.settings.userAppearanceTags = String(next.settings.userAppearanceTags ?? '').trim();
       // 首次启动向导：没有可用接口且尚未完成时展示；点「稍后设置」也会写入 true
       next.settings.firstRunDone = next.settings.firstRunDone === true;
       next.settings.imageRule = normalizeImageRule(next.settings.imageRule);
@@ -2180,10 +2182,11 @@ export default function App() {
       : null;
     const canGenerateImages = Boolean(imageProvider) && (imageProvider.kind !== 'comfyui' || Boolean(imageWorkflow) || Boolean(imageProvider.workflow));
     const chatImageCount = stNow.settings.chatImageCount ?? 'auto';
+    const imageAppearances = collectCharacterAppearances(stNow.worldBooks, stNow.settings);
     const imageGen = canGenerateImages && chatImageCount !== 'off' && chatImageCount !== 0
       ? {
           count: chatImageCount,
-          appearances: collectCharacterAppearances(stNow.worldBooks),
+          appearances: imageAppearances,
           promptMode: normalizeImagePromptMode(stNow.settings.imagePromptMode),
           realism: isRealisticWorkflow(stNow.workflows.find((item) => item.id === stNow.settings.activeWorkflowId) || null),
           rule: normalizeImageRule(stNow.settings.imageRule),
@@ -2206,6 +2209,7 @@ export default function App() {
     const { messages, budget: promptBudget } = buildChatMessagesWithMeta(personaObj, recentHistory, {
       preset, worldInfo, memories, longMemory, memoryFacts,
       userName: stNow.settings.userName || '你',
+      userDescription: stNow.settings.userDescription || '',
       contextTokenBudget: Number(stNow.settings.contextTokenBudget) || 0,
       maxOutputTokens: Number(options.maxTokens) || 0,
       ...(imageGen ? { imageGen } : {}),
@@ -2578,14 +2582,14 @@ export default function App() {
         const existingSummary = summaryBlocks.map((block, blockIndex) => `${blockIndex + 1}. ${block.title || '图片'}`).join('；');
         const fillInstruction = buildImageFillInstruction({
           missing: needNow, expected, actual: actual + validBlocks.length,
-          appearances: collectCharacterAppearances(stNow.worldBooks),
+          appearances: collectCharacterAppearances(stNow.worldBooks, stNow.settings),
           promptMode: normalizeImagePromptMode(stNow.settings.imagePromptMode),
           realism: isRealisticWorkflow(fillWorkflow),
           styleExamples: [...existingBlocks, ...validBlocks].map((block) => block.prompt).filter(Boolean),
           rule: normalizeImageRule(stNow.settings.imageRule),
         })
           + (existingSummary ? `\n- 已生成的图片（不要重复标题和画面）：${existingSummary}。` : '')
-          + '\n- 每个代码块必须有非空 title 和完整剧情 prompt（场景+动作/互动+景别），不要大头照/证件照；至少 10 个英文词，不要用 HTML 标签。'
+          + '\n- 每个代码块必须有非空 title 和完整剧情 prompt（场景+动作/互动+景别），不要大头照/证件照；至少 10 个英文标签，不要用 HTML 标签。'
           + '\n- 严格只输出 ```img 代码块：每个代码块一行 JSON，格式 {"title":"短标题","characters":["角色名"],"prompt":"英文提示词"}；不要使用 <image> 标签、Danbooru 标签列表或其它格式。';
         const historyForAttempt = attempt === 0 ? recentHistory : recentHistory.slice(-3);
         const messages = [
@@ -2782,7 +2786,7 @@ export default function App() {
     const session = currentRef.current;
     const provider = resolveChatProvider(st, session) || (st.providers || []).find((p) => p.type === 'chat');
     if (!provider) { openSettings('models', 'chat-api'); setToast('先配置一个对话模型接口，才能让 AI 改写提示词。', 'error'); return; }
-    const actionLabels = { polish_en: '润色成英文提示词', shorten: '缩短提示词', expand: '扩写提示词', rewrite: '重写提示词' };
+    const actionLabels = { polish_en: '润色成英文标签', shorten: '缩短标签', expand: '扩写标签', rewrite: '重写标签' };
     const sourcePrompt = String(prompt || '').trim();
     setStudioPromptRewriting(true);
     setStudioPromptBusyAction(actionId);
@@ -3955,7 +3959,7 @@ export default function App() {
   async function enqueueImage(force = false) {
     const st = stateRef.current;
     const promptMode = normalizeImagePromptMode(st.settings.imagePromptMode);
-    const appearanceResult = applyCharacterAppearanceToPrompt(prompt.trim(), {}, collectCharacterAppearances(st.worldBooks), promptMode, {
+    const appearanceResult = applyCharacterAppearanceToPrompt(prompt.trim(), {}, collectCharacterAppearances(st.worldBooks, st.settings), promptMode, {
       charName: resolvePersona(st, currentRef.current)?.name || '',
       userName: st.settings.userName || '你',
     });

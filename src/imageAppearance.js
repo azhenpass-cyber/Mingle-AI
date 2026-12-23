@@ -1,15 +1,16 @@
 /**
- * 生图角色外观：从世界书条目读取固定的 Moss 自然语言 / 通用标签外观，
+ * 生图角色外观：从世界书条目与用户外观设置读取固定的通用标签外观，
  * 按左到右顺序确定性地拼到生图提示词最前面（最高优先级）。
+ * T32 起出图提示词统一为标签（tags）风格，旧的 Moss 自然语言模式已移除。
  */
 
 export const IMAGE_PROMPT_MODES = [
-  { id: 'moss', label: 'Moss 自然语言（推荐）' },
   { id: 'tags', label: '通用标签（逗号分隔）' },
 ];
 
-export function normalizeImagePromptMode(value) {
-  return value === 'tags' ? 'tags' : 'moss';
+/** 旧数据里的 moss / 空值统一归一到 tags；保留函数签名兼容旧调用。 */
+export function normalizeImagePromptMode(_value) {
+  return 'tags';
 }
 
 function textOf(value) {
@@ -38,9 +39,25 @@ function characterNameOf(entry) {
   return raw || textOf((Array.isArray(entry?.keywords) ? entry.keywords : [])[0]) || '角色';
 }
 
-/** 从已启用的世界书/条目中收集带固定外观的角色。 */
-export function collectCharacterAppearances(worldBooks) {
+/**
+ * 从用户外观设置与已启用的世界书/条目中收集带固定外观的角色。
+ * 用户固定外观（settings.userAppearanceTags）作为 synthetic user 放在最前；
+ * 不传 settings 或用户外观为空时，行为与旧版一致。
+ */
+export function collectCharacterAppearances(worldBooks, settings = {}) {
   const out = [];
+  const userTags = textOf(settings?.userAppearanceTags);
+  if (userTags) {
+    const userName = textOf(settings?.userName) || '你';
+    out.push({
+      id: 'user',
+      name: userName,
+      aliases: uniqueList([userName, '你', '用户', '主角']),
+      tags: userTags,
+      moss: userTags,
+      isUser: true,
+    });
+  }
   for (const book of Array.isArray(worldBooks) ? worldBooks : []) {
     if (!book || book.enabled === false) continue;
     for (const entry of Array.isArray(book.entries) ? book.entries : []) {
@@ -105,33 +122,28 @@ export function resolveCharactersForBlock(block, appearances) {
   return found.map((entry) => entry.item);
 }
 
-function appearanceText(item, mode) {
-  return textOf(mode === 'tags' ? (item?.tags || item?.moss) : (item?.moss || item?.tags));
+function appearanceText(item) {
+  // 统一使用通用标签；旧数据 appearanceMoss 仅在 tags 为空时作为兼容 fallback
+  return textOf(item?.tags || item?.moss);
 }
 
-/** 拼角色外观前缀：Moss 为自然语言（左→右），通用标签为逗号分隔并去重。 */
-export function buildAppearancePrefix(appearances, mode = 'moss', maxCharacters = 4) {
+/** 拼角色外观前缀：通用标签（左→右，按角色分组，逗号分隔）。 */
+export function buildAppearancePrefix(appearances, _mode = 'tags', maxCharacters = 4) {
   const chars = (Array.isArray(appearances) ? appearances : []).filter(Boolean).slice(0, maxCharacters);
   if (!chars.length) return '';
-  if (normalizeImagePromptMode(mode) === 'tags') {
-    const groups = chars
-      .map((item) => appearanceText(item, 'tags').split(',').map((part) => part.trim()).filter(Boolean).join(', '))
-      .filter(Boolean);
-    if (!groups.length) return '';
-    if (groups.length === 1) return groups[0];
-    // 多人标签不要平铺合并，否则眼镜/开衫等属性会串到所有角色；按左到右分组
-    return `left to right: ${groups.join('; ')}`;
-  }
-  const texts = chars.map((item) => appearanceText(item, 'moss')).filter(Boolean);
-  if (!texts.length) return '';
-  if (texts.length === 1) return texts[0];
-  return `left to right: ${texts.join('; ')}`;
+  const groups = chars
+    .map((item) => appearanceText(item).split(',').map((part) => part.trim()).filter(Boolean).join(', '))
+    .filter(Boolean);
+  if (!groups.length) return '';
+  if (groups.length === 1) return groups[0];
+  // 多人标签不要平铺合并，否则眼镜/开衫等属性会串到所有角色；按左到右分组
+  return `left to right: ${groups.join('; ')}`;
 }
 
 /** 解析生图提示词里的宏：{{char}}、{{user}}、{{appearance:角色名}}、{{appearance}}。 */
 export function resolveImagePromptMacros(text, {
   appearances = [],
-  mode = 'moss',
+  mode = 'tags',
   charName = '',
   userName = '你',
 } = {}) {
@@ -156,7 +168,7 @@ export function resolveImagePromptMacros(text, {
  * 把角色固定外观确定性放到提示词最前面（最高优先级）。
  * 已包含某角色完整外观时不会重复拼接；返回最终 prompt、实际角色名和前缀。
  */
-export function applyCharacterAppearanceToPrompt(prompt, block, appearances, mode = 'moss', options = {}) {
+export function applyCharacterAppearanceToPrompt(prompt, block, appearances, mode = 'tags', options = {}) {
   const normalizedMode = normalizeImagePromptMode(mode);
   const list = Array.isArray(appearances) ? appearances : [];
   const resolved = resolveImagePromptMacros(prompt, {
@@ -169,7 +181,7 @@ export function applyCharacterAppearanceToPrompt(prompt, block, appearances, mod
   const names = chars.map((item) => item.name);
   const lowerPrompt = resolved.toLowerCase();
   const missing = chars.filter((item) => {
-    const text = appearanceText(item, normalizedMode).toLowerCase();
+    const text = appearanceText(item).toLowerCase();
     return text && !lowerPrompt.includes(text);
   });
   const prefix = buildAppearancePrefix(missing, normalizedMode);
@@ -180,7 +192,7 @@ export function applyCharacterAppearanceToPrompt(prompt, block, appearances, mod
 
 /** 批量给解析出的 img 块补角色固定外观（聊天配图、补图共用）。 */
 export function enrichImageBlocksWithAppearances(blocks, worldBooks, settings = {}, extra = {}) {
-  const appearances = collectCharacterAppearances(worldBooks);
+  const appearances = collectCharacterAppearances(worldBooks, settings);
   const mode = normalizeImagePromptMode(settings?.imagePromptMode);
   return (Array.isArray(blocks) ? blocks : []).map((item) => {
     const result = applyCharacterAppearanceToPrompt(item.prompt, item, appearances, mode, {

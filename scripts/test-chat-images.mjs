@@ -55,6 +55,15 @@ test('自动模式说明自然配图并允许短问答不配', () => {
   assert.match(text, /普通短问答可以少配或不配/);
 });
 
+test('聊天配图提示词统一标签风格：旧 moss 入参也按 tags，不出现 Moss 自然语言/英文词', () => {
+  for (const count of ['auto', 'story', 'soft:4', '3']) {
+    const text = buildImageInstruction(count, { promptMode: 'moss' });
+    assert.match(text, /个英文标签/);
+    assert.equal(text.includes('Moss 自然语言'), false);
+    assert.equal(text.includes('英文词'), false);
+  }
+});
+
 test('多个图片块按正文位置顺序解析并拆段', () => {
   const content = [
     '第一段文字。',

@@ -29,9 +29,9 @@ export const defaults = {
   settings: {
     activeProviderId: '', activeImageProviderId: '', activeWorkflowId: '', defaultPresetId: DEFAULT_PRESET_ID,
     temperature: 0.7, maxTokens: 2048, ttsRate: 1, autoSpeak: false,
-    zoom: 1.15, userName: '你', userColor: '#c8795b', defaultImageSize: '768x1360', chatImageCount: 'story',
+    zoom: 1.15, userName: '你', userColor: '#c8795b', userDescription: '', userAppearanceTags: '', defaultImageSize: '768x1360', chatImageCount: 'story',
     memoryEnabled: true, shortMemoryCount: 50, memoryInterval: 20, memoryProviderId: '', memoryTokenBudget: 0, theme: 'paper',
-    quickPrompts: DEFAULT_QUICK_PROMPTS, imagePromptConfirm: false, imagePromptMode: 'moss', imageRule: { ...DEFAULT_IMAGE_RULE }, imageUpscaleEnabled: true,
+    quickPrompts: DEFAULT_QUICK_PROMPTS, imagePromptConfirm: false, imagePromptMode: 'tags', imageRule: { ...DEFAULT_IMAGE_RULE }, imageUpscaleEnabled: true,
     worldbookScanDepth: 6, worldbookRecursive: false, worldbookTokenBudget: 0,
     contextTokenBudget: 0,
     imageStudioSize: '768x1360', imageStudioKeepSize: false, workflowLastUsed: {},
