@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, Copy, Download, Layers, LoaderCircle, Pencil, Pin, PinOff, Play, Plus, RotateCcw, Save, Search, Trash2, Upload, X } from 'lucide-react';
-import { WORKFLOW_CATEGORIES, analyzeWorkflow, defaultsFromAnalysis, extractWorkflowName, inspectWorkflowFormat, normalizeWorkflow, workflowSupportsReference } from './workflows.js';
+import { WORKFLOW_CATEGORIES, analyzeWorkflow, defaultsFromAnalysis, extractWorkflowName, inspectWorkflowFormat, normalizeWorkflow, promptMappingIssues, workflowSupportsReference } from './workflows.js';
 import { IMAGE_SIZE_PRESETS, MAX_IMAGE_DIMENSION, MIN_IMAGE_DIMENSION, SIZE_SNAP_MULTIPLE, formatMegapixels, validateImageSize } from './imageOptions.js';
 import { confirmDialog } from './confirm.js';
 import { emitDirtyState } from './dirtyBus.js';
@@ -37,6 +37,24 @@ const EMPTY_TEST_STATE = { status: 'idle', image: '', error: '' };
 
 const showValue = (value) => (value === '' || value === undefined || value === null ? '—' : value);
 
+/** 节点选择后自动判断常见提示词输入字段；同时存在 text_g/text_l 时留空交给主进程按旧规则双写。 */
+function suggestPromptField(inputNames, kind) {
+  const names = Array.isArray(inputNames) ? inputNames : Object.keys(inputNames || {});
+  const has = (key) => names.includes(key);
+  if (has('text')) return 'text';
+  if (has('prompt')) return 'prompt';
+  const sdxl = ['text_g', 'text_l'].filter(has);
+  if (sdxl.length === 1) return sdxl[0];
+  if (sdxl.length > 1) return '';
+  if (kind === 'negative' && has('negative')) return 'negative';
+  if (kind === 'positive' && has('positive')) return 'positive';
+  return '';
+}
+
+function nodeLabel(node) {
+  return `#${node.id} · ${node.classType}${node.title ? ` · ${node.title}` : ''}`;
+}
+
 function extractTestImage(result) {
   if (!result) return '';
   if (typeof result === 'string') return /^data:image\//i.test(result) ? result : '';
@@ -68,6 +86,47 @@ function NodeSelect({ value, onChange, nodes, label }) {
   </label>;
 }
 
+/** 大工作流可搜索的节点选择器：按 ID / class_type / title 过滤，列出全部节点。 */
+function NodePicker({ value, onChange, nodes = [], label, disabled = false }) {
+  const [keyword, setKeyword] = useState('');
+  const keywordText = keyword.trim().toLowerCase();
+  const selected = nodes.find((node) => node.id === value) || null;
+  const filtered = useMemo(() => {
+    if (!keywordText) return nodes;
+    return nodes.filter((node) => `${node.id} ${node.classType} ${node.title || ''}`.toLowerCase().includes(keywordText));
+  }, [nodes, keywordText]);
+  return <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
+    <span className="cc-field-label">{label}</span>
+    <div className="wf-search">
+      <Search size={13} />
+      <input value={keyword} onChange={(event) => setKeyword(event.target.value)} placeholder="搜索节点 ID / class_type / title" aria-label={`搜索${label}`} disabled={disabled} />
+      {keyword && <button type="button" className="wf-search-clear" title="清空搜索" aria-label="清空节点搜索" onClick={() => setKeyword('')}><X size={12} /></button>}
+    </div>
+    <span className="wf-hint">
+      {selected ? `已选 ${nodeLabel(selected)}` : (value ? `映射的节点 #${value} 不在当前工作流中，请重新选择` : '尚未选择')}
+    </span>
+    <div role="listbox" aria-label={label} style={{ maxHeight: 176, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 2, padding: 3, border: '1px solid var(--t-line,#e1e7e4)', borderRadius: 8, background: 'var(--t-input,#fff)', opacity: disabled ? 0.55 : 1 }}>
+      {filtered.map((node) => {
+        const active = node.id === value;
+        return <button
+          key={node.id}
+          type="button"
+          role="option"
+          aria-selected={active}
+          disabled={disabled}
+          title={nodeLabel(node)}
+          onClick={() => onChange(node.id)}
+          style={{ display: 'flex', alignItems: 'center', gap: 6, width: '100%', padding: '5px 7px', border: '0', borderRadius: 6, background: active ? 'var(--t-accent-soft,#ececeb)' : 'transparent', color: 'var(--t-ink-2,#4b4b4b)', fontSize: 12, lineHeight: 1.45, textAlign: 'left', cursor: disabled ? 'not-allowed' : 'pointer' }}
+        >
+          <b>#{node.id}</b>
+          <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{node.classType}{node.title ? ` · ${node.title}` : ''}</span>
+        </button>;
+      })}
+      {!filtered.length && <span className="wf-hint" style={{ padding: '6px 4px' }}>{nodes.length ? '没有匹配的节点' : '工作流中没有节点'}</span>}
+    </div>
+  </div>;
+}
+
 export function WorkflowCenter({
   workflows = [],
   activeWorkflowId = '',
@@ -86,6 +145,7 @@ export function WorkflowCenter({
   const [query, setQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
   const [testState, setTestState] = useState(EMPTY_TEST_STATE);
+  const [promptEditorOpen, setPromptEditorOpen] = useState(false);
   const dirtyRef = useRef(false);
   const defaultsDirtyRef = useRef(false);
   const fileRef = useRef(null);
@@ -106,6 +166,7 @@ export function WorkflowCenter({
   useEffect(() => {
     testTokenRef.current += 1;
     setTestState(EMPTY_TEST_STATE);
+    setPromptEditorOpen(false);
   }, [selected?.id]);
 
   useEffect(() => {
@@ -192,9 +253,22 @@ export function WorkflowCenter({
         ...(lora.enabled !== undefined || previous?.enabled !== undefined ? { enabled } : {}),
       };
     });
+    const pickPromptField = (key) => {
+      if (!mappingManual) return auto[key] ? String(auto[key]) : '';
+      return saved[key] !== undefined && saved[key] !== null ? String(saved[key]) : '';
+    };
+    const knownKeys = new Set(['positive', 'negative', 'promptInput', 'negativePromptInput', 'noNegative', 'width', 'height', 'steps', 'cfg', 'sampler', 'scheduler', 'seed', 'denoise', 'batchSize', 'image', 'loras']);
+    const extras = {};
+    for (const [key, value] of Object.entries(saved)) {
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+      if (!knownKeys.has(key)) extras[key] = value;
+    }
     return {
       positive: pick('positive'),
       negative: pick('negative'),
+      promptInput: pickPromptField('promptInput'),
+      negativePromptInput: pickPromptField('negativePromptInput'),
+      noNegative: saved.noNegative === true,
       width: pick('width'),
       height: pick('height'),
       steps: pick('steps'),
@@ -206,12 +280,24 @@ export function WorkflowCenter({
       batchSize: pick('batchSize'),
       image: pick('image'),
       loras,
+      ...extras,
     };
   }
 
   const allNodes = useMemo(() => draft?.analysis?.nodes || [], [draft?.analysis]);
-  const encoderNodes = useMemo(() => allNodes.filter((node) => /cliptextencode/i.test(node.classType)), [allNodes]);
   const imageNodes = useMemo(() => allNodes.filter((node) => /loadimage|load image|vhs_loadimage|loadimagepath/i.test(node.classType)), [allNodes]);
+  const mappedNodeIds = useMemo(() => {
+    const ids = new Set();
+    for (const key of ['positive', 'negative', 'width', 'height', 'steps', 'cfg', 'sampler', 'scheduler', 'seed', 'denoise', 'batchSize', 'image']) {
+      const value = draft?.mapping?.[key];
+      if (value !== undefined && value !== null && String(value).trim() !== '') ids.add(String(value));
+    }
+    for (const lora of draft?.mapping?.loras || []) {
+      if (lora?.nodeId) ids.add(String(lora.nodeId));
+    }
+    return ids;
+  }, [draft?.mapping]);
+  const unmappedNodeCount = allNodes.filter((node) => !mappedNodeIds.has(node.id)).length;
 
   const categoryOptions = useMemo(() => {
     const extras = [];
@@ -255,6 +341,33 @@ export function WorkflowCenter({
 
   function patch(patchValue) { dirtyRef.current = true; setDraft((current) => (current ? { ...current, ...patchValue } : current)); }
   function patchMapping(field, value) { dirtyRef.current = true; setDraft((current) => (current ? { ...current, mappingManual: true, mapping: { ...current.mapping, [field]: value } } : current)); }
+  function patchPromptNode(kind, nodeId) {
+    dirtyRef.current = true;
+    setDraft((current) => {
+      if (!current) return current;
+      const node = (current.analysis?.nodes || []).find((item) => item.id === nodeId);
+      const suggestion = node ? suggestPromptField(node.inputs, kind) : '';
+      const mapping = kind === 'positive'
+        ? { ...current.mapping, positive: nodeId, promptInput: suggestion }
+        : { ...current.mapping, negative: nodeId, negativePromptInput: suggestion, noNegative: false };
+      return { ...current, mappingManual: true, mapping };
+    });
+  }
+  function patchNoNegative(checked) {
+    dirtyRef.current = true;
+    setDraft((current) => {
+      if (!current) return current;
+      return {
+        ...current,
+        mappingManual: true,
+        mapping: {
+          ...current.mapping,
+          noNegative: Boolean(checked),
+          ...(checked ? { negative: '', negativePromptInput: '' } : {}),
+        },
+      };
+    });
+  }
   function patchLora(index, field, value) {
     dirtyRef.current = true;
     setDraft((current) => {
@@ -336,6 +449,8 @@ export function WorkflowCenter({
     if (!draft) return null;
     if (!String(draft.name || '').trim()) { onToast?.('请填写工作流名称。', 'warning'); return null; }
     if (!draft.analysis) { onToast?.('工作流 JSON 无法解析，请检查格式。', 'error'); return null; }
+    const mappingIssues = promptMappingIssues(draft.mapping);
+    if (mappingIssues.length) { onToast?.(mappingIssues.join('；'), 'warning'); return null; }
     const saved = normalizeWorkflow({
       ...draft,
       defaults: draft.defaults,
@@ -361,6 +476,8 @@ export function WorkflowCenter({
   function duplicateWorkflow(source) {
     if (!source) return null;
     const normalized = normalizeWorkflow(source);
+    const mappingIssues = promptMappingIssues(normalized.mapping);
+    if (mappingIssues.length) { onToast?.(mappingIssues.join('；'), 'warning'); return null; }
     const copy = normalizeWorkflow({
       ...normalized,
       id: '',
@@ -400,7 +517,7 @@ export function WorkflowCenter({
       const inspection = inspectWorkflowFormat(text);
       if (inspection.format !== 'api') throw new Error(inspection.message);
       const analysis = analyzeWorkflow(text);
-      if (!analysis?.report?.detected?.positive) throw new Error('未识别到正向提示词节点。请确认工作流是可执行的 API 格式，并包含连接到采样器 positive 输入的提示词节点。');
+      if (!analysis) throw new Error('工作流 JSON 无法解析为 ComfyUI API 节点。');
       if (typeof onImport !== 'function') throw new Error('当前环境未接入导入接口。');
       const imported = await onImport(extractWorkflowName(file.name), text);
       if (imported?.id) setSelectedId(imported.id);
@@ -411,6 +528,8 @@ export function WorkflowCenter({
     if (!draft || testState.status === 'running' || !imageProvider) return;
     if (imageProvider.kind !== 'comfyui') { onToast?.('测试工作流需选择 ComfyUI 接口。', 'warning'); return; }
     if (!draft.analysis) { onToast?.('工作流 JSON 无法解析，无法测试生成。', 'error'); return; }
+    const mappingIssues = promptMappingIssues(draft.mapping);
+    if (mappingIssues.length) { onToast?.(mappingIssues.join('；'), 'warning'); return; }
     const workflow = normalizeWorkflow({ ...draft, defaults: draft.defaults, updatedAt: new Date().toISOString() });
     const token = testTokenRef.current + 1;
     testTokenRef.current = token;
@@ -472,6 +591,13 @@ export function WorkflowCenter({
   const warnings = report?.warnings || [];
   const detectedCount = detected ? DETECTED_FIELDS.filter(([key]) => detected[key]).length + (detected.loras > 0 ? 1 : 0) : 0;
   const detectedTotal = DETECTED_FIELDS.length + 1;
+  const mappingIssues = draft ? promptMappingIssues(draft.mapping) : [];
+  const promptEditorRequired = Boolean(draft?.analysis && (!detected?.positive || !detected?.negative || !draft.mapping?.positive || !draft.mapping?.negative));
+  const showPromptEditor = Boolean(draft?.analysis && (promptEditorRequired || promptEditorOpen));
+  const positiveNode = draft ? allNodes.find((node) => node.id === draft.mapping.positive) : null;
+  const negativeNode = draft ? allNodes.find((node) => node.id === draft.mapping.negative) : null;
+  const positiveSuggestedField = positiveNode ? suggestPromptField(positiveNode.inputs, 'positive') : '';
+  const negativeSuggestedField = negativeNode ? suggestPromptField(negativeNode.inputs, 'negative') : '';
   const isComfyProvider = imageProvider?.kind === 'comfyui';
   const verificationKey = draft ? JSON.stringify([
     draft.json,
@@ -558,7 +684,7 @@ export function WorkflowCenter({
     <section className="cc-detail">
       {draft ? <div className="cc-detail-scroll">
         <div className="cc-detail-body wf-body">
-          <div className="wf-import-guide"><b>支持 ComfyUI API 格式 JSON</b><span>请在 ComfyUI 中导入工作流，选择 “Save (API Format)” 导出。普通画布 JSON、图片和分享链接不能直接执行。导入后检查映射报告，并运行测试生成。</span></div>
+          <div className="wf-import-guide"><b>支持任意 ComfyUI API 格式 JSON</b><span>请在 ComfyUI 中选择 “Save (API Format)” 导出；普通画布 JSON、图片和分享链接不能直接执行。未知节点、自定义加载器/模型/LoRA 会原样保存并提交，不做预检或适配；只需指定 AI 提示词写入哪个节点的哪个输入字段。</span></div>
           <div className="wf-head">
             <div className="wf-head-fields">
               <label>工作流名称<input value={draft.name} onChange={(event) => patch({ name: event.target.value })} placeholder="例如：写实人像" /></label>
@@ -578,33 +704,73 @@ export function WorkflowCenter({
 
           <section className="cc-section">
             <div className="wf-section-head">
-              <h3>参数映射 {draft.analysis ? <span>识别到 {allNodes.length} 个节点</span> : <span className="wf-bad">解析失败</span>}</h3>
+              <h3>参数映射 {draft.analysis ? <span>{allNodes.length} 个节点{unmappedNodeCount ? ` · ${unmappedNodeCount} 个未映射` : ''}</span> : <span className="wf-bad">解析失败</span>}</h3>
               {draft.analysis && <div className="wf-section-tools">
                 <span className={`wf-map-flag ${draft.mappingManual ? 'manual' : ''}`}>{draft.mappingManual ? '已手动调整映射' : '自动识别映射'}</span>
+                {!promptEditorRequired && <button type="button" className="wf-mini-btn" onClick={() => setPromptEditorOpen((open) => !open)}>{promptEditorOpen ? '收起提示词映射' : '修改提示词映射'}</button>}
                 {draft.mappingManual && <button type="button" className="wf-mini-btn" onClick={resetMappingFromAnalysis}><RotateCcw size={11} />恢复自动映射</button>}
               </div>}
             </div>
             {draft.analysis ? <>
-              <div className="wf-map-grid">
-                <NodeSelect label="正向提示词节点" value={draft.mapping.positive} onChange={(value) => patchMapping('positive', value)} nodes={encoderNodes} />
-                <NodeSelect label="负向提示词节点" value={draft.mapping.negative} onChange={(value) => patchMapping('negative', value)} nodes={encoderNodes} />
-                <NodeSelect label="宽度节点" value={draft.mapping.width} onChange={(value) => patchMapping('width', value)} nodes={allNodes} />
-                <NodeSelect label="高度节点" value={draft.mapping.height} onChange={(value) => patchMapping('height', value)} nodes={allNodes} />
-                <NodeSelect label="采样步数节点" value={draft.mapping.steps} onChange={(value) => patchMapping('steps', value)} nodes={allNodes} />
-                <NodeSelect label="CFG 节点" value={draft.mapping.cfg} onChange={(value) => patchMapping('cfg', value)} nodes={allNodes} />
-                <NodeSelect label="采样器节点" value={draft.mapping.sampler} onChange={(value) => patchMapping('sampler', value)} nodes={allNodes} />
-                <NodeSelect label="调度器节点" value={draft.mapping.scheduler} onChange={(value) => patchMapping('scheduler', value)} nodes={allNodes} />
-                <NodeSelect label="种子节点" value={draft.mapping.seed} onChange={(value) => patchMapping('seed', value)} nodes={allNodes} />
-                <NodeSelect label="降噪节点" value={draft.mapping.denoise} onChange={(value) => patchMapping('denoise', value)} nodes={allNodes} />
-                <NodeSelect label="批量大小节点" value={draft.mapping.batchSize} onChange={(value) => patchMapping('batchSize', value)} nodes={allNodes} />
-                <NodeSelect label="参考图节点（LoadImage）" value={draft.mapping.image} onChange={(value) => patchMapping('image', value)} nodes={imageNodes.length ? imageNodes : allNodes} />
-              </div>
+              {showPromptEditor && <div className="wf-report" style={{ borderColor: mappingIssues.length ? 'var(--t-danger,#b5483f)' : undefined }}>
+                <div className="wf-report-head">
+                  <span>需要手动指定提示词节点</span>
+                  <small>正向 {draft.mapping.positive ? '已选' : '未选'} · 负向 {draft.mapping.noNegative ? '已确认无负向' : draft.mapping.negative ? '已选' : '未选'}</small>
+                </div>
+                <p className="wf-hint">AI 只会写入这里指定的节点与输入字段；其他节点、模型、LoRA、自定义加载器和采样器都按工作流 JSON 原样提交，高级映射留空不会阻止导入或生成。</p>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2,minmax(0,1fr))', gap: 11 }}>
+                  <NodePicker label="正向提示词节点（必选）" value={draft.mapping.positive} onChange={(value) => patchPromptNode('positive', value)} nodes={allNodes} />
+                  <NodePicker label="负向提示词节点" value={draft.mapping.noNegative ? '' : draft.mapping.negative} onChange={(value) => patchPromptNode('negative', value)} nodes={allNodes} disabled={draft.mapping.noNegative === true} />
+                </div>
+                <div className="wf-defaults-grid" style={{ gridTemplateColumns: 'repeat(2,minmax(0,1fr))' }}>
+                  <label>正向输入字段（选填）
+                    <input
+                      value={draft.mapping.promptInput || ''}
+                      placeholder={positiveSuggestedField || (draft.mapping.positive ? '节点没有常见字段，请填写' : '自动判断')}
+                      onChange={(event) => patchMapping('promptInput', event.target.value)}
+                    />
+                  </label>
+                  <label>负向输入字段（选填）
+                    <input
+                      value={draft.mapping.negativePromptInput || ''}
+                      placeholder={negativeSuggestedField || (draft.mapping.negative ? '节点没有常见字段，请填写' : '自动判断')}
+                      disabled={draft.mapping.noNegative === true}
+                      onChange={(event) => patchMapping('negativePromptInput', event.target.value)}
+                    />
+                  </label>
+                </div>
+                <span className="wf-hint">正向字段：{draft.mapping.promptInput ? `写入 ${draft.mapping.promptInput}` : positiveNode ? (positiveSuggestedField ? `自动写入 ${positiveSuggestedField}` : '未找到常见字段，请填写输入字段') : '选择节点后自动判断'}。可以填写节点 inputs 里的任意字段名（例如 prompt）。</span>
+                <span className="wf-hint">负向字段：{draft.mapping.noNegative ? '已确认跳过负向提示词写入' : (draft.mapping.negativePromptInput ? `写入 ${draft.mapping.negativePromptInput}` : negativeNode ? (negativeSuggestedField ? `自动写入 ${negativeSuggestedField}` : '未找到常见字段，请填写输入字段') : '选择负向节点或勾选“此工作流没有负向节点”')}。</span>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12, fontWeight: 600, color: 'var(--t-ink-2,#4b4b4b)', cursor: 'pointer' }}>
+                  <input type="checkbox" checked={draft.mapping.noNegative === true} onChange={(event) => patchNoNegative(event.target.checked)} />
+                  此工作流没有负向节点（生成时跳过负向提示词写入）
+                </label>
+                {mappingIssues.length
+                  ? <div className="wf-test-error">{mappingIssues.join('；')}</div>
+                  : <span className="wf-hint">提示词映射已完整。不会因其他高级映射为空或存在未知节点而阻止生成。</span>}
+              </div>}
+
+              <details>
+                <summary style={{ cursor: 'pointer', fontSize: 12, fontWeight: 600, color: 'var(--t-ink-2,#4b4b4b)' }}>高级参数映射（选填，只有提示词注入是必填）</summary>
+                <div className="wf-map-grid" style={{ marginTop: 11 }}>
+                  <NodeSelect label="宽度节点" value={draft.mapping.width} onChange={(value) => patchMapping('width', value)} nodes={allNodes} />
+                  <NodeSelect label="高度节点" value={draft.mapping.height} onChange={(value) => patchMapping('height', value)} nodes={allNodes} />
+                  <NodeSelect label="采样步数节点" value={draft.mapping.steps} onChange={(value) => patchMapping('steps', value)} nodes={allNodes} />
+                  <NodeSelect label="CFG 节点" value={draft.mapping.cfg} onChange={(value) => patchMapping('cfg', value)} nodes={allNodes} />
+                  <NodeSelect label="采样器节点" value={draft.mapping.sampler} onChange={(value) => patchMapping('sampler', value)} nodes={allNodes} />
+                  <NodeSelect label="调度器节点" value={draft.mapping.scheduler} onChange={(value) => patchMapping('scheduler', value)} nodes={allNodes} />
+                  <NodeSelect label="种子节点" value={draft.mapping.seed} onChange={(value) => patchMapping('seed', value)} nodes={allNodes} />
+                  <NodeSelect label="降噪节点" value={draft.mapping.denoise} onChange={(value) => patchMapping('denoise', value)} nodes={allNodes} />
+                  <NodeSelect label="批量大小节点" value={draft.mapping.batchSize} onChange={(value) => patchMapping('batchSize', value)} nodes={allNodes} />
+                  <NodeSelect label="参考图节点（LoadImage）" value={draft.mapping.image} onChange={(value) => patchMapping('image', value)} nodes={imageNodes.length ? imageNodes : allNodes} />
+                </div>
+              </details>
               <div className="wf-detect-note">自动识别：步数 {showValue(draft.analysis.values.steps)} · CFG {showValue(draft.analysis.values.cfg)} · 采样器 {showValue(draft.analysis.values.sampler)} · 调度器 {showValue(draft.analysis.values.scheduler)} · 种子 {showValue(draft.analysis.values.seed)} · 降噪 {showValue(draft.analysis.values.denoise)} · 批量 {showValue(draft.analysis.values.batchSize)} · 尺寸 {showValue(draft.analysis.values.width)}×{showValue(draft.analysis.values.height)} · LoRA {draft.analysis.loras?.length || 0}</div>
 
               {report && <div className="wf-report">
                 <div className="wf-report-head">
                   <span>识别报告</span>
-                  <small>{detected?.positive ? '已识别正向提示词节点' : '缺少正向提示词映射'} · {detectedCount}/{detectedTotal} 项</small>
+                  <small>{detected?.positive && detected?.negative ? '自动识别到提示词节点' : '提示词节点需要手动指定'} · {detectedCount}/{detectedTotal} 项</small>
                 </div>
                 <div className="wf-report-chips">
                   {DETECTED_FIELDS.map(([key, label]) => <span key={key} className={`wf-report-chip ${detected?.[key] ? 'ok' : 'miss'}`}>{label}</span>)}

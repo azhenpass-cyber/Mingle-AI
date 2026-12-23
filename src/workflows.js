@@ -57,12 +57,15 @@ function normalizeLoraList(rawList, { requireNode = true, alwaysEnabled = false 
     });
 }
 
-function normalizeMapping(raw) {
+export function normalizeMapping(raw) {
   const m = raw && typeof raw === 'object' ? raw : {};
   const str = (value) => (value === undefined || value === null ? '' : String(value));
-  return {
+  const mapping = {
     positive: str(m.positive),
     negative: str(m.negative),
+    promptInput: str(m.promptInput),
+    negativePromptInput: str(m.negativePromptInput),
+    noNegative: m.noNegative === true,
     width: str(m.width),
     height: str(m.height),
     steps: str(m.steps),
@@ -75,6 +78,26 @@ function normalizeMapping(raw) {
     image: str(m.image),
     loras: normalizeLoraList(m.loras, { requireNode: true }),
   };
+  // 保留调用方写入的未知/手动字段（例如节点输入字段覆盖），避免归一化后丢失。
+  for (const key of Object.keys(m)) {
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+    if (!hasOwn(mapping, key)) mapping[key] = m[key];
+  }
+  return mapping;
+}
+
+/**
+ * 校验提示词节点映射是否完整。
+ * 自动识别成功但映射被清空、或自定义工作流没有映射时，都会返回明确提示。
+ */
+export function promptMappingIssues(mapping) {
+  const m = mapping && typeof mapping === 'object' ? mapping : {};
+  const positive = String(m.positive ?? '').trim();
+  const negative = String(m.negative ?? '').trim();
+  const issues = [];
+  if (!positive) issues.push('请先在工作流中心指定正向提示词节点');
+  if (m.noNegative !== true && !negative) issues.push('请指定负向提示词节点，或确认此工作流没有负向节点');
+  return issues;
 }
 
 function pickValue(defs, others, field) {
@@ -386,8 +409,8 @@ export function analyzeWorkflow(jsonText) {
 
   const missing = [];
   const warnings = [];
-  if (!detected.positive) missing.push('未找到正向提示词节点（CLIPTextEncode），将无法替换画面描述');
-  if (!detected.negative) missing.push('未找到负向提示词节点（CLIPTextEncode），将保留工作流自带的负向提示');
+  if (!detected.positive) missing.push('未找到正向提示词节点（CLIPTextEncode），请在工作流中心手动指定');
+  if (!detected.negative) missing.push('未找到负向提示词节点（CLIPTextEncode），请在工作流中心手动指定或确认此工作流没有负向节点');
   if (!detected.width && !detected.height) missing.push('未找到宽高节点，将使用工作室尺寸');
   else {
     if (!detected.width) missing.push('未找到宽度节点，将使用工作室尺寸');
@@ -412,7 +435,8 @@ export function analyzeWorkflow(jsonText) {
     }
   }
 
-  const report = { detected, missing, warnings };
+  const promptMappingRequired = !detected.positive || !detected.negative;
+  const report = { detected, missing, warnings, promptMappingRequired };
 
   return { nodes, loras, mapping, values, report };
 }

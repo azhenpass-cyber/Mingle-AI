@@ -70,7 +70,8 @@ test('workflows: normalizeWorkflow 空输入生成完整默认结构', () => {
   assert.equal(workflow.category, '通用');
   assert.equal(workflow.json, '{}');
   assert.deepEqual(workflow.mapping, {
-    positive: '', negative: '', width: '', height: '', steps: '', cfg: '',
+    positive: '', negative: '', promptInput: '', negativePromptInput: '', noNegative: false,
+    width: '', height: '', steps: '', cfg: '',
     sampler: '', scheduler: '', seed: '', denoise: '', batchSize: '', image: '', loras: [],
   });
   assert.equal(workflow.mappingManual, false);
@@ -121,6 +122,9 @@ test('workflows: normalizeWorkflow 归一化名称、JSON、mapping 与 LoRA', (
   assert.deepEqual(workflow.mapping, {
     positive: '1',
     negative: '2',
+    promptInput: '',
+    negativePromptInput: '',
+    noNegative: false,
     width: '3',
     height: '4',
     steps: '5',
@@ -135,12 +139,13 @@ test('workflows: normalizeWorkflow 归一化名称、JSON、mapping 与 LoRA', (
       { nodeId: 'n', key: 'k', weight: 0.5, enabled: false },
       { nodeId: 'm', weight: 1, enabled: true },
     ],
+    extra: 'drop',
   });
   assert.equal(workflow.mappingManual, true);
   assert.equal(workflow.pinned, true);
   assert.equal(workflow.createdAt, 'c');
   assert.equal(workflow.updatedAt, 'u');
-  assert.equal('extra' in workflow.mapping, false);
+  assert.equal(workflow.mapping.extra, 'drop');
 
   const generated = normalizeWorkflow({ id: '', name: '  ', category: '  ', json: { a: 1 } });
   assert.ok(generated.id.length > 0);
@@ -485,6 +490,7 @@ test('workflows: analyzeWorkflow 识别 KSamplerAdvanced / LoRA / 参考图等�
     },
     missing: [],
     warnings: [],
+    promptMappingRequired: false,
   });
   assert.equal(analysis.nodes.length, 8);
   assert.deepEqual(analysis.nodes[0], {

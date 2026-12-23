@@ -17,7 +17,7 @@
 
 ```powershell
 npm install                 # 首次安装
-npm test                    # 195 项（19 个脚本：chat-images / models / image-prompt / import-compat / app-core / session-model / chat-meta / image-presets / texttools / provider-url / workflows-extra / security / role-guard / content-pack / worldinfo-extra / prompt-slots / prompt-budget / structured-memory / image-rule）
+npm test                    # 210 项（20 个脚本：chat-images / models / image-prompt / import-compat / app-core / session-model / chat-meta / image-presets / texttools / provider-url / workflows-extra / workflow-open / security / role-guard / content-pack / worldinfo-extra / prompt-slots / prompt-budget / structured-memory / image-rule）
 npm run test:workflows      # 1 项 ComfyUI 工作流测试
 npm run build               # Vite 生产构建到 dist/
 npm start                   # 启动 Electron（默认不要运行，见“隔离测试”）
@@ -113,8 +113,9 @@ npm start
 截至 2026-12-23：
 
 - 仓库已初始化并推送；`main` 包含 UX 优化、双栏布局、生图高级参数收纳、导入兼容测试与工作流脱敏。
-- 测试：`npm test` 195 项 + `npm run test:workflows` 1 项，全部通过。
+- 测试：`npm test` 210 项 + `npm run test:workflows` 1 项，全部通过。
 - 第二批参考项目任务：T21 防出戏、T22 提示词槽位、T23 上下文预算、T24 世界书高级语义、T25 结构化长期记忆、T26 内容包核心已完成并验收；T27/T28 低优先登记。
+- T30 开放工作流导入 + 提示词节点手动映射已完成并验收：任意 API 格式工作流照收、未知节点原样透传、提示词节点可手动映射与搜索、主进程去掉强制 `CLIPTextEncode` 依赖；实现见 `改动记录/2026-12-23 T30-开放工作流导入.md`，测试见 `scripts/test-workflow-open.mjs`。T31 尚未开始。
 - 便携包：`release-package/Mingle AI-0.1.0-win.zip`（本地构建，不入库）。
 - 可继续优化的方向见 `改动记录/2026-12-23 UX体验优化记录.md` 与 `2026-12-23 第二轮界面与导入优化.md` 的“未完成/后续”：
   - 设置搜索字段级定位

@@ -3,6 +3,7 @@ const fs = require('node:fs/promises');
 const fsSync = require('node:fs');
 const path = require('node:path');
 const { isAllowedAppUrl, isTrustedIpcSender, readZipEntries, safeZipRelPath, MAX_ZIP_FILE_BYTES } = require('./security.cjs');
+const { applyPromptMapping } = require('./workflowPrompt.cjs');
 const APP_INDEX_PATH = path.join(__dirname, 'dist', 'index.html');
 const crypto = require('node:crypto');
 const zlib = require('node:zlib');
@@ -1869,35 +1870,12 @@ function parseReferenceImageData(value, options = {}) {
 
 function applyWorkflowMapping(workflow, input) {
   const mapping = input.mapping || {};
+  // 只处理提示词注入：显式映射优先，兼容旧工作流的 CLIPTextEncode 回退；noNegative 跳过负向。
+  applyPromptMapping(workflow, input);
   const nodes = Object.entries(workflow).filter(([, node]) => node && typeof node === 'object' && node.inputs && typeof node.inputs === 'object');
   const classTypeOf = (node) => String(node?.class_type || node?.type || '');
   const isKSamplerNode = (node) => /ksampler/i.test(classTypeOf(node));
   const isSamplerNode = (node) => /ksampler|sampler/i.test(classTypeOf(node));
-  const encoders = nodes.filter(([, node]) => /cliptextencode/i.test(classTypeOf(node)));
-  const isNegative = ([nodeId, node]) => /negative|uncond|负/i.test(`${node.title || ''} ${typeof node.inputs.text === 'string' ? node.inputs.text : ''}`);
-  const negativeNode = encoders.find(([nodeId]) => nodeId === String(mapping.negative || '')) || encoders.find(([nodeId, node]) => isNegative([nodeId, node]));
-  const positiveNode = encoders.find(([nodeId]) => nodeId === String(mapping.positive || ''))
-    || encoders.find(([nodeId, node]) => nodeId !== negativeNode?.[0] && !isNegative([nodeId, node]))
-    || encoders.find(([nodeId, node]) => nodeId !== negativeNode?.[0]);
-  if (!positiveNode) throw new Error('工作流里没有找到正向 CLIPTextEncode 节点。');
-  const promptField = mapping.promptInput || '';
-  const setPrompt = (node, value) => {
-    node.inputs = node.inputs || {};
-    // SDXL 的 CLIPTextEncodeSDXL 使用 text_g / text_l；普通节点用 text
-    if (promptField && Object.prototype.hasOwnProperty.call(node.inputs, promptField)) {
-      node.inputs[promptField] = value;
-      return;
-    }
-    if (Object.prototype.hasOwnProperty.call(node.inputs, 'text_g') || Object.prototype.hasOwnProperty.call(node.inputs, 'text_l')) {
-      if (Object.prototype.hasOwnProperty.call(node.inputs, 'text_g')) node.inputs.text_g = value;
-      if (Object.prototype.hasOwnProperty.call(node.inputs, 'text_l')) node.inputs.text_l = value;
-      return;
-    }
-    node.inputs[promptField || 'text'] = value;
-  };
-  setPrompt(positiveNode[1], input.prompt);
-  // 只有明确传入 negativePrompt（包括空字符串）时才改写负向节点；聊天配图不传时保留工作流自带负向词
-  if (negativeNode && input.negativePrompt !== undefined && input.negativePrompt !== null) setPrompt(negativeNode[1], String(input.negativePrompt));
   const setInput = (nodeId, field, value, allowEmpty = false) => {
     if (!nodeId || value === undefined || value === null || (!allowEmpty && value === '') || !workflow[nodeId]) return;
     workflow[nodeId].inputs = workflow[nodeId].inputs || {};

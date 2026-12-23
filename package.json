@@ -20,6 +20,7 @@
     "test:texttools": "node scripts/test-texttools.mjs",
     "test:provider-url": "node scripts/test-provider-url.mjs",
     "test:workflows-extra": "node scripts/test-workflows-extra.mjs",
+    "test:workflow-open": "node scripts/test-workflow-open.mjs",
     "test:security": "node scripts/test-security.mjs",
     "test:role-guard": "node scripts/test-role-guard.mjs",
     "test:content-pack": "node scripts/test-content-pack.mjs",
@@ -28,7 +29,7 @@
     "test:prompt-budget": "node scripts/test-prompt-budget.mjs",
     "test:structured-memory": "node scripts/test-structured-memory.mjs",
     "test:image-rule": "node scripts/test-image-rule.mjs",
-    "test": "npm run test:chat-images && npm run test:models && npm run test:image-prompt && npm run test:import-compat && npm run test:app-core && npm run test:session-model && npm run test:chat-meta && npm run test:image-presets && npm run test:texttools && npm run test:provider-url && npm run test:workflows-extra && npm run test:security && npm run test:role-guard && npm run test:content-pack && npm run test:worldinfo-extra && npm run test:prompt-slots && npm run test:prompt-budget && npm run test:structured-memory && npm run test:image-rule",
+    "test": "npm run test:chat-images && npm run test:models && npm run test:image-prompt && npm run test:import-compat && npm run test:app-core && npm run test:session-model && npm run test:chat-meta && npm run test:image-presets && npm run test:texttools && npm run test:provider-url && npm run test:workflows-extra && npm run test:workflow-open && npm run test:security && npm run test:role-guard && npm run test:content-pack && npm run test:worldinfo-extra && npm run test:prompt-slots && npm run test:prompt-budget && npm run test:structured-memory && npm run test:image-rule",
     "test:workflows": "node scripts/test-workflows.mjs",
     "dist:dir": "vite build && electron-builder --win dir --publish never",
     "dist:installer": "vite build && electron-builder --win nsis --publish never",
@@ -59,6 +60,7 @@
       "main.cjs",
       "preload.cjs",
       "security.cjs",
+      "workflowPrompt.cjs",
       "package.json"
     ],
     "win": {

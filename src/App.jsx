@@ -9,7 +9,7 @@ import { applyRegexRules, buildMemoryInfo, normalizeMemory, normalizeRegexImport
 import { Markdown, stripMarkdown } from './markdown.jsx';
 import { buildChatMessagesWithMeta, mergePersonas, normalizePersona, toCharacterCardV2, toCharacterCardV3 } from './characters.js';
 import { buildRoleGuardRetryMessage, detectReasoningIdentityLeak, detectRoleIdentityLeak, isIdentityMetaQuery } from './roleGuard.js';
-import { analyzeWorkflow, defaultsFromAnalysis, normalizeWorkflow, workflowSupportsReference } from './workflows.js';
+import { analyzeWorkflow, defaultsFromAnalysis, normalizeWorkflow, promptMappingIssues, workflowSupportsReference } from './workflows.js';
 import { IMAGE_SIZE_PRESETS, QUALITY_PRESETS, SIZE_SNAP_MULTIPLE, normalizeImageLoras, qualityStepsFor, seedForMode, snapImageDimension, validateImageSize } from './imageOptions.js';
 import { applyImagePreset, createImagePresetFromStudio, mergeImagePresets, normalizeImagePreset, presetSummary } from './imagePresets.js';
 const ImagePresetDialog = lazy(() => import('./ImagePresetDialog.jsx').then((module) => ({ default: module.ImagePresetDialog })));
@@ -1261,7 +1261,9 @@ export default function App() {
         const imageWorkflow = imageProvider?.kind === 'comfyui'
           ? (stNow.workflows.find((item) => item.id === stNow.settings.activeWorkflowId) || null)
           : null;
-        const canImage = Boolean(imageProvider) && (imageProvider.kind !== 'comfyui' || Boolean(imageWorkflow) || Boolean(imageProvider.workflow));
+        const imageWorkflowPromptProblem = imageWorkflow ? workflowPromptProblem(imageWorkflow) : '';
+        const canImage = Boolean(imageProvider) && (imageProvider.kind !== 'comfyui' || Boolean(imageWorkflow) || Boolean(imageProvider.workflow)) && !imageWorkflowPromptProblem;
+        if (parsedBlocks.length && imageWorkflowPromptProblem) setToast(imageWorkflowPromptProblem, 'warning');
         const fixedExpected = parseFixedImageCount(stNow.settings.chatImageCount);
         const expectedImages = fixedExpected && canImage ? fixedExpected : 0;
         if (parsedBlocks.length && canImage) {
@@ -1506,7 +1508,7 @@ export default function App() {
     const imageWorkflow = imageProvider.kind === 'comfyui'
       ? (stNow.workflows.find((item) => item.id === stNow.settings.activeWorkflowId) || null)
       : null;
-    const canImage = imageProvider.kind !== 'comfyui' || Boolean(imageWorkflow) || Boolean(imageProvider.workflow);
+    const canImage = imageProvider.kind !== 'comfyui' || ((Boolean(imageWorkflow) || Boolean(imageProvider.workflow)) && !workflowPromptProblem(imageWorkflow));
     if (!canImage) return;
     const [width, height] = normalizeImageSizeForProvider(imageProvider, stNow.settings.defaultImageSize || '1024x1024').split('x').map(Number);
     const nextBlocks = [...existing];
@@ -2044,6 +2046,14 @@ export default function App() {
   }
 
   /* ---------- 工作流 ---------- */
+  /** 正向必选；负向必须选择或显式确认无负向；其他高级映射为空不阻止。 */
+  function workflowPromptIssues(workflow) {
+    return workflow ? promptMappingIssues(workflow.mapping) : [];
+  }
+  function workflowPromptProblem(workflow) {
+    const issues = workflowPromptIssues(workflow);
+    return issues.length ? `当前工作流还不能生成：${issues.join('；')}。` : '';
+  }
   function saveWorkflow(saved) {
     setState((old) => {
       const exists = old.workflows.some((item) => item.id === saved.id);
@@ -2076,9 +2086,10 @@ export default function App() {
       // 首个工作流导入后自动设为当前，避免回工作室还要再手动点一次
       settings: { ...old.settings, activeWorkflowId: old.settings.activeWorkflowId || workflow.id },
     }));
+    const promptIssues = workflowPromptIssues(workflow);
     if (analysis) {
       const missing = analysis.report?.missing?.length || 0;
-      setToast(`已导入工作流「${workflow.name}」，自动识别 ${analysis.nodes.length} 个节点${missing ? `，${missing} 项需确认` : ''}。`, 'info');
+      setToast(`已导入工作流「${workflow.name}」，自动识别 ${analysis.nodes.length} 个节点${missing ? `，${missing} 项需确认` : ''}${promptIssues.length ? '；请在工作流中心手动指定提示词节点' : ''}。`, promptIssues.length ? 'warning' : 'info');
     } else {
       setToast(`已导入工作流「${workflow.name}」。`);
     }
@@ -2503,6 +2514,8 @@ export default function App() {
       : null;
     const canImage = Boolean(imageProvider) && (imageProvider.kind !== 'comfyui' || Boolean(imageWorkflow) || Boolean(imageProvider.workflow));
     if (!canImage) { openSettings('image'); setToast('先配置可用的生图接口，再补图。', 'error'); return; }
+    const promptProblem = workflowPromptProblem(imageWorkflow);
+    if (promptProblem) { setToast(promptProblem, 'warning'); return; }
     const versionIndex = message.versionIndex ?? 0;
     const existingBlocks = message.versions?.[versionIndex]?.images || [];
     const expected = Number(message.imageShortfall?.expected || message.imageExpected || 0);
@@ -3261,6 +3274,13 @@ export default function App() {
       patchChatBlock(task, { status: 'error', error: '生图接口已被删除，无法继续。' });
       return;
     }
+    const promptProblem = provider.kind === 'comfyui' ? workflowPromptProblem(workflow) : '';
+    if (promptProblem) {
+      updateTask(task.id, { status: 'error', error: promptProblem, progress: '' });
+      patchChatBlock(task, { status: 'error', error: promptProblem });
+      setToast(promptProblem, 'warning');
+      return;
+    }
     const wfDefaults = workflow?.defaults || {};
     const resolvedSteps = task.steps !== null && task.steps !== undefined && task.steps !== ''
       ? Number(task.steps) : (wfDefaults.steps ?? null);
@@ -3851,6 +3871,8 @@ export default function App() {
       ? (st.workflows.find((item) => item.id === st.settings.activeWorkflowId) || null)
       : null;
     if (provider.kind === 'comfyui' && !workflow && !provider.workflow) { goView('workflows'); setToast('先在「工作流中心」导入并选择一个 ComfyUI 工作流。', 'error'); return; }
+    const promptProblem = workflowPromptProblem(workflow);
+    if (promptProblem) { setToast(promptProblem, 'warning'); return; }
     const sizeCheck = validateImageSize(studioWidth, studioHeight);
     if (!sizeCheck.ok && !force) { setToast(sizeCheck.warnings?.join('；') || '当前尺寸无效。', 'error'); return; }
     const count = force ? 1 : Math.max(1, Math.min(50, Math.round(Number(studioCount) || 1)));

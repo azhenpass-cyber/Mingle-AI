@@ -33,7 +33,7 @@ Windows x64 桌面 AI 聊天与图片创作工具。当前版本只连接 AI 服
   - 插件与设置：Tavo 插件管理（安装 .tpg/.zip、启用/停用、按 manifest 自动渲染设置表单、卸载、更新）；数据目录（复制/打开文件夹）、数据统计、导出全部数据备份（含图片与头像文件、不含接口密钥）和导入恢复备份（会保留本机已有接口密钥）。反馈/报错 ZIP 默认只包含版本、日志、接口名称/地址/模型/路径和最近报错，不包含当前对话文本与界面截图；需要时在反馈弹窗中手动勾选。
 - **会话记忆（聊天页右下角）**：聊天页右下角有悬浮记忆按钮（有未总结消息时显示数字角标），点开为右侧记忆抽屉：可开关当前会话的长期记忆、查看统计（消息总数 / 短记忆条数 / 待总结）、查看并手动编辑长期记忆、点击「AI 总结」调用 AI 把早期对话整理成前情提要、保存修改，以及跳转记忆设置。长期记忆按会话保存，作为「长期记忆 · 前情提要」拼进系统提示词（角色/世界书之后、全局记忆之前）；只发送最近 N 条原文对话，更早的内容由摘要提供。
 - **会话扩展菜单**：会话行右键或「⋯」按钮弹出菜单：置顶 / 取消置顶、改名、开始新聊天（沿用该会话的角色/模型/预设）、复制聊天、导出（Markdown / TXT / JSON）、删除。
-- **工作流中心**：导入 ComfyUI API 格式工作流 JSON、分类管理、设为当前、自动识别正向/负向提示词、宽高、步数、CFG、采样器与 LoRA 节点（支持 rgthree Power Lora Loader 的多个 LoRA），支持手动修正映射与 LoRA 权重，并保留手动映射（重新打开/保存不会被自动识别覆盖）；支持 SDXL 的 `text_g` / `text_l` 提示词字段、KSamplerAdvanced 的 `noise_seed`、带自定义请求头的 ComfyUI 取图与进度查询。
+- **工作流中心**：导入 ComfyUI API 格式工作流 JSON、分类管理、设为当前、自动识别正向/负向提示词、宽高、步数、CFG、采样器与 LoRA 节点（支持 rgthree Power Lora Loader 的多个 LoRA），支持手动修正映射与 LoRA 权重，并保留手动映射（重新打开/保存不会被自动识别覆盖）；支持 SDXL 的 `text_g` / `text_l` 提示词字段、KSamplerAdvanced 的 `noise_seed`、带自定义请求头的 ComfyUI 取图与进度查询。T30 起任意 API 格式工作流照收，未知节点/自定义加载器/模型/LoRA 原样保存与提交，不做 `/object_info` 预检或适配；自动识别不到提示词节点时可手动选择正/负向节点（全部节点支持按 ID/class_type/title 搜索），负向必须选择或显式勾选「此工作流没有负向节点」；正/负向输入字段可分别指定（`text` / `prompt` / `text_g` / `text_l` / `positive` / `negative` 等），高级映射折叠且非必填。
 - **聊天内配图**：配置好生图接口后，AI 会在正文需要配图的段落之间插入一个 ` ```img ` 代码块（内容为 `{"title":"…","prompt":"…"}`），应用按块所在位置把图片卡片插入正文并自动生成（支持查看大图、保存、重画、失败重试、取消）。在「设置 → 模型与服务 → 生图设置 → 聊天每轮配图数量」可选择自动（按篇幅和剧情，最多 6 张）/ 指定张数（1–12 张）/ 关闭；用户也可在消息里直接指定张数。旧版 `<image>…</image>` 格式仅用于兼容历史消息。每次生成随机 seed，重新生成时按版本分别保存各自的图片。**图片缓存**：已生成的图片按「提示词 + 负向词 + 尺寸 + 接口/工作流版本/模型 + 步数/CFG/采样器/LoRA」缓存并落盘，相同请求（包括重启后对账、失败重试）直接复用缓存不再调用生图服务；上次退出时未完成的聊天配图在启动时自动恢复排队，已完成的直接显示缓存；聊天里点「重画」或图片工作室点「重画（忽略缓存）」才会强制生成新图。清空图片历史会清理磁盘文件，并把聊天中引用的图片标为可重试。
 - **AI 出图规则（全局）**：设置 → 生图设置 → 「AI 出图规则（全局）」折叠区可配置聊天配图/自动补图时 AI 的提示词规则：英文词数范围 5~200、禁止 img 堆叠、沿用前文风格、不重复固定外貌、允许可选字段（negativePrompt/width/height/seed）以及最多 600 字补充规则；支持用当前未保存设置预览最终规则文本、一键恢复默认。默认配置保持旧行为；只影响聊天配图和补图，图片工作室手动提示词与 AI 改写不受影响。
 - **图片工作室 / 生图接口**：支持 OpenAI 兼容生图、中转站 `/v1/images/generations`（返回 b64 或图片 URL 均可）、Gemini 原生生图（`/v1beta/models/{模型}:generateContent`，自动换算宽高比并在不支持 imageConfig 时降级重试）、NovelAI / NAI（`/ai/generate-image`，Bearer 密钥，自动解析返回的 zip 压缩包，支持 NAI Diffusion 4.5 / 4 / 3 等模型与 v4 提示词结构）、ComfyUI、SD WebUI、自定义 HTTP 接口；生图任务队列（排队/生成中/完成/失败/取消）、进度提示、失败重试、任务历史、图片详情页（提示词、尺寸、接口、模型、工作流等参数回溯）；图片工作室提供「重画（忽略缓存）」按钮。缓存键包含提示词、负向词、尺寸、接口、工作流版本、模型、步数/CFG/采样器/LoRA 等参数；清空图片历史时会同步清理磁盘图片并把聊天中引用到的图片标为可重试，不再卡在排队。图片文件保存在用户数据目录 `images/` 下，`state.json` 只记录文件名。
@@ -82,7 +82,7 @@ AI 协作
 ### 测试与主要模块
 
 ```powershell
-npm test                 # 195 项：聊天配图、模型、提示词、导入兼容、appCore、sessionModel、chatMeta、imagePresets、texttools、providerUrl、workflows、security、role-guard、content-pack、worldinfo-extra、prompt-slots、prompt-budget、structured-memory、image-rule
+npm test                 # 210 项（20 个脚本）：聊天配图、模型、提示词、导入兼容、appCore、sessionModel、chatMeta、imagePresets、texttools、providerUrl、workflows-extra、workflow-open、security、role-guard、content-pack、worldinfo-extra、prompt-slots、prompt-budget、structured-memory、image-rule
 npm run test:workflows   # 1 项 ComfyUI 工作流解析测试
 npm run build            # 生产构建
 ```
@@ -106,7 +106,7 @@ npm run release:checksum  # 生成 release-package/SHA256SUMS.txt（ZIP 与 exe 
 
 ## 下一步目标
 
-- **T30 开放工作流导入 + 提示词节点手动映射**（优先）：任意 ComfyUI API 工作流照收、未知节点原样透传；不预检、不做节点/模型/LoRA 适配；自动识别不到提示词加载器时，手动选择正向/负向节点，支持自定义输入字段与大工作流搜索。
-- **T31 便携数据目录 + 首次启动 ComfyUI 检测**：打包版数据默认放在解压目录 `data/`（不可写则回退 AppData），首次启动迁移旧数据并探测本机 ComfyUI 服务；不扫描磁盘、不自动启动 ComfyUI。
+- **T30 开放工作流导入 + 提示词节点手动映射**（已完成，待主 Agent 验收合并）：任意 ComfyUI API 工作流照收、未知节点原样透传；不预检、不做节点/模型/LoRA 适配；自动识别不到提示词加载器时，手动选择正向/负向节点，支持自定义输入字段与大工作流搜索。实现见 `改动记录/2026-12-23 T30-开放工作流导入.md`。
+- **T31 便携数据目录 + 首次启动 ComfyUI 检测**（下一步，T30 合并后领取）：打包版数据默认放在解压目录 `data/`（不可写则回退 AppData），首次启动迁移旧数据并探测本机 ComfyUI 服务；不扫描磁盘、不自动启动 ComfyUI。
 
 详细规格与写入范围见 `改动记录/2026-12-23 T30-T31-下一步目标.md`，领取状态见 `TASKS.md`。
