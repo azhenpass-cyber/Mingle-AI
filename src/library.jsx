@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { BookOpen, ChevronDown, ChevronLeft, ChevronUp, Code, Copy, Download, MoreHorizontal, Pencil, Plus, Save, Search, Sparkles, Trash2, Upload } from 'lucide-react';
-import { normalizePreset, normalizeWorldBook, presetPromptOf, buildWorldInfoDetailed, DEFAULT_PRESET_ID, DEFAULT_PRESET_NAME } from './library.js';
+import { normalizePreset, normalizeWorldBook, normalizeSelectiveLogic, presetPromptOf, buildWorldInfoDetailed, DEFAULT_PRESET_ID, DEFAULT_PRESET_NAME } from './library.js';
 import { TickCheck } from './TickCheck.jsx';
 import { confirmDialog } from './confirm.js';
 import { emitDirtyState } from './dirtyBus.js';
@@ -286,10 +286,15 @@ export function LibraryCenter({ presets, worldBooks, sessions = [], activePreset
       onSavePreset(saved); onToast(`预设「${saved.name}」已保存。`);
     } else {
       const entries = (draft.entries || []).map((entry) => ({
+        ...entry,
         id: entry.id, name: entry.name, content: entry.content, constant: Boolean(entry.constant),
         enabled: entry.enabled !== false, priority: Number(entry.priority) || 0,
         keywords: entryKeywordsOf(entry),
         secondaryKeys: entrySecondaryKeysOf(entry),
+        selective: entry.selective !== false,
+        selectiveLogic: normalizeSelectiveLogic(entry.selectiveLogic, 'AND_ANY'),
+        caseSensitive: entry.caseSensitive === true,
+        matchWholeWords: entry.matchWholeWords === true,
         appearanceMoss: String(entry.appearanceMoss || '').trim(),
         appearanceTags: String(entry.appearanceTags || '').trim(),
       }));
@@ -334,7 +339,7 @@ export function LibraryCenter({ presets, worldBooks, sessions = [], activePreset
 
   /* ---------- 世界书条目操作 ---------- */
   function addEntry() {
-    patch({ entries: [...(draft.entries || []), { id: crypto.randomUUID(), name: '新条目', keywordsText: '', secondaryKeysText: '', content: '', constant: false, enabled: false, priority: 0 }] });
+    patch({ entries: [...(draft.entries || []), { id: crypto.randomUUID(), name: '新条目', keywordsText: '', secondaryKeysText: '', content: '', constant: false, enabled: false, priority: 0, selective: true, selectiveLogic: 'AND_ANY', caseSensitive: false, matchWholeWords: false }] });
   }
   function patchEntry(index, value) { patch({ entries: (draft.entries || []).map((entry, i) => (i === index ? { ...entry, ...value } : entry)) }); }
   function removeEntry(index) { patch({ entries: (draft.entries || []).filter((_, i) => i !== index) }); }
@@ -381,6 +386,7 @@ export function LibraryCenter({ presets, worldBooks, sessions = [], activePreset
       enabled: true,
       scanDepth,
       entries: (draft?.entries || []).map((entry) => ({
+        ...entry,
         id: entry.id,
         name: entry.name,
         content: entry.content,
@@ -389,6 +395,10 @@ export function LibraryCenter({ presets, worldBooks, sessions = [], activePreset
         priority: Number(entry.priority) || 0,
         keywords: entryKeywordsOf(entry),
         secondaryKeys: entrySecondaryKeysOf(entry),
+        selective: entry.selective !== false,
+        selectiveLogic: normalizeSelectiveLogic(entry.selectiveLogic, 'AND_ANY'),
+        caseSensitive: entry.caseSensitive === true,
+        matchWholeWords: entry.matchWholeWords === true,
       })),
     };
     const testMessages = [{ role: 'user', content: input }];
@@ -403,6 +413,8 @@ export function LibraryCenter({ presets, worldBooks, sessions = [], activePreset
       baseHits: baseResult.matches,
       recursiveExtraCount: recursiveExtraHits.length,
       secondaryMisses: activeResult.skipped.filter((item) => item.reason === 'secondary-missing'),
+      primaryMisses: activeResult.skipped.filter((item) => item.reason === 'primary-missing'),
+      budgetSkips: activeResult.skipped.filter((item) => item.reason === 'budget'),
     };
   })();
 
@@ -531,7 +543,7 @@ export function LibraryCenter({ presets, worldBooks, sessions = [], activePreset
             </> : <>
               <section className="cc-section">
                 <h3>世界书说明 <span>{draft.entries?.length || 0} 个条目</span></h3>
-                <p className="cc-empty-text">只有打勾启用的世界书才会在聊天时扫描：打勾的常驻条目始终生效；打勾的关键词条目在最近若干条消息（默认最近 6 条）中出现关键词时注入系统提示词，次要关键词需至少命中其一。未打勾的世界书或条目不会生效。</p>
+                <p className="cc-empty-text">只有打勾启用的世界书才会在聊天时扫描：打勾的常驻条目始终生效；打勾的关键词条目在最近若干条消息（默认最近 6 条）中出现关键词时注入系统提示词。次要关键词支持 AND_ANY / AND_ALL / NOT_ANY / NOT_ALL 逻辑，并可启用区分大小写与全词匹配。未打勾的世界书或条目不会生效。</p>
               </section>
               <section className="cc-section">
                 <h3>触发与预算 <span>留空则跟随全局设置</span></h3>
@@ -580,7 +592,19 @@ export function LibraryCenter({ presets, worldBooks, sessions = [], activePreset
                     <TickCheck checked={entry.enabled !== false} onChange={(checked) => patchEntry(index, { enabled: checked })} label="启用" title="打勾后此条目才会生效" />
                   </div>
                   <label className="lib-entry-keywords">触发关键词（用逗号分隔，常驻条目可留空）<input value={entry.keywordsText} onChange={(event) => patchEntry(index, { keywordsText: event.target.value })} placeholder="例如：魔法学院，咒语，院长" /></label>
-                  <label className="lib-entry-keywords">次要关键词（可选，主关键词命中后还需命中其一）<input value={entry.secondaryKeysText ?? ''} onChange={(event) => patchEntry(index, { secondaryKeysText: event.target.value })} placeholder="例如：院长，魔法" /></label>
+                  <label className="lib-entry-keywords">次要关键词（可选，按下方逻辑判定）<input value={entry.secondaryKeysText ?? ''} onChange={(event) => patchEntry(index, { secondaryKeysText: event.target.value })} placeholder="例如：院长，魔法" /></label>
+                  <div className="lib-entry-match-options" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, margin: '4px 0 2px' }}>
+                    <label className="lib-check"><input type="checkbox" checked={entry.caseSensitive === true} onChange={(event) => patchEntry(index, { caseSensitive: event.target.checked })} />区分大小写</label>
+                    <label className="lib-check"><input type="checkbox" checked={entry.matchWholeWords === true} onChange={(event) => patchEntry(index, { matchWholeWords: event.target.checked })} />全词匹配（英文按词边界）</label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: 'var(--t-ink-2,#52645f)' }}>次要关键词逻辑
+                      <select value={normalizeSelectiveLogic(entry.selectiveLogic, 'AND_ANY')} onChange={(event) => patchEntry(index, { selectiveLogic: event.target.value })} style={{ minHeight: 30, padding: '4px 8px', border: '1px solid var(--t-line,#e1e7e4)', borderRadius: 7, background: 'var(--t-input,#fff)', color: 'var(--t-ink,#33424a)', fontSize: 11.5, fontFamily: 'inherit' }}>
+                        <option value="AND_ANY">AND ANY（任一命中）</option>
+                        <option value="AND_ALL">AND ALL（全部命中）</option>
+                        <option value="NOT_ANY">NOT ANY（全部不命中）</option>
+                        <option value="NOT_ALL">NOT ALL（至少一个不命中）</option>
+                      </select>
+                    </label>
+                  </div>
                   <textarea className="lib-textarea" rows={3} value={entry.content} onChange={(event) => patchEntry(index, { content: event.target.value })} placeholder="命中关键词时注入给模型的设定内容" />
                   <label className="lib-entry-keywords">角色外观 · Moss 自然语言（生图最高优先级，英文，1~2 句、简短）
                     <textarea className="lib-textarea" rows={2} value={entry.appearanceMoss || ''} onChange={(event) => patchEntry(index, { appearanceMoss: event.target.value })} placeholder="例如：tall slender girl with long black hair in a high ponytail, violet eyes behind thin glasses, white shirt and dark pleated skirt" />
@@ -601,12 +625,14 @@ export function LibraryCenter({ presets, worldBooks, sessions = [], activePreset
                         {worldTest.recursionOn
                           ? `预计命中 ${worldTest.activeHits.length} 条（直接命中 ${worldTest.baseHits.length} 条，递归触发 ${worldTest.recursiveExtraCount} 条）：`
                           : `预计命中 ${worldTest.baseHits.length} 条${worldTest.recursiveExtraCount > 0 ? `；启用递归时可能继续触发 ${worldTest.recursiveExtraCount} 条` : ''}：`}
-                        {worldTest.activeHits.map((hit) => <em key={hit.entryId} title={`主关键词：${hit.keywords.join('、') || '无（常驻）'}${hit.secondaryKeys.length ? `；次要关键词：${hit.secondaryKeys.join('、')}` : ''}`}>
+                        {worldTest.activeHits.map((hit) => <em key={hit.entryId} title={`主关键词：${hit.keywords.join('、') || '无（常驻）'}${hit.secondaryKeys.length ? `；次要关键词：${hit.secondaryKeys.join('、')}` : ''}${hit.selectiveLogic ? `；逻辑：${hit.selectiveLogic}` : ''}${hit.reason ? `；原因：${hit.reason}` : ''}`}>
                           {hit.entryName}{hit.mode === 'constant' ? '（常驻）' : hit.mode === 'recursive' ? `（递归触发${hit.via ? ` ← ${hit.via}` : ''}）` : ''}
                         </em>)}
                       </>
                       : <>没有命中的已启用条目（常驻条目会始终生效）。{worldTest.recursiveExtraCount > 0 ? `启用递归时可能继续触发 ${worldTest.recursiveExtraCount} 条。` : ''}</>}
-                    {worldTest.secondaryMisses.length > 0 && <span>次关键词未命中 {worldTest.secondaryMisses.length} 条：{worldTest.secondaryMisses.map((item) => item.entryName).join('、')}</span>}
+                    {worldTest.secondaryMisses.length > 0 && <span>次关键词逻辑未通过 {worldTest.secondaryMisses.length} 条：{worldTest.secondaryMisses.map((item, idx) => <span key={item.entryId} title={item.detail || ''}>{idx ? '、' : ''}{item.entryName}</span>)}</span>}
+                    {worldTest.primaryMisses.length > 0 && <span>主关键词未命中 {worldTest.primaryMisses.length} 条</span>}
+                    {worldTest.budgetSkips.length > 0 && <span>超出 Token 预算 {worldTest.budgetSkips.length} 条</span>}
                   </div>}
                 </div>
               </section>

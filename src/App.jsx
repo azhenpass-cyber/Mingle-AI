@@ -8,6 +8,7 @@ const SettingsPage = lazy(() => import('./settings.jsx').then((module) => ({ def
 import { applyRegexRules, buildMemoryInfo, normalizeMemory, normalizeRegexImport, normalizeRegexRule } from './texttools.js';
 import { Markdown, stripMarkdown } from './markdown.jsx';
 import { buildChatMessages, mergePersonas, normalizePersona, toCharacterCardV2, toCharacterCardV3 } from './characters.js';
+import { buildRoleGuardRetryMessage, detectRoleIdentityLeak, isIdentityMetaQuery } from './roleGuard.js';
 import { analyzeWorkflow, defaultsFromAnalysis, normalizeWorkflow, workflowSupportsReference } from './workflows.js';
 import { IMAGE_SIZE_PRESETS, QUALITY_PRESETS, SIZE_SNAP_MULTIPLE, normalizeImageLoras, qualityStepsFor, seedForMode, snapImageDimension, validateImageSize } from './imageOptions.js';
 import { applyImagePreset, createImagePresetFromStudio, mergeImagePresets, normalizeImagePreset, presetSummary } from './imagePresets.js';
@@ -1028,6 +1029,7 @@ export default function App() {
       if (!active || payload.requestId !== active.requestId) return;
       const { sessionId: sid, messageId: mid, versionIndex: activeVersionIndex } = active;
       if (payload.type === 'delta') {
+        if (active.roleGuard?.suppressUi) return;
         // 合并流式增量：约每 50ms 刷新一次界面，避免每个 token 都重渲染整段 Markdown
         if (payload.delta) deltaBufferRef.current += payload.delta;
         if (payload.reasoningDelta) reasoningBufferRef.current += payload.reasoningDelta;
@@ -1049,17 +1051,122 @@ export default function App() {
       const bufferedReasoning = reasoningBufferRef.current;
       deltaBufferRef.current = '';
       reasoningBufferRef.current = '';
-      if (bufferedDelta || bufferedReasoning) applyDelta(sid, mid, bufferedDelta, bufferedReasoning, activeVersionIndex);
-      activeRef.current = null;
-      busyRef.current = false;
-      setBusy(false);
-      setStreamingMessageId('');
+      const suppressUi = Boolean(active.roleGuard?.suppressUi);
+      if (!suppressUi && (bufferedDelta || bufferedReasoning)) applyDelta(sid, mid, bufferedDelta, bufferedReasoning, activeVersionIndex);
+      const clearActive = () => {
+        activeRef.current = null;
+        busyRef.current = false;
+        setBusy(false);
+        setStreamingMessageId('');
+      };
+      const resetGuardMessage = (activeNow, versionIndexValue) => {
+        const base = activeNow.appendMode ? String(activeNow.baseContent || '') : '';
+        setState((old) => ({
+          ...old,
+          sessions: old.sessions.map((s) => {
+            if (s.id !== sid) return s;
+            return { ...s, messages: s.messages.map((m) => {
+              if (m.id !== mid) return m;
+              const rawIndex = Number.isFinite(versionIndexValue) ? versionIndexValue : (m.versionIndex ?? 0);
+              const index = Math.min(Math.max(0, rawIndex), Math.max(0, (m.versions?.length || 1) - 1));
+              const versions = (m.versions || []).map((v, i) => (i === index ? { ...v, content: base, reasoning: '' } : v));
+              return { ...m, content: base, reasoning: '', versions, versionIndex: index, streaming: true };
+            }) };
+          }),
+        }));
+      };
+      const blockGuardMessage = (activeNow, versionIndexValue) => {
+        const base = activeNow.appendMode ? String(activeNow.baseContent || '') : '';
+        setState((old) => ({
+          ...old,
+          sessions: old.sessions.map((s) => {
+            if (s.id !== sid) return s;
+            return { ...s, messages: s.messages.map((m) => {
+              if (m.id !== mid) return m;
+              const rawIndex = Number.isFinite(versionIndexValue) ? versionIndexValue : (m.versionIndex ?? 0);
+              if (activeNow.appendMode) {
+                const index = Math.min(Math.max(0, rawIndex), Math.max(0, (m.versions?.length || 1) - 1));
+                const versions = (m.versions || []).map((v, i) => (i === index ? { ...v, content: base, reasoning: '' } : v));
+                return { ...m, content: base, reasoning: '', versions, streaming: undefined, stopped: true, roleGuardBlocked: true };
+              }
+              const versions = m.versions || [];
+              if (versions.length > 1) {
+                const kept = versions.slice(0, -1);
+                const index = kept.length - 1;
+                return { ...m, streaming: undefined, versions: kept, versionIndex: index, content: kept[index]?.content || '', model: kept[index]?.model || m.model, roleGuardBlocked: true };
+              }
+              return { ...m, streaming: undefined, role: 'error', content: '角色身份保护已拦截这条回复，请重新生成。', versions: undefined, versionIndex: undefined, model: undefined, roleGuardBlocked: true };
+            }) };
+          }),
+        }));
+      };
       const generationId = payload.requestId || active.requestId;
       const currentChatId = sid ? tavoChatId(sid) : 0;
       if (payload.type === 'done') {
-        const successEvent = { type: 'generation:success', generationId, chatId: currentChatId, source: 'reply', text: payload.content || '' };
-        await pluginHost.runHook('generation:success', successEvent);
-        const appendedContent = typeof successEvent.text === 'string' && successEvent.text.trim() ? successEvent.text : (payload.content || '');
+        const guardContext = {
+          metaQuery: Boolean(active.roleGuard?.meta),
+          model: active.roleGuard?.options?.model || active.options?.model || '',
+          providerName: active.provider?.name || '',
+          providerKind: active.provider?.kind || '',
+        };
+        const candidateOf = (text) => {
+          if (!active.appendMode) return text;
+          const base = String(active.baseContent || '');
+          return hasCompleteZw(text) && hasCompleteZw(base)
+            ? `${stripOldPartialAfterLastZw(base)}\n\n${text}`
+            : `${base}${text}`;
+        };
+        const rawCandidate = candidateOf(payload.content || '');
+        const rawLeak = detectRoleIdentityLeak(rawCandidate, guardContext);
+        let appendedContent = '';
+        if (!rawLeak) {
+          const successEvent = { type: 'generation:success', generationId, chatId: currentChatId, source: 'reply', text: payload.content || '' };
+          await pluginHost.runHook('generation:success', successEvent);
+          appendedContent = typeof successEvent.text === 'string' && successEvent.text.trim() ? successEvent.text : (payload.content || '');
+        } else {
+          appendedContent = payload.content || '';
+        }
+        const finalCandidate = candidateOf(appendedContent);
+        const finalLeak = rawLeak || detectRoleIdentityLeak(finalCandidate, guardContext);
+        const roleGuard = active.roleGuard || { meta: false, attempt: 0, maxAttempts: 1, suppressUi: false };
+        if (finalLeak) {
+          if ((roleGuard.attempt || 0) < (roleGuard.maxAttempts ?? 1)) {
+            const retryId = id();
+            const retryMessages = [...(active.messages || []), { role: 'system', content: buildRoleGuardRetryMessage() }];
+            resetGuardMessage(active, activeVersionIndex);
+            activeRef.current = {
+              ...active,
+              requestId: retryId,
+              roleGuard: { ...roleGuard, attempt: (roleGuard.attempt || 0) + 1, suppressUi: true },
+            };
+            window.mingle.startChat(retryId, active.provider, retryMessages, active.options).catch((error) => {
+              if (activeRef.current?.requestId !== retryId) return;
+              clearActive();
+              const message = String(error?.message || error || '请求失败');
+              setState((old) => ({
+                ...old,
+                sessions: old.sessions.map((s) => (s.id !== sid ? s : {
+                  ...s,
+                  messages: s.messages.map((m) => (m.id !== mid ? m : {
+                    ...m,
+                    streaming: undefined,
+                    error: message,
+                    versions: (m.versions || []).map((v, indexValue) => (indexValue === activeVersionIndex ? { ...v, content: v.content || '' } : v)),
+                  })),
+                })),
+              }));
+              setToast(`请求失败：${message}`, 'error');
+              pluginHost.emit('generation:error', { type: 'generation:error', generationId: retryId, chatId: currentChatId, source: active.source || 'reply', error: { code: 'ipc_failed', message } });
+            });
+            return;
+          }
+          clearActive();
+          blockGuardMessage(active, activeVersionIndex);
+          setToast('回复触发了角色身份保护，已拦截，请重新生成。', 'error');
+          pluginHost.emit('generation:error', { type: 'generation:error', generationId, chatId: currentChatId, source: active.source || 'reply', error: { code: 'role_guard_blocked', message: '角色身份保护已拦截' } });
+          return;
+        }
+        clearActive();
         if (active.appendMode && !appendedContent.trim()) {
           setState((old) => ({
             ...old,
@@ -1241,6 +1348,7 @@ export default function App() {
         return;
       }
       if (payload.type === 'aborted') {
+        clearActive();
         setState((old) => ({
           ...old,
           sessions: old.sessions.map((s) => {
@@ -1270,6 +1378,7 @@ export default function App() {
         return;
       }
       if (payload.type === 'error') {
+        clearActive();
         setState((old) => ({
           ...old,
           sessions: old.sessions.map((s) => {
@@ -1975,6 +2084,22 @@ export default function App() {
       temperature: sessionNow?.temperature ?? preset?.temperature ?? stNow.settings.temperature,
       maxTokens: sessionNow?.maxTokens ?? preset?.maxTokens ?? stNow.settings.maxTokens,
     };
+    const lastUserText = lastUserIndex >= 0 ? String(effectiveHistory[lastUserIndex]?.content || '') : '';
+    const roleGuardMeta = isIdentityMetaQuery(lastUserText);
+    if (activeRef.current?.requestId === requestId) {
+      activeRef.current = {
+        ...activeRef.current,
+        provider,
+        options,
+        messages,
+        roleGuard: {
+          meta: roleGuardMeta,
+          attempt: 0,
+          maxAttempts: 1,
+          suppressUi: roleGuardMeta,
+        },
+      };
+    }
     // 记录本轮最终发送给模型的内容概览，供“本轮发送了什么”预览使用（仅本次运行保留）
     try {
       const preparedText = lastUserIndex >= 0 ? String(effectiveHistory[lastUserIndex]?.content || '') : '';

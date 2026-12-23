@@ -1,7 +1,7 @@
 import { resolveMacros } from './characters.js';
-import { buildWorldInfoDetailed } from './worldinfo.js';
+import { buildWorldInfoDetailed, normalizeSelectiveLogic } from './worldinfo.js';
 
-export { buildWorldInfoDetailed };
+export { buildWorldInfoDetailed, normalizeSelectiveLogic };
 
 const stamp = () => new Date().toISOString();
 const newId = () => (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : `lib-${Date.now()}-${Math.random().toString(16).slice(2)}`);
@@ -228,8 +228,39 @@ function normalizeRecursiveScanning(value) {
   return null;
 }
 
+function normalizeBooleanFlag(value, fallback = false) {
+  if (typeof value === 'boolean') return value;
+  if (value === null || value === undefined || value === '') return fallback;
+  if (typeof value === 'number') return value !== 0;
+  const text = String(value).trim().toLowerCase();
+  if (text === 'true' || text === '1' || text === 'on' || text === 'yes') return true;
+  if (text === 'false' || text === '0' || text === 'off' || text === 'no') return false;
+  return fallback;
+}
+
+// 归一化时显式处理这些别名/字段；其余未知字段原样保留，避免 SillyTavern 的
+// position/depth/role/probability/group 等高级字段在导入/保存时丢失。
+const KNOWN_LORE_ENTRY_KEYS = new Set([
+  'id', 'name', 'comment', 'keywords', 'keys', 'key', 'secondaryKeys', 'secondary_keys', 'keysecondary',
+  'keywordsText', 'secondaryKeysText',
+  'content', 'appearanceMoss', 'appearance_moss', 'appearanceTags', 'appearance_tags',
+  'constant', 'enabled', 'disable', 'disabled', 'priority', 'order', 'insertion_order', 'insertionOrder',
+  'selective', 'selectiveLogic', 'selective_logic', 'caseSensitive', 'case_sensitive',
+  'matchWholeWords', 'match_whole_words',
+]);
+
+const KNOWN_WORLD_BOOK_KEYS = new Set([
+  'id', 'name', 'description', 'enabled', 'disable', 'disabled', 'scanDepth', 'scan_depth',
+  'recursiveScanning', 'recursive_scanning', 'tokenBudget', 'token_budget', 'entries', 'builtin',
+  'createdAt', 'updatedAt', 'character_book', 'data', 'lorebook', 'world_info', 'worldInfo', 'originalData',
+]);
+
 export function normalizeLoreEntry(raw) {
   const e = raw && typeof raw === 'object' ? raw : {};
+  const extras = {};
+  for (const [key, value] of Object.entries(e)) {
+    if (!KNOWN_LORE_ENTRY_KEYS.has(key)) extras[key] = value;
+  }
   const rawKeywords = Array.isArray(e.keywords) ? e.keywords
     : Array.isArray(e.keys) ? e.keys
       : Array.isArray(e.key) ? e.key
@@ -237,7 +268,8 @@ export function normalizeLoreEntry(raw) {
   const keywords = keywordListOf(rawKeywords);
   const rawSecondaryKeys = e.secondaryKeys ?? e.secondary_keys ?? e.keysecondary ?? [];
   // SillyTavern 的 selective=false 表示忽略次要关键词；Mingle 自身数据没有该字段时仍保留次要关键词
-  const secondaryKeys = e.selective === false ? [] : keywordListOf(rawSecondaryKeys);
+  const selective = e.selective !== false;
+  const secondaryKeys = selective ? keywordListOf(rawSecondaryKeys) : [];
   // 遵循导入时的默认开关：enabled / disable（SillyTavern 世界书用 disable 反向表示）/ 都没写时默认启用
   let enabled = true;
   if (e.enabled !== undefined) enabled = Boolean(e.enabled);
@@ -245,10 +277,15 @@ export function normalizeLoreEntry(raw) {
   else if (e.disabled !== undefined) enabled = !Boolean(e.disabled);
   const priorityValue = e.priority ?? e.order ?? e.insertion_order ?? e.insertionOrder ?? 0;
   return {
+    ...extras,
     id: typeof e.id === 'string' && e.id ? e.id : newId(),
     name: String(e.name || e.comment || '').trim() || '未命名条目',
     keywords,
     secondaryKeys,
+    selective,
+    selectiveLogic: normalizeSelectiveLogic(e.selectiveLogic ?? e.selective_logic, 'AND_ANY'),
+    caseSensitive: normalizeBooleanFlag(e.caseSensitive ?? e.case_sensitive, false),
+    matchWholeWords: normalizeBooleanFlag(e.matchWholeWords ?? e.match_whole_words, false),
     content: String(e.content || ''),
     // 生图角色固定外观（最高优先级）：Moss 自然语言 + 通用标签；简短，可留空
     appearanceMoss: String(e.appearanceMoss ?? e.appearance_moss ?? '').trim().slice(0, 600),
@@ -291,7 +328,14 @@ export function normalizeWorldBook(rawInput) {
   if (w.enabled !== undefined) bookEnabled = Boolean(w.enabled);
   else if (w.disable !== undefined) bookEnabled = !Boolean(w.disable);
   else if (w.disabled !== undefined) bookEnabled = !Boolean(w.disabled);
+  const extras = {};
+  for (const [key, value] of Object.entries(w)) {
+    // SillyTavern 的条目映射键（"0"、"1"…）不是世界书元数据，避免随 extras 重复保存。
+    if (/^\d+$/.test(key)) continue;
+    if (!KNOWN_WORLD_BOOK_KEYS.has(key)) extras[key] = value;
+  }
   return {
+    ...extras,
     id: typeof w.id === 'string' && w.id ? w.id : newId(),
     name: String(w.name || w.originalData?.name || '').trim() || '未命名世界书',
     description: String(w.description || w.originalData?.description || ''),
@@ -352,7 +396,12 @@ export function worldBookCard(book) {
       });
       return { ...rest, ...normalized };
     });
+  const extras = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (!KNOWN_WORLD_BOOK_KEYS.has(key)) extras[key] = value;
+  }
   return {
+    ...extras,
     format: 'mingle-worldbook',
     version: 1,
     name: source.name,

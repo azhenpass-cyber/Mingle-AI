@@ -7,9 +7,22 @@
 
 export const DEFAULT_WORLDINFO_SCAN_DEPTH = 6;
 export const DEFAULT_WORLDINFO_TOKEN_BUDGET = 0;
+export const SELECTIVE_LOGICS = ['AND_ANY', 'AND_ALL', 'NOT_ANY', 'NOT_ALL'];
 const MAX_RECURSIVE_ROUNDS = 3;
 const CHARS_PER_TOKEN = 1.6;
 const KEYWORD_SPLIT = /[,，、\n]/;
+// SillyTavern 的 selectiveLogic 数值映射：0=AND_ANY、1=NOT_ALL、2=NOT_ANY、3=AND_ALL。
+const SELECTIVE_LOGIC_BY_NUMBER = { 0: 'AND_ANY', 1: 'NOT_ALL', 2: 'NOT_ANY', 3: 'AND_ALL' };
+
+/** 把 SillyTavern 的数值/字符串 selectiveLogic 归一化为 Mingle 的四种字符串枚举。 */
+export function normalizeSelectiveLogic(value, fallback = 'AND_ANY') {
+  if (value === null || value === undefined || value === '') return fallback;
+  if (typeof value === 'number' && Number.isFinite(value)) return SELECTIVE_LOGIC_BY_NUMBER[Math.trunc(value)] || fallback;
+  const text = String(value).trim().toUpperCase().replace(/[\s-]+/g, '_');
+  if (SELECTIVE_LOGICS.includes(text)) return text;
+  if (/^\d+$/.test(text)) return SELECTIVE_LOGIC_BY_NUMBER[Number(text)] || fallback;
+  return fallback;
+}
 
 function isObject(value) {
   return value !== null && typeof value === 'object';
@@ -62,7 +75,47 @@ function pickSecondaryRaw(entry) {
   return [];
 }
 
-function parseRegexKeyword(keyword) {
+function pickSelectiveLogicRaw(entry) {
+  if (entry.selectiveLogic !== undefined && entry.selectiveLogic !== null) return entry.selectiveLogic;
+  if (entry.selective_logic !== undefined && entry.selective_logic !== null) return entry.selective_logic;
+  return undefined;
+}
+
+function pickCaseSensitiveRaw(entry) {
+  if (entry.caseSensitive !== undefined && entry.caseSensitive !== null) return entry.caseSensitive;
+  if (entry.case_sensitive !== undefined && entry.case_sensitive !== null) return entry.case_sensitive;
+  return false;
+}
+
+function pickMatchWholeWordsRaw(entry) {
+  if (entry.matchWholeWords !== undefined && entry.matchWholeWords !== null) return entry.matchWholeWords;
+  if (entry.match_whole_words !== undefined && entry.match_whole_words !== null) return entry.match_whole_words;
+  return false;
+}
+
+function isEntryDisabled(entry) {
+  if (entry.enabled === false) return true;
+  if (entry.disable === true || entry.disabled === true) return true;
+  return false;
+}
+
+function describeSecondaryFailure(state, keywords, secondaryKeys) {
+  const logic = state.selectiveLogic || 'AND_ANY';
+  const primaryText = keywords.length ? `主关键词命中（${keywords.join('、')}）` : '主关键词命中';
+  if (logic === 'AND_ALL') {
+    const missing = state.secondary.filter((matcher) => !secondaryKeys.includes(matcher.raw)).map((matcher) => matcher.raw);
+    return `${primaryText}，但 AND_ALL 需要全部次要关键词命中；缺少：${missing.join('、') || '（未知）'}`;
+  }
+  if (logic === 'NOT_ANY') {
+    return `${primaryText}，但 NOT_ANY 要求次要关键词全部不命中；实际命中：${secondaryKeys.join('、')}`;
+  }
+  if (logic === 'NOT_ALL') {
+    return `${primaryText}，但 NOT_ALL 要求至少一个次要关键词不命中；实际全部命中：${secondaryKeys.join('、')}`;
+  }
+  return `${primaryText}，但次要关键词未命中（AND_ANY）`;
+}
+
+function parseRegexKeyword(keyword, caseSensitive = false) {
   if (keyword.length < 3 || keyword[0] !== '/') return null;
   let lastSlash = -1;
   for (let i = keyword.length - 1; i > 0; i -= 1) {
@@ -78,8 +131,9 @@ function parseRegexKeyword(keyword) {
   const source = keyword.slice(1, lastSlash);
   const rawFlags = keyword.slice(lastSlash + 1);
   if (!source || !/^[a-z]*$/.test(rawFlags)) return null;
-  // 关键词匹配统一大小写不敏感：用户漏写 i 时自动补上
-  const flags = rawFlags.includes('i') ? rawFlags : `${rawFlags}i`;
+  // 默认大小写不敏感（沿用旧行为）；条目显式 caseSensitive=true 时不再自动补 i，
+  // 但仍尊重用户自己写出的 /.../i 标志。
+  const flags = caseSensitive || rawFlags.includes('i') ? rawFlags : `${rawFlags}i`;
   try {
     return new RegExp(source, flags);
   } catch {
@@ -88,16 +142,39 @@ function parseRegexKeyword(keyword) {
   }
 }
 
-function buildKeywordMatcher(rawKeyword) {
-  const raw = String(rawKeyword ?? '').trim();
-  if (!raw) return null;
-  const regex = parseRegexKeyword(raw);
-  if (regex) return { raw, regex };
-  return { raw, plain: raw.toLowerCase() };
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function compileMatchers(list) {
-  return list.map(buildKeywordMatcher).filter(Boolean);
+/** 全词匹配：仅对 ASCII 词字符边界做约束；中文等非 ASCII 关键词仍按包含匹配，避免误伤中文分词。 */
+function wholeWordIncludes(haystack, needle) {
+  if (!needle) return false;
+  const left = /^[A-Za-z0-9_]/.test(needle) ? '(?<![A-Za-z0-9_])' : '';
+  const right = /[A-Za-z0-9_]$/.test(needle) ? '(?![A-Za-z0-9_])' : '';
+  try {
+    return new RegExp(`${left}${escapeRegExp(needle)}${right}`).test(haystack);
+  } catch {
+    return haystack.includes(needle);
+  }
+}
+
+function buildKeywordMatcher(rawKeyword, options = {}) {
+  const raw = String(rawKeyword ?? '').trim();
+  if (!raw) return null;
+  const caseSensitive = options.caseSensitive === true;
+  const matchWholeWords = options.matchWholeWords === true;
+  const regex = parseRegexKeyword(raw, caseSensitive);
+  if (regex) return { raw, regex, caseSensitive, wholeWord: matchWholeWords };
+  return {
+    raw,
+    plain: caseSensitive ? raw : raw.toLowerCase(),
+    caseSensitive,
+    wholeWord: matchWholeWords,
+  };
+}
+
+function compileMatchers(list, options = {}) {
+  return list.map((item) => buildKeywordMatcher(item, options)).filter(Boolean);
 }
 
 function testMatcher(matcher, text, lowerText) {
@@ -105,7 +182,9 @@ function testMatcher(matcher, text, lowerText) {
     matcher.regex.lastIndex = 0;
     return matcher.regex.test(text);
   }
-  return lowerText.includes(matcher.plain);
+  const haystack = matcher.caseSensitive ? text : lowerText;
+  if (matcher.wholeWord) return wholeWordIncludes(haystack, matcher.plain);
+  return haystack.includes(matcher.plain);
 }
 
 function defaultResolveContent(content, charName, userName) {
@@ -213,9 +292,16 @@ export function buildWorldInfoDetailed(worldBooks, messages, macros = {}, option
     const states = [];
 
     rawEntries.forEach((entry, entryIndex) => {
-      if (!isObject(entry) || entry.enabled === false) return;
+      if (!isObject(entry)) {
+        bookBaseSkips.push({ bookId, bookName, entryId: `entry-${entryIndex}`, entryName: '无效条目', reason: 'invalid' });
+        return;
+      }
       const entryId = entry.id !== undefined && entry.id !== null && entry.id !== '' ? String(entry.id) : `entry-${entryIndex}`;
       const entryName = String(entry.name || '未命名条目');
+      if (isEntryDisabled(entry)) {
+        bookBaseSkips.push({ bookId, bookName, entryId, entryName, reason: 'disabled' });
+        return;
+      }
       const content = String(entry.content ?? '');
       if (!content.trim()) {
         bookBaseSkips.push({ bookId, bookName, entryId, entryName, reason: 'empty' });
@@ -223,11 +309,16 @@ export function buildWorldInfoDetailed(worldBooks, messages, macros = {}, option
       }
       const constant = Boolean(entry.constant);
       const keywordList = toKeywordList(pickKeywordsRaw(entry));
-      const secondaryList = toKeywordList(pickSecondaryRaw(entry));
+      const selectiveEnabled = entry.selective !== false;
+      const secondaryList = selectiveEnabled ? toKeywordList(pickSecondaryRaw(entry)) : [];
       if (!constant && !keywordList.length) {
         bookBaseSkips.push({ bookId, bookName, entryId, entryName, reason: 'no-keyword' });
         return;
       }
+      const selectiveLogic = normalizeSelectiveLogic(pickSelectiveLogicRaw(entry), 'AND_ANY');
+      const caseSensitive = toOptionalBoolean(pickCaseSensitiveRaw(entry), false);
+      const matchWholeWords = toOptionalBoolean(pickMatchWholeWordsRaw(entry), false);
+      const matcherOptions = { caseSensitive, matchWholeWords };
       states.push({
         entry,
         entryIndex,
@@ -235,8 +326,11 @@ export function buildWorldInfoDetailed(worldBooks, messages, macros = {}, option
         entryName,
         constant,
         priority: Number.isFinite(Number(entry.priority)) ? Number(entry.priority) : 0,
-        keywords: compileMatchers(keywordList),
-        secondary: compileMatchers(secondaryList),
+        selectiveLogic,
+        caseSensitive,
+        matchWholeWords,
+        keywords: compileMatchers(keywordList, matcherOptions),
+        secondary: compileMatchers(secondaryList, matcherOptions),
         resolved: undefined,
         resolvedLower: '',
       });
@@ -264,25 +358,42 @@ export function buildWorldInfoDetailed(worldBooks, messages, macros = {}, option
       const keywords = keywordMatchers.map((matcher) => matcher.raw);
       if (!state.secondary.length) return { keywords, keywordMatchers, secondaryKeys: [] };
       const secondaryKeys = state.secondary.filter((matcher) => testMatcher(matcher, text, lowerText)).map((matcher) => matcher.raw);
-      if (!secondaryKeys.length) return { blocked: true, keywords, keywordMatchers, secondaryKeys: [] };
-      return { keywords, keywordMatchers, secondaryKeys };
+      const logic = state.selectiveLogic || 'AND_ANY';
+      let satisfied = false;
+      if (logic === 'AND_ALL') satisfied = secondaryKeys.length === state.secondary.length;
+      else if (logic === 'NOT_ANY') satisfied = secondaryKeys.length === 0;
+      else if (logic === 'NOT_ALL') satisfied = secondaryKeys.length < state.secondary.length;
+      else satisfied = secondaryKeys.length > 0; // AND_ANY（默认）
+      if (!satisfied) return { blocked: true, keywords, keywordMatchers, secondaryKeys, selectiveLogic: logic };
+      return { keywords, keywordMatchers, secondaryKeys, selectiveLogic: logic };
     };
 
     // 第 0 轮：最近 scanDepth 条消息
     const initialHits = [];
     for (const state of ordered) {
       if (state.constant) {
-        matchedMap.set(state.entryIndex, { state, mode: 'constant', keywords: [], secondaryKeys: [] });
+        matchedMap.set(state.entryIndex, { state, mode: 'constant', keywords: [], secondaryKeys: [], selectiveLogic: state.selectiveLogic });
         initialHits.push(state);
         continue;
       }
       const result = evaluate(state, scanText, lowerScanText);
       if (!result) continue;
       if (result.blocked) {
-        secondaryMisses.set(state.entryIndex, { state, keywords: result.keywords });
+        secondaryMisses.set(state.entryIndex, {
+          state,
+          keywords: result.keywords,
+          secondaryKeys: result.secondaryKeys,
+          selectiveLogic: result.selectiveLogic || state.selectiveLogic,
+        });
         continue;
       }
-      matchedMap.set(state.entryIndex, { state, mode: 'keyword', keywords: result.keywords, secondaryKeys: result.secondaryKeys });
+      matchedMap.set(state.entryIndex, {
+        state,
+        mode: 'keyword',
+        keywords: result.keywords,
+        secondaryKeys: result.secondaryKeys,
+        selectiveLogic: result.selectiveLogic || state.selectiveLogic,
+      });
       initialHits.push(state);
     }
 
@@ -302,7 +413,12 @@ export function buildWorldInfoDetailed(worldBooks, messages, macros = {}, option
           const result = evaluate(state, recursiveText, lowerRecursiveText);
           if (!result) continue;
           if (result.blocked) {
-            if (!secondaryMisses.has(state.entryIndex)) secondaryMisses.set(state.entryIndex, { state, keywords: result.keywords });
+            if (!secondaryMisses.has(state.entryIndex)) secondaryMisses.set(state.entryIndex, {
+              state,
+              keywords: result.keywords,
+              secondaryKeys: result.secondaryKeys,
+              selectiveLogic: result.selectiveLogic || state.selectiveLogic,
+            });
             continue;
           }
           const via = findVia(activeSources, result.keywordMatchers);
@@ -311,6 +427,7 @@ export function buildWorldInfoDetailed(worldBooks, messages, macros = {}, option
             mode: 'recursive',
             keywords: result.keywords,
             secondaryKeys: result.secondaryKeys,
+            selectiveLogic: result.selectiveLogic || state.selectiveLogic,
             via,
           });
           roundHits.push(state);
@@ -325,7 +442,7 @@ export function buildWorldInfoDetailed(worldBooks, messages, macros = {}, option
     }
 
     const bookSkips = [...bookBaseSkips];
-    for (const { state, keywords } of secondaryMisses.values()) {
+    for (const { state, keywords, secondaryKeys, selectiveLogic } of secondaryMisses.values()) {
       if (matchedMap.has(state.entryIndex)) continue;
       bookSkips.push({
         bookId,
@@ -333,7 +450,24 @@ export function buildWorldInfoDetailed(worldBooks, messages, macros = {}, option
         entryId: state.entryId,
         entryName: state.entryName,
         reason: 'secondary-missing',
-        detail: `主关键词命中（${keywords.join('、')}），但次要关键词未命中`,
+        logic: selectiveLogic || state.selectiveLogic || 'AND_ANY',
+        keywords,
+        secondaryKeys,
+        detail: describeSecondaryFailure(state, keywords, secondaryKeys || []),
+      });
+    }
+    // 每条已启用、但未命中的关键词条目都给出明确原因，便于“本轮发送了什么”解释。
+    for (const state of ordered) {
+      if (matchedMap.has(state.entryIndex) || secondaryMisses.has(state.entryIndex) || state.constant) continue;
+      bookSkips.push({
+        bookId,
+        bookName,
+        entryId: state.entryId,
+        entryName: state.entryName,
+        reason: 'primary-missing',
+        logic: state.selectiveLogic || 'AND_ANY',
+        keywords: [],
+        detail: `主关键词未命中（${state.keywords.map((matcher) => matcher.raw).join('、')}）`,
       });
     }
 
@@ -353,7 +487,15 @@ export function buildWorldInfoDetailed(worldBooks, messages, macros = {}, option
         ? (bookTokenBudget > 0 && bookUsedTokens + tokens > bookTokenBudget)
         : (baseTokenBudget > 0 && sharedBudgetUsedTokens + tokens > baseTokenBudget);
       if (overBudget) {
-        bookBudgetSkips.push({ bookId, bookName, entryId: state.entryId, entryName: state.entryName, reason: 'budget', tokens });
+        bookBudgetSkips.push({
+          bookId,
+          bookName,
+          entryId: state.entryId,
+          entryName: state.entryName,
+          reason: 'budget',
+          tokens,
+          detail: `超出 Token 预算（该条约 ${tokens} tokens）`,
+        });
         continue;
       }
       if (hasOwnBudget) bookUsedTokens += tokens;
@@ -367,8 +509,10 @@ export function buildWorldInfoDetailed(worldBooks, messages, macros = {}, option
         entryId: state.entryId,
         entryName: state.entryName,
         mode: hit.mode,
+        reason: hit.mode,
         keywords: hit.keywords,
         secondaryKeys: hit.secondaryKeys,
+        selectiveLogic: hit.selectiveLogic || state.selectiveLogic || 'AND_ANY',
         chars,
         tokens,
         contentPreview: makePreview(resolved),
