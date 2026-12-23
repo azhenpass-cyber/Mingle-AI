@@ -4658,6 +4658,13 @@ export default function App() {
             onSaveCustomSnippets={(next) => setState((old) => ({ ...old, settings: { ...old.settings, promptSnippets: next } }))}
           />
           </Suspense>
+          {referenceBlock}
+          <details className="studio-advanced" open={studioAdvancedOpen} onToggle={(event) => handleStudioAdvancedToggle(event.currentTarget.open)}>
+            <summary>
+              <span><SlidersHorizontal size={14} />高级参数与工作流设置</span>
+              <em>{advancedSummary}</em>
+            </summary>
+            <div className="studio-advanced-body">
           <label className="field-label negative-label">排除内容 <span>可选</span></label>
           <textarea className="negative-input" value={negative} onChange={(event) => setNegative(event.target.value)} placeholder="不希望出现在画面中的元素" rows={2} />
           <div className="studio-size-box">
@@ -4692,12 +4699,6 @@ export default function App() {
             </select></label>
             <label><span>绘图模型</span><input value={activeImageProvider?.model || '由服务商决定'} readOnly /></label>
           </div>
-          <details className="studio-advanced" open={studioAdvancedOpen} onToggle={(event) => setStudioAdvancedOpen(event.currentTarget.open)}>
-            <summary>
-              <span><SlidersHorizontal size={14} />高级参数与工作流设置</span>
-              <em>{advancedSummary}</em>
-            </summary>
-            <div className="studio-advanced-body">
               <div className="studio-param-grid">
                 <label>步数<input type="number" min="1" max="200" value={studioSteps} placeholder={studioWorkflow?.defaults?.steps ? String(studioWorkflow.defaults.steps) : '默认'} onChange={(event) => setStudioSteps(event.target.value)} /></label>
                 <label>CFG<input type="number" min="0" max="30" step="0.1" value={studioCfg} placeholder={studioWorkflow?.defaults?.cfg ? String(studioWorkflow.defaults.cfg) : '默认'} onChange={(event) => setStudioCfg(event.target.value)} /></label>
@@ -4725,7 +4726,6 @@ export default function App() {
                   ))}
                 </div>
               ) : <p className="studio-hint">当前工作流未识别到 LoRA 节点，或没有默认 LoRA；可在工作流中心手动映射。</p>}
-              {referenceBlock}
               <div className="studio-advanced-actions">
                 <button type="button" className="test-button" onClick={resetStudioToWorkflowDefaults}><RefreshCw size={14} />恢复工作流默认</button>
                 <button type="button" className="test-button" onClick={() => { setPresetDialogEditingId(''); setPresetDialogOpen(true); }}><Save size={14} />另存为生图方案</button>
@@ -4777,7 +4777,7 @@ export default function App() {
                   </div>
                   <div className="task-actions">
                     {(task.status === 'queued' || task.status === 'running') && <button type="button" title="取消任务" onClick={() => cancelTask(task)}><X size={14} /></button>}
-                    {(task.status === 'error' || task.status === 'cancelled') && <button type="button" title="重试" onClick={() => retryTask(task)}><WandSparkles size={14} /></button>}
+                    {(task.status === 'error' || task.status === 'cancelled') && <button type="button" className="task-retry-button" title="重试" onClick={() => retryTask(task)}><WandSparkles size={14} /><span>重试</span></button>}
                     {task.status !== 'running' && <button type="button" title="修改提示词重跑" onClick={() => beginTaskEdit(task)}><Pencil size={14} /></button>}
                     {task.status !== 'running' && <button type="button" title="复制为新任务" onClick={() => duplicateTask(task)}><Copy size={14} /></button>}
                     {task.status !== 'running' && <button type="button" title="载入参数到工作室" onClick={() => loadTaskIntoStudio(task)}><SlidersHorizontal size={14} /></button>}
@@ -5079,6 +5079,7 @@ export default function App() {
                     {chatImagePolicyOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                   </select>
                 </label>
+                {activeImageProvider?.kind === 'comfyui' && <span className="composer-workflow-note" title={`当前聊天配图工作流：${activeWorkflow?.name || '未选择工作流'}`}>{activeWorkflow?.name || '未选工作流'}</span>}
                 {pluginInputActions.length > 0 && <div className="plugin-action-menu-wrap">
                   <button type="button" title="插件动作" onClick={() => setPluginMenuOpen((open) => !open)}><Plus size={15} /></button>
                   {pluginMenuOpen && <div className="plugin-action-menu">

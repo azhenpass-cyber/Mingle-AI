@@ -427,3 +427,8 @@ html[data-theme="ink"] .toast.toast-warning>svg{color:#ffd08a}
   .chat-settings-toggle span{display:none}
   .chat-settings-toggle{padding:0 8px}
 }
+
+/* 按钮点击特效会给 button 加 position:relative，这里强制悬浮按钮保持绝对定位 */
+.tavo-chat .chat-settings-toggle{position:absolute!important;width:auto;flex:0 0 auto;left:auto;align-self:flex-start}
+.composer-workflow-note{max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--t-muted,#7a8782);font-size:11px}
+@media (max-width:1040px){.composer-workflow-note{display:none}}

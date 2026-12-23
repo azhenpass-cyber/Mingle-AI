@@ -495,3 +495,8 @@
   .studio-image-controls .studio-quickbar { position: static; }
   .studio-image-controls .studio-param-grid { grid-template-columns: 1fr; }
 }
+
+/* 确保高级参数折叠关闭时真正隐藏（避免子元素的 display 覆盖原生 details 行为） */
+.studio-image-controls .studio-advanced:not([open]) .studio-advanced-body{display:none!important}
+
+.task-panel .task-actions .task-retry-button{width:auto;padding:0 7px;display:inline-flex;align-items:center;gap:4px;font-size:11px}
