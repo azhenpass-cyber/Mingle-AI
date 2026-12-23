@@ -63,6 +63,11 @@ Windows 版本
 - 不要把别人提供的 EXE / ZIP 合并进仓库或转存为 Release；发布包只从本仓库可信提交/标签自行构建，并在 GitHub Releases 中提供。
 - 当前程序未做代码签名，Windows 可能提示发布者未知；详细的安全边界、协作建议和漏洞反馈方式见 [SECURITY.md](SECURITY.md)。
 
+AI 协作
+-------
+
+给其他 AI 编码助手的项目约定、常用命令、安全边界、隔离测试方式和任务模板见 `AGENTS.md`；Claude Code 可直接读取 `CLAUDE.md`。多 Agent 并行时请让每个 Agent 负责互不重叠的文件范围，并在合并前统一跑测试与审查 diff。
+
 开发运行
 --------
 

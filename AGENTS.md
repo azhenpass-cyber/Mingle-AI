@@ -1,0 +1,144 @@
+# AGENTS.md — Mingle AI 协作说明
+
+本文件给所有参与本项目的 AI 编码助手（Codex、Claude Code、Cursor、Copilot 及其他 Agent）阅读。开始工作前请先读本文件，再读 `README.md`、`SECURITY.md` 和 `改动记录/00-索引.md`。
+
+## 1. 项目概览
+
+- 项目：Mingle AI（`mingle-ai-desktop`），Windows x64 桌面 AI 聊天与图片创作工具。
+- 技术栈：Electron 44 + React 18 + Vite 8 + lucide-react；主进程 `main.cjs`，预加载 `preload.cjs`，前端 `src/`。
+- 仓库：`https://github.com/azhenpass-cyber/Mingle-AI`，默认分支 `main`。
+- 本地目录：`E:\codex\chat-app`（不要假设所有机器路径相同，按仓库根目录操作）。
+- 界面语言：简体中文；默认主题「极简 · 纸白」，另有 4 套主题。
+- 数据本地优先：API 密钥由 Electron safeStorage 加密；用户数据在用户数据目录，不在仓库内。
+
+## 2. 常用命令
+
+在仓库根目录执行：
+
+```powershell
+npm install                 # 首次安装
+npm test                    # 48 项：聊天配图 11 + 模型 14 + 提示词 17 + 导入兼容 6
+npm run test:workflows      # 1 项 ComfyUI 工作流测试
+npm run build               # Vite 生产构建到 dist/
+npm start                   # 启动 Electron（默认不要运行，见“隔离测试”）
+npx electron-builder --win zip --config.directories.output=release-package
+```
+
+说明：
+
+- 需要 Node.js 22.12+；当前开发机为 Node 24。
+- `npm test` 不包含 `test:workflows`，提交前请两条都跑。
+- 改了源码后必须至少跑：`npm test`、`npm run test:workflows`、`npm run build`。
+- 改了界面/打包配置且用户需要安装包时，再执行 electron-builder；重建前先确认没有 `Mingle AI.exe` 在运行，否则 `release-package/win-unpacked` 会 `EBUSY`。
+
+## 3. 仓库边界与安全规则
+
+### 不要提交
+
+- `node_modules/`、`dist/`、`release/`、`release-package/`
+- `*.exe`、`*.msi`、`*.zip`、`*.asar`、`*.dll`、`*.pak`
+- `state.json`、`images/`、`plugins/`、`plugin-data/`、`*.log`、`*.bak`
+- `.env`、`*.pem`、`*.key`、`*.p12`、`*.pfx`、`.npmrc`、`credentials*.json`
+- `workflows/*.local.json`、`workflows/*.private.json`（个人完整提示词/敏感变体）
+- `改动记录/参考项目分析/_logs/`（本机克隆日志）
+
+### 成人内容与 GitHub 政策
+
+- GitHub 的 Sexually Obscene Content 政策禁止色情内容及包括文字在内的露骨性行为描写；私人仓库同样受服务条款约束。
+- 仓库里的 `workflows/moss-real-api.json` 是脱敏版本：节点 8 正向提示词是中性占位文本；生成时会被当前请求的提示词覆盖（`main.cjs` 的 `applyWorkflowMapping`），不影响功能。
+- 不要提交完整成人提示词、成人图片/截图或露骨聊天记录。需要完整提示词时保存为 `workflows/*.local.json`（已被忽略）。
+- 不要把来源不明的 EXE/ZIP 合并进仓库或发布为 Release。
+
+### 不要泄露
+
+- 不要把 API 密钥、用户聊天记录、`state.json`、图片文件、插件数据写进代码、测试、日志或提交。
+- 测试只用本地 mock 或用户明确提供的测试配置；不要调用真实付费接口。
+
+### 默认不要做的事
+
+- 除非用户明确要求，**不要 `git push`、不要 `git push --force`、不要改写已推送历史**。
+- 不要随意删除用户数据、未跟踪文件、本地 `*.local.json` 或 `改动记录/`。
+- 不要为了“顺手”升级依赖或大改架构；先完成用户指定的任务。
+
+## 4. 隔离测试
+
+用户可能正在使用电脑。启动 Electron 前先确认：
+
+1. 用户是否允许打开 GUI；
+2. 使用独立数据目录，避免污染正式数据：
+
+```powershell
+$env:MINGLE_USER_DATA_DIR = "E:\codex\不重要\_agent-test-<task>\userdata"
+npm start
+```
+
+3. 测试结束停止 Electron，并清理临时目录。
+4. 能用无界面验证（单元测试、构建、静态检查、mock HTTP）就不要开 GUI。
+5. 不要把测试截图、日志、临时目录提交进仓库。
+
+## 5. 代码与界面约定
+
+- 不引入新依赖，除非用户同意；图标优先用已有 `lucide-react` 图标。
+- 不要重写 `src/App.jsx` 等大文件；做小而清晰的局部修改，保留既有功能与中文文案。
+- 保持现有主题变量（`--t-*`、`--st-muted`、`--t-muted-strong`）；可读性底线：元信息 ≥ 11px、按钮/标签 ≥ 12px、聊天正文 14px。
+- 弹窗优先复用 `src/modalA11y.js` 的 `useModalA11y`（Esc、焦点陷阱、关闭后恢复焦点）；App 全局 Esc 已覆盖部分内联弹窗，避免重复绑定。
+- 设置页有未保存修改保护（`dirtyBus` / `useDirtyFlag` / `onDirtyChange`），新增表单要接入，不要绕过。
+- 图片任务/会话/角色的状态修改保持不可变更新；不要直接 mutate `state`。
+- 用户可见文案使用简体中文；代码注释可中文。
+- 长会话/大数据场景注意性能，不要无条件全量重渲染或复制巨大对象。
+
+## 6. 并行 Agent 规则
+
+- 同一个文件同一时间只允许一个 Agent 写入；`src/App.jsx` 是高频冲突文件，尽量只交给一个 Agent。
+- 推荐拆分：主聊天/会话、设置与接口、弹窗无障碍与全局 CSS、测试/构建/文档。
+- 每个 Agent 开始前先看 `git status`，不要覆盖其他 Agent 的未提交改动。
+- 完成后必须报告：修改文件、关键行为、验证命令与结果、未完成项、风险。
+- 集成者负责最终 `git diff` 审查、测试、构建和提交。
+
+## 7. 文档与提交约定
+
+- 重要改动在 `改动记录/` 新增记录，并更新 `改动记录/00-索引.md`；不要改写历史记录。
+- 提交前检查 `git status`，只 `git add` 相关文件，不要盲目 `git add -A`。
+- 提交信息使用英文、短句，例如：
+  - `feat: ...`
+  - `fix: ...`
+  - `docs: ...`
+  - `chore: ...`
+- 推送前确认没有包含 `release-package/`、`dist/`、密钥、用户数据或本地敏感文件。
+- 推送由用户明确要求后再执行。
+
+## 8. 当前状态与常见后续任务
+
+截至 2026-12-23：
+
+- 仓库已初始化并推送；`main` 包含 UX 优化、双栏布局、生图高级参数收纳、导入兼容测试与工作流脱敏。
+- 测试：`npm test` 48 项 + `npm run test:workflows` 1 项，全部通过。
+- 便携包：`release-package/Mingle AI-0.1.0-win.zip`（本地构建，不入库）。
+- 可继续优化的方向见 `改动记录/2026-12-23 UX体验优化记录.md` 与 `2026-12-23 第二轮界面与导入优化.md` 的“未完成/后续”：
+  - 设置搜索字段级定位
+  - 长会话虚拟列表 / 会话内搜索
+  - 图片工作室顶部/底部主按钮合并、任务队列折叠
+  - 导出/开场白/反馈/改写等内联弹窗统一接入 `useModalA11y`
+  - 五套主题与窄窗口的完整视觉回归
+  - 会话“改名”菜单文案与实际编辑内容对齐
+
+## 9. 给 Agent 的任务模板
+
+用户/主 Agent 可以这样下发任务：
+
+```text
+你负责 <任务名称>。仓库：<仓库根目录>。
+先读 AGENTS.md、README.md、改动记录/00-索引.md 和最近相关记录。
+只修改：<文件/目录范围>。不要修改：<其他范围>。
+要求：
+- <具体行为 1>
+- <具体行为 2>
+验收：
+- npm test
+- npm run test:workflows
+- npm run build
+约束：不启动 Electron GUI（除非明确允许）；不 push；不提交 release-package/dist/密钥/用户数据；不引入新依赖。
+完成后报告：修改文件、关键行为、测试结果、未完成项、风险。
+```
+
+如果多个 Agent 并行，请给它们互不重叠的文件范围，并在完成后由主 Agent 统一审查与提交。
