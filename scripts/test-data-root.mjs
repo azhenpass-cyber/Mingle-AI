@@ -382,4 +382,25 @@ await test('dataPaths: detectComfyUI 短超时会中止请求且不抛出到调�
   assert.match(result.error, /未检测到本机 ComfyUI/);
 });
 
+await test('dataPaths: 便携目录首次启动复制旧 Local State 以解密 safeStorage 密钥', () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'mingle-localstate-'));
+  try {
+    const source = path.join(base, 'legacy');
+    const target = path.join(base, 'portable', 'cache');
+    fs.mkdirSync(source, { recursive: true });
+    fs.writeFileSync(path.join(source, 'Local State'), '{"os_crypt":{"encrypted_key":"legacy"}}', 'utf8');
+    assert.equal(dataPaths.copyLegacyLocalState(source, target), true);
+    assert.equal(fs.readFileSync(path.join(target, 'Local State'), 'utf8'), '{"os_crypt":{"encrypted_key":"legacy"}}');
+    // 已有目标不覆盖；源缺失返回 false
+    fs.writeFileSync(path.join(target, 'Local State'), 'existing', 'utf8');
+    assert.equal(dataPaths.copyLegacyLocalState(source, target), false);
+    assert.equal(fs.readFileSync(path.join(target, 'Local State'), 'utf8'), 'existing');
+    assert.equal(dataPaths.copyLegacyLocalState(path.join(base, 'missing'), target), false);
+    // 源与目标相同不复制
+    assert.equal(dataPaths.copyLegacyLocalState(source, source), false);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
 console.log(`\n${passed} data-root tests passed.`);

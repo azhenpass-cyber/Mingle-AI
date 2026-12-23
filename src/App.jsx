@@ -15,7 +15,7 @@ import { applyImagePreset, createImagePresetFromStudio, mergeImagePresets, norma
 const ImagePresetDialog = lazy(() => import('./ImagePresetDialog.jsx').then((module) => ({ default: module.ImagePresetDialog })));
 import { aiPromptInstruction, insertPromptFragment } from './imagePromptTools.js';
 import { DEFAULT_PRESET_ID, DEFAULT_PRESET_NAME, buildWorldInfo, buildWorldInfoDetailed, mergePresets, normalizeWorldBook, presetCard, presetImportFromRaw, presetPromptOf, resolveSessionPreset, worldBookCard } from './library.js';
-import { buildImageFillInstruction, mergeBlocksIntoStory, parseImageBlocks, parseImageFillBlocks, repairImageBlockPlacement, sanitizeImageFillBlock, splitImageContent, stripImageBlocks } from './chatImages.js';
+import { buildImageFillInstruction, mergeBlocksIntoStory, parseImageBlocks, parseImageFillBlocks, repairImageBlockPlacement, sanitizeImageFillBlock, splitImageContent, storyContextTextOf, stripImageBlocks } from './chatImages.js';
 import { applyCharacterAppearanceToPrompt, collectCharacterAppearances, enrichImageBlocksWithAppearances, normalizeImagePromptMode } from './imageAppearance.js';
 import { applyRealismLock, isRealisticWorkflow } from './imageRealism.js';
 import { extractPresetPanels } from './presetTags.js';
@@ -26,6 +26,7 @@ import { ImageStudio } from './ImageStudio.jsx';
 import { confirmDialog } from './confirm.js';
 import { normalizeProviderBaseUrl } from './providerUrl.js';
 import { normalizeImageRule } from './imageRule.js';
+import { detectStoryState, resolveStoryState, storyStageMetaOf } from './storyState.js';
 import { getDiagnostics, recordDiagnostic } from './diagnostics.js';
 import { extractChatOptions } from './chatOptions.js';
 import { extractChapterInfo, hasCompleteZw, stripIncompleteAuxTail, stripOldPartialAfterLastZw, unclosedAuxTag } from './chatMeta.js';
@@ -1271,12 +1272,17 @@ export default function App() {
         const filtered = finishReason === 'content_filter';
         const truncated = !filtered && ['length', 'max_tokens', 'max_output_tokens', 'max_tokens_reached'].includes(finishReason);
         const oldImages = messageNow?.versions?.[doneVersionIndex]?.images || [];
+        // 当前回复正文（去掉 img 块）用于本地阶段检测；与 AI 自报的 stage 合并出最终阶段。
+        const replyStoryText = stripImageBlocks(finalContent).slice(-3000);
         const parsedBlocks = enrichImageBlocksWithAppearances(
           finalContent ? parseImageBlocks(finalContent) : [],
           stNow.worldBooks,
           stNow.settings,
           { charName: resolvePersona(stNow, sessionNow)?.name || '' },
-        );
+        ).map((item) => {
+          const resolved = resolveStoryState({ aiStage: item.stage, text: replyStoryText });
+          return { ...item, storyStage: storyStageMetaOf(resolved) };
+        });
         const blocks = [];
         const tasks = [];
         const imageProvider = resolveImageProvider(stNow);
@@ -1301,7 +1307,11 @@ export default function App() {
                 && (oldImages[blockIndex].imageId || oldImages[blockIndex].taskId)
                 ? oldImages[blockIndex] : null;
               if (previous) {
-                blocks.push({ ...previous, messageId: mid, versionIndex: doneVersionIndex, blockIndex });
+                blocks.push({
+                  ...previous, messageId: mid, versionIndex: doneVersionIndex, blockIndex,
+                  // 流式提前生图时阶段可能只基于半截正文；done 后用完整回复重新判定的阶段覆盖，保持元数据一致。
+                  ...(item.storyStage ? { storyStage: item.storyStage } : {}),
+                });
                 continue;
               }
               const blockId = id();
@@ -1311,6 +1321,7 @@ export default function App() {
                 id: blockId, messageId: mid, versionIndex: doneVersionIndex, blockIndex, cacheScope,
                 title: item.title, think: item.think, prompt: item.prompt, taskId, status: 'queued',
                 characters: Array.isArray(item.characters) ? item.characters : [], promptMode: item.promptMode || '',
+                ...(item.storyStage ? { storyStage: item.storyStage } : {}),
                 upscaleEnabled: stNow.settings.imageUpscaleEnabled !== false,
                 appearancePrefix: item.appearancePrefix || '',
                 width: itemParams.width, height: itemParams.height,
@@ -1323,6 +1334,7 @@ export default function App() {
               tasks.push({
                 id: taskId, prompt: item.prompt, negativePrompt: itemParams.negativePrompt,
                 characters: Array.isArray(item.characters) ? item.characters : [], promptMode: item.promptMode || '',
+                ...(item.storyStage ? { storyStage: item.storyStage } : {}),
                 upscaleEnabled: stNow.settings.imageUpscaleEnabled !== false,
                 width: itemParams.width, height: itemParams.height, seed: itemParams.seed, cacheScope,
                 ...(itemParams.seedMode ? { seedMode: itemParams.seedMode } : {}),
@@ -1337,6 +1349,14 @@ export default function App() {
         if (needImageReview) {
           const pendingIds = new Set(tasks.map((task) => task.chat?.blockId));
           for (const block of blocks) if (pendingIds.has(block.id)) block.status = 'awaiting';
+        }
+        // 复用块/已完成图片的阶段可能来自流式半截正文；用 done 后完整回复的阶段同步到任务与图片元数据。
+        const storyStageByTaskId = new Map();
+        const storyStageByImageId = new Map();
+        for (const block of blocks) {
+          if (!block?.storyStage) continue;
+          if (block.taskId) storyStageByTaskId.set(block.taskId, block.storyStage);
+          if (block.imageId) storyStageByImageId.set(block.imageId, block.storyStage);
         }
         setState((old) => ({
           ...old,
@@ -1391,7 +1411,11 @@ export default function App() {
             else if (title === '新对话' && firstUserTitle) title = firstUserTitle;
             return { ...s, title, messages, updatedAt: stamp() };
           }),
-          imageTasks: tasks.length && !needImageReview ? trimImageTasks([...old.imageTasks, ...tasks]) : old.imageTasks,
+          imageTasks: (tasks.length && !needImageReview ? trimImageTasks([...old.imageTasks, ...tasks]) : old.imageTasks)
+            .map((task) => (storyStageByTaskId.has(task.id) ? { ...task, storyStage: storyStageByTaskId.get(task.id) } : task)),
+          images: storyStageByImageId.size
+            ? old.images.map((image) => (storyStageByImageId.has(image.id) ? { ...image, storyStage: storyStageByImageId.get(image.id) } : image))
+            : old.images,
         }));
         const shortfallCount = expectedImages && parsedBlocks.length < expectedImages ? expectedImages - parsedBlocks.length : 0;
         if (!needImageReview && shortfallCount > 0) {
@@ -1527,11 +1551,13 @@ export default function App() {
       ? (stNow.workflows.find((item) => item.id === stNow.settings.activeWorkflowId) || null)
       : null;
     const streamingRealism = isRealisticWorkflow(streamingWorkflow);
+    const streamingStoryText = stripImageBlocks(content).slice(-3000);
     const closedBlocks = enrichImageBlocksWithAppearances(rawClosedBlocks, stNow.worldBooks, stNow.settings, { charName: resolvePersona(stNow, current)?.name || '' })
       .map((item) => {
         const rawParams = chatImageParamsOf(item, 1024, 1024);
         const locked = applyRealismLock(item.prompt, rawParams.negativePrompt, streamingRealism);
-        return { ...item, prompt: locked.prompt, realismNegative: locked.negativePrompt };
+        const resolved = resolveStoryState({ aiStage: item.stage, text: streamingStoryText });
+        return { ...item, prompt: locked.prompt, realismNegative: locked.negativePrompt, storyStage: storyStageMetaOf(resolved) };
       });
     if (!closedBlocks.length) return;
     const existing = version?.images || [];
@@ -1553,7 +1579,9 @@ export default function App() {
     closedBlocks.forEach((item, index) => {
       const old = nextBlocks[index];
       if (old && old.prompt === item.prompt && old.taskId) {
-        if (old.title !== item.title || (old.think || '') !== (item.think || '')) nextBlocks[index] = { ...old, title: item.title, think: item.think };
+        if (old.title !== item.title || (old.think || '') !== (item.think || '') || (!old.storyStage && item.storyStage)) {
+          nextBlocks[index] = { ...old, title: item.title, think: item.think, ...(old.storyStage || !item.storyStage ? {} : { storyStage: item.storyStage }) };
+        }
         return;
       }
       const blockId = id();
@@ -1565,6 +1593,7 @@ export default function App() {
         id: blockId, messageId: streamingMessage.id, versionIndex, blockIndex: index, cacheScope,
         title: item.title, think: item.think, prompt: item.prompt, taskId, status: 'queued',
         characters: Array.isArray(item.characters) ? item.characters : [], promptMode: item.promptMode || '',
+        ...(item.storyStage ? { storyStage: item.storyStage } : {}),
         upscaleEnabled: stNow.settings.imageUpscaleEnabled !== false,
         appearancePrefix: item.appearancePrefix || '',
         width: itemParams.width, height: itemParams.height,
@@ -1579,6 +1608,7 @@ export default function App() {
       tasks.push({
         id: taskId, prompt: item.prompt, negativePrompt: itemParams.negativePrompt,
         characters: Array.isArray(item.characters) ? item.characters : [], promptMode: item.promptMode || '',
+        ...(item.storyStage ? { storyStage: item.storyStage } : {}),
         upscaleEnabled: stNow.settings.imageUpscaleEnabled !== false,
         width: itemParams.width, height: itemParams.height, seed: itemParams.seed, cacheScope,
         ...(itemParams.seedMode ? { seedMode: itemParams.seedMode } : {}),
@@ -2186,6 +2216,8 @@ export default function App() {
     const canGenerateImages = Boolean(imageProvider) && (imageProvider.kind !== 'comfyui' || Boolean(imageWorkflow) || Boolean(imageProvider.workflow));
     const chatImageCount = stNow.settings.chatImageCount ?? 'auto';
     const imageAppearances = collectCharacterAppearances(stNow.worldBooks, stNow.settings);
+    // 剧情阶段参考：取最近 6 条消息正文（去掉 img 块，避免英文提示词标签干扰阶段判断），截断到合理长度。
+    const storyContextText = storyContextTextOf(effectiveHistory, 6, 2400);
     const imageGen = canGenerateImages && chatImageCount !== 'off' && chatImageCount !== 0
       ? {
           count: chatImageCount,
@@ -2193,6 +2225,7 @@ export default function App() {
           promptMode: normalizeImagePromptMode(stNow.settings.imagePromptMode),
           realism: isRealisticWorkflow(stNow.workflows.find((item) => item.id === stNow.settings.activeWorkflowId) || null),
           rule: normalizeImageRule(stNow.settings.imageRule),
+          storyState: detectStoryState(storyContextText),
         }
       : null;
     const shortCount = Math.min(200, Math.max(4, Number(stNow.settings.shortMemoryCount) || 50));
@@ -2278,7 +2311,7 @@ export default function App() {
         memories: memories || '',
         longMemory,
         regexRules: (stNow.regexRules || []).map((rule) => ({ name: rule.name || '未命名规则', enabled: rule.enabled !== false })),
-        imageGen: imageGen ? { count: imageGen.count, promptMode: imageGen.promptMode, characters: (imageGen.appearances || []).map((item) => item.name) } : null,
+        imageGen: imageGen ? { count: imageGen.count, promptMode: imageGen.promptMode, characters: (imageGen.appearances || []).map((item) => item.name), storyStage: imageGen.storyState?.stage || '' } : null,
         imageProviderName: imageProvider?.name || '',
         imageProviderModel: imageProvider?.model || '',
         imageWorkflowName: imageWorkflow?.name || '',
@@ -2573,6 +2606,9 @@ export default function App() {
         role: item.role,
         content: stripImageBlocks(item.content),
       }));
+      // 补图发生在回复之后：优先用当前回复正文（history 最后一条）+ 最近几条上下文判断阶段。
+      const fillStoryText = storyContextTextOf(history, 4, 2400);
+      const fillStoryState = detectStoryState(fillStoryText);
       const fillWorkflow = imageProvider.kind === 'comfyui'
         ? (stNow.workflows.find((item) => item.id === stNow.settings.activeWorkflowId) || null)
         : null;
@@ -2590,10 +2626,11 @@ export default function App() {
           realism: isRealisticWorkflow(fillWorkflow),
           styleExamples: [...existingBlocks, ...validBlocks].map((block) => block.prompt).filter(Boolean),
           rule: normalizeImageRule(stNow.settings.imageRule),
+          storyState: fillStoryState,
         })
           + (existingSummary ? `\n- 已生成的图片（不要重复标题和画面）：${existingSummary}。` : '')
           + '\n- 每个代码块必须有非空 title 和完整剧情 prompt（场景+动作/互动+景别），不要大头照/证件照；至少 10 个英文标签，不要用 HTML 标签。'
-          + '\n- 严格只输出 ```img 代码块：每个代码块一行 JSON，格式 {"title":"短标题","characters":["角色名"],"prompt":"英文提示词"}；不要使用 <image> 标签、Danbooru 标签列表或其它格式。';
+          + '\n- 严格只输出 ```img 代码块：每个代码块一行 JSON，格式 {"title":"短标题","stage":"阶段","characters":["角色名"],"prompt":"英文提示词"}（"stage" 可选，填中文或英文阶段名）；不要使用 <image> 标签、Danbooru 标签列表或其它格式。';
         const historyForAttempt = attempt === 0 ? recentHistory : recentHistory.slice(-3);
         const messages = [
           {
@@ -2628,7 +2665,10 @@ export default function App() {
         stNow.worldBooks,
         stNow.settings,
         { charName: personaObj?.name || '' },
-      );
+      ).map((item) => {
+        const resolved = resolveStoryState({ aiStage: item.stage, text: fillStoryText });
+        return { ...item, storyStage: storyStageMetaOf(resolved) };
+      });
       if (!parsed.length) throw new Error('AI 没有返回可用的图片提示词。');
       const [width, height] = normalizeImageSizeForProvider(imageProvider, stNow.settings.defaultImageSize || '1024x1024').split('x').map(Number);
       const newBlocks = [];
@@ -2646,6 +2686,7 @@ export default function App() {
           id: blockId, messageId: message.id, versionIndex, blockIndex, cacheScope,
           title: item.title, think: item.think, prompt: item.prompt, taskId, status: 'queued',
           characters: Array.isArray(item.characters) ? item.characters : [], promptMode: item.promptMode || '',
+          ...(item.storyStage ? { storyStage: item.storyStage } : {}),
           upscaleEnabled: stNow.settings.imageUpscaleEnabled !== false,
           appearancePrefix: item.appearancePrefix || '',
           width: itemParams.width, height: itemParams.height,
@@ -2658,6 +2699,7 @@ export default function App() {
         tasks.push({
           id: taskId, prompt: item.prompt, negativePrompt: itemParams.negativePrompt,
           characters: Array.isArray(item.characters) ? item.characters : [], promptMode: item.promptMode || '',
+          ...(item.storyStage ? { storyStage: item.storyStage } : {}),
           upscaleEnabled: stNow.settings.imageUpscaleEnabled !== false,
           width: itemParams.width, height: itemParams.height, seed: itemParams.seed, cacheScope,
           ...(itemParams.seedMode ? { seedMode: itemParams.seedMode } : {}),
@@ -2670,6 +2712,7 @@ export default function App() {
       const nextActual = actual + newBlocks.length;
       const rawNewBlocks = newBlocks.map((block) => {
         const data = { title: block.title || '', characters: Array.isArray(block.characters) ? block.characters : [], prompt: block.prompt };
+        if (block.storyStage?.stage) data.stage = block.storyStage.stage;
         if (block.negativePrompt) data.negativePrompt = block.negativePrompt;
         if (block.width && block.height) { data.width = block.width; data.height = block.height; }
         if (block.seed !== undefined) data.seed = block.seed;
@@ -3381,6 +3424,8 @@ export default function App() {
 
   async function runImageTask(task) {
     const st = stateRef.current;
+    // 任务可能在排队/生成期间被 done 阶段用完整回复更新过 storyStage；完成时取最新值写回图片与聊天块。
+    const latestStoryStageOf = () => stateRef.current.imageTasks.find((item) => item.id === task.id)?.storyStage || task.storyStage || null;
     const provider = st.providers.find((item) => item.id === task.providerId && item.type === 'image');
     const workflow = provider?.kind === 'comfyui' ? st.workflows.find((item) => item.id === task.workflowId) : null;
     if (!provider) {
@@ -3429,6 +3474,7 @@ export default function App() {
         const cachedHeight = Number(cached.height) || resolvedHeight;
         const cachedRequestWidth = Number(cached.requestWidth) || resolvedWidth;
         const cachedRequestHeight = Number(cached.requestHeight) || resolvedHeight;
+        const cachedStoryStage = latestStoryStageOf();
         updateTask(task.id, {
           status: 'done', progress: '已完成（使用缓存）', imageId: cached.id, finishedAt: stamp(), durationMs: 0,
           width: cachedWidth, height: cachedHeight, requestWidth: cachedRequestWidth, requestHeight: cachedRequestHeight,
@@ -3443,6 +3489,7 @@ export default function App() {
           seed: resolvedSeed, denoise: resolvedDenoise, negativePrompt: resolvedNegative, loras: resolvedLoras,
           upscaleEnabled: resolvedUpscale,
           qualityMode: task.qualityMode || '', presetId: task.presetId || '', presetName: task.presetName || '',
+          ...(cachedStoryStage ? { storyStage: cachedStoryStage } : {}),
         });
         setState((old) => ({ ...old, settings: { ...old.settings, lastImageSeed: resolvedSeed } }));
         return;
@@ -3495,6 +3542,7 @@ export default function App() {
         const measured = await measureImageDataUrl(res.result.dataUrl);
         const outputWidth = measured?.width || resolvedWidth;
         const outputHeight = measured?.height || resolvedHeight;
+        const doneStoryStage = latestStoryStageOf();
         const image = {
           id: id(), dataUrl: res.result.dataUrl, title: task.title || '', prompt: resolvedPrompt, negativePrompt: resolvedNegative ?? '',
           width: outputWidth, height: outputHeight,
@@ -3507,6 +3555,7 @@ export default function App() {
           promptSuffix: task.promptSuffix || '', cacheScope: task.cacheScope || '',
           upscaleEnabled: resolvedUpscale,
           characters: Array.isArray(task.characters) ? task.characters : [], promptMode: task.promptMode || '',
+          ...(doneStoryStage ? { storyStage: doneStoryStage } : {}),
           loras: resolvedLoras, durationMs, createdAt: stamp(),
         };
         setState((old) => ({
@@ -3529,6 +3578,7 @@ export default function App() {
           usedReference, referenceName: task.referenceName || '', promptSuffix: task.promptSuffix || '',
           upscaleEnabled: resolvedUpscale,
           characters: Array.isArray(task.characters) ? task.characters : [], promptMode: task.promptMode || '',
+          ...(doneStoryStage ? { storyStage: doneStoryStage } : {}),
           cacheScope: task.cacheScope || '',
         });
         // 图片落盘后尽快保存状态，避免刚生成完就关闭软件导致记录丢失
@@ -3963,6 +4013,7 @@ export default function App() {
       promptSuffix: params.promptSuffix || '',
       upscaleEnabled: params.upscaleEnabled !== false,
       characters: Array.isArray(params.characters) ? params.characters : [], promptMode: params.promptMode || '',
+      ...(params.storyStage ? { storyStage: params.storyStage } : {}),
       referenceImage: params.referenceImage || '', referenceName: params.referenceName || '',
       force: Boolean(params.force),
       status: 'queued', progress: params.progress || (params.force ? '排队中（重画）' : '排队中'), error: '', createdAt: now,
@@ -4142,6 +4193,7 @@ export default function App() {
       denoise: task.denoise,
       qualityMode: task.qualityMode,
       presetId: task.presetId, presetName: task.presetName, referenceImage: task.referenceImage, referenceName: task.referenceName,
+      storyStage: task.storyStage,
       force: true, progress: '排队中（复制任务）',
     });
     setState((old) => ({ ...old, imageTasks: trimImageTasks([...old.imageTasks, copy]), settings: { ...old.settings, lastImageSeed: nextSeed } }));
@@ -4558,6 +4610,7 @@ export default function App() {
       denoise: normalizeDenoiseValue(block.denoise),
       qualityMode: block.qualityMode || '',
       presetId: block.presetId || '', presetName: block.presetName || '',
+      ...(block.storyStage ? { storyStage: block.storyStage } : {}),
       force: Boolean(force),
       status: 'queued', progress: force ? '排队中（重画）' : '排队中', error: '', createdAt: stamp(),
       chat: { sessionId: session.id, messageId: message.id, versionIndex, blockId: block.id },

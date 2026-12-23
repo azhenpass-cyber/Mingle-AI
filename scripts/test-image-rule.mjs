@@ -4,8 +4,45 @@ import { DEFAULT_IMAGE_RULE, normalizeImageRule } from '../src/imageRule.js';
 import { buildImageFillInstruction, buildImageInstruction } from '../src/chatImages.js';
 import { defaults } from '../src/appCore.js';
 
-// T32：统一 tags 后重新生成的新基线（16 组：auto/story/soft:4/固定 3 × 写实/非写实 × 无角色/两角色）。
+// T33：默认开启剧情阶段规则（buildStoryStageRulebook + stage 字段说明），instruction/fill 输出因此变化，重新生成 16 组基线。
 const BASELINE_INSTRUCTION_HASHES = {
+  "auto|tags|non|nochars": "d7800c021bb85eadd60bcb3b910daa7bbcb74b53fdfbdc77c2f25e7187095b2d",
+  "auto|tags|non|twochars": "d87a9d4c3773323f7ec8be213adc02dd49e3dbd3e02ed21ddcb9d14ac259bf90",
+  "auto|tags|real|nochars": "b3a3e07d4a454094fcf6b6e8fd95a390df5dd652ffc7c6102c3bcd6b322397a5",
+  "auto|tags|real|twochars": "05072e1f9ac3f9cf778b1897446e87fb151102801b28406127bce355209b7400",
+  "story|tags|non|nochars": "327c2b5075d70768bd885207263f571b5785c2caeb4f0843d5437fa2469f3119",
+  "story|tags|non|twochars": "03d4886b3cec3f0be5f6a536817c22700710c528dc26c85123e15e370fa1ec45",
+  "story|tags|real|nochars": "524ba093e78cab6d8401346d20a3ed53a9cceb4d56d3bbef2a7ca811da9dd87b",
+  "story|tags|real|twochars": "a9f8f0ba879be89db1e34872c772a49736da0009deed83f195b5744dec4ff260",
+  "soft:4|tags|non|nochars": "b8c506b42a194b6f959848a0c9c8d07c94ac6dbf9e9030696f84775d413c067d",
+  "soft:4|tags|non|twochars": "3fb334ef616c358c512bd307853980904d41c1c3f2bafd44ffb2533d8b756a69",
+  "soft:4|tags|real|nochars": "811faf3d8fc6e85aee4e02489be283bea46a9f4e9b6d3f84d8ee635c9e2d440c",
+  "soft:4|tags|real|twochars": "fd847d1d15c93349ec33754a9c7d44e438347d532478a3fa8049572334d69a8a",
+  "3|tags|non|nochars": "1014d96a764febf06a6b6461d0e07362ee085250d656a71fd801fda70e665690",
+  "3|tags|non|twochars": "d6bd861a5474b016cd962f092181ef0b1af0343d85cbd62560e84e3eaae71c5e",
+  "3|tags|real|nochars": "909a4dcaa4ee403280e90577882abf22af047b5796a4476dc2fcac4f58332315",
+  "3|tags|real|twochars": "eb636cf22674291297cd80366e57226e0506cc249bd3c235784ce336c8f4e19c"
+};
+const BASELINE_FILL_HASHES = {
+  "auto|tags|non|nochars": "a4e90d6fe4733bcd1ef1bb996035fd356ef7d52de34e8c96fdc6fba66531c42e",
+  "auto|tags|non|twochars": "06febcdcfae3300a3933ab88d14fa518dc41da1083d9b6f44d2e3f86f1a2f2f0",
+  "auto|tags|real|nochars": "d49f4777b696d96af02862315966d71a2d5dd39d1f9b7cade377ad795383f5c2",
+  "auto|tags|real|twochars": "055bec39dd7a20686f7756f8bf0ac82bb4caadc3b8a5a37d3d4876fc40d5ba27",
+  "story|tags|non|nochars": "a4e90d6fe4733bcd1ef1bb996035fd356ef7d52de34e8c96fdc6fba66531c42e",
+  "story|tags|non|twochars": "06febcdcfae3300a3933ab88d14fa518dc41da1083d9b6f44d2e3f86f1a2f2f0",
+  "story|tags|real|nochars": "d49f4777b696d96af02862315966d71a2d5dd39d1f9b7cade377ad795383f5c2",
+  "story|tags|real|twochars": "055bec39dd7a20686f7756f8bf0ac82bb4caadc3b8a5a37d3d4876fc40d5ba27",
+  "soft:4|tags|non|nochars": "a4e90d6fe4733bcd1ef1bb996035fd356ef7d52de34e8c96fdc6fba66531c42e",
+  "soft:4|tags|non|twochars": "06febcdcfae3300a3933ab88d14fa518dc41da1083d9b6f44d2e3f86f1a2f2f0",
+  "soft:4|tags|real|nochars": "d49f4777b696d96af02862315966d71a2d5dd39d1f9b7cade377ad795383f5c2",
+  "soft:4|tags|real|twochars": "055bec39dd7a20686f7756f8bf0ac82bb4caadc3b8a5a37d3d4876fc40d5ba27",
+  "3|tags|non|nochars": "a4e90d6fe4733bcd1ef1bb996035fd356ef7d52de34e8c96fdc6fba66531c42e",
+  "3|tags|non|twochars": "06febcdcfae3300a3933ab88d14fa518dc41da1083d9b6f44d2e3f86f1a2f2f0",
+  "3|tags|real|nochars": "d49f4777b696d96af02862315966d71a2d5dd39d1f9b7cade377ad795383f5c2",
+  "3|tags|real|twochars": "055bec39dd7a20686f7756f8bf0ac82bb4caadc3b8a5a37d3d4876fc40d5ba27"
+};
+// T32 历史基线（storyStagesEnabled:false 时输出必须与 T32 完全一致，证明关闭剧情阶段规则后向后兼容）。
+const LEGACY_INSTRUCTION_HASHES = {
   "auto|tags|non|nochars": "ebe329877dcec6087b8639a5cae25ee95d2f5eaaa17d9cbb48a6d99da498ca24",
   "auto|tags|non|twochars": "705cea9f05f462e89058f6d22eebb57a61b4d44667e0891f551635cd3cbbe26d",
   "auto|tags|real|nochars": "742313f83b189db9961633529d0ac796df7c35f07d52115f7df61ce6238c4b36",
@@ -23,7 +60,7 @@ const BASELINE_INSTRUCTION_HASHES = {
   "3|tags|real|nochars": "f191130c036ce6c32faf954d15ea324e4164b0850a337e8eedb4b7a6ae824da6",
   "3|tags|real|twochars": "6993e10310f92924c94eb1f43291253f11102814e785987234473a7da8b3fc37"
 };
-const BASELINE_FILL_HASHES = {
+const LEGACY_FILL_HASHES = {
   "auto|tags|non|nochars": "511198e45c2c93e673d55d55b2de206b876f29b05fbd6a80d0d72312cacf5a71",
   "auto|tags|non|twochars": "4e14971c9489a97372e1828473405785715e95cbceb2af4481f1c3823ce3f963",
   "auto|tags|real|nochars": "98f3223f0ec56232263422ec60257da7e063c21a854691f4ca836492bd0f7a04",
@@ -119,6 +156,17 @@ test('imageRule: 默认 rule 下 16 组 tags instruction/fill 输出哈希与新
     const fill = buildImageFillInstruction({ missing: 1, expected: 0, actual: 0, promptMode: item.promptMode, realism: item.realism, appearances: item.appearances, styleExamples: [] });
     assert.equal(hashOf(instruction), BASELINE_INSTRUCTION_HASHES[item.key], 'instruction ' + item.key);
     assert.equal(hashOf(fill), BASELINE_FILL_HASHES[item.key], 'fill ' + item.key);
+  }
+});
+
+test('imageRule: storyStagesEnabled:false 时 16 组输出与 T32 旧哈希完全一致（关闭阶段规则向后兼容）', () => {
+  for (const item of baselineCases) {
+    const instruction = buildImageInstruction(item.count, { promptMode: item.promptMode, realism: item.realism, appearances: item.appearances, storyStagesEnabled: false });
+    const fill = buildImageFillInstruction({ missing: 1, expected: 0, actual: 0, promptMode: item.promptMode, realism: item.realism, appearances: item.appearances, styleExamples: [], storyStagesEnabled: false });
+    assert.equal(hashOf(instruction), LEGACY_INSTRUCTION_HASHES[item.key], 'legacy instruction ' + item.key);
+    assert.equal(hashOf(fill), LEGACY_FILL_HASHES[item.key], 'legacy fill ' + item.key);
+    assert.equal(instruction.includes('剧情阶段'), false, 'legacy instruction no stage ' + item.key);
+    assert.equal(fill.includes('剧情阶段'), false, 'legacy fill no stage ' + item.key);
   }
 });
 

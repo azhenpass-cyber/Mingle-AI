@@ -83,6 +83,13 @@ function bootDataRoot() {
     }
   }
 
+  // 便携/自定义目录会使用独立 sessionData；Electron 的 safeStorage 密钥依赖 Local State。
+  // 首次从 AppData 迁移时，必须在 Electron 初始化前把旧 Local State 复制到新的 sessionData，
+  // 否则已保存的 API Key 会解密失败并被清空（用户会看到 401）。
+  if (root !== defaultUserDataDir) {
+    dataPaths.copyLegacyLocalState(defaultUserDataDir, sessionDataApplied ? sessionDataDir : root);
+  }
+
   return {
     dir: root,
     mode,

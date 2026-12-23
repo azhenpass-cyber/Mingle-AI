@@ -1,5 +1,6 @@
 import { buildRealismInstruction } from './imageRealism.js';
 import { DEFAULT_IMAGE_RULE, normalizeImageRule } from './imageRule.js';
+import { STORY_STAGE_MAP, buildStoryStageConstraint, buildStoryStageRulebook, normalizeStoryStage } from './storyState.js';
 
 /**
  * 聊天配图：解析 AI 回复中的图片请求块，并支持在正文任意位置插入。
@@ -53,6 +54,12 @@ function cleanCharacters(value) {
   return out;
 }
 
+/** 解析 img JSON 的可选 stage 字段：只接受字符串（中文/英文阶段名均可），限制长度；非法类型忽略。 */
+function cleanStage(value) {
+  if (typeof value !== 'string') return '';
+  return cleanText(value).slice(0, 24);
+}
+
 /** 解析 ```img 围栏块里的 JSON（容忍纯文本提示词或残缺 JSON）。 */
 function parseFenceBody(body) {
   const raw = String(body || '').trim();
@@ -66,6 +73,8 @@ function parseFenceBody(body) {
       try { data.prompt = JSON.parse(`"${promptMatch[1]}"`); } catch { data.prompt = promptMatch[1]; }
       const titleMatch = raw.match(/"title"\s*:\s*"((?:[^"\\]|\\.)*)"/i);
       if (titleMatch) { try { data.title = JSON.parse(`"${titleMatch[1]}"`); } catch { data.title = titleMatch[1]; } }
+      const stageMatch = raw.match(/"stage"\s*:\s*"((?:[^"\\]|\\.)*)"/i);
+      if (stageMatch) { try { data.stage = JSON.parse(`"${stageMatch[1]}"`); } catch { data.stage = stageMatch[1]; } }
     } else if (!raw.startsWith('{') && !raw.startsWith('[')) {
       data = { prompt: raw };
     }
@@ -76,6 +85,8 @@ function parseFenceBody(body) {
   const title = cleanText(data.title || data.caption || '').slice(0, 40);
   // 本图出场角色（左→右），供后台确定性拼接固定外观
   const characters = cleanCharacters(data.characters ?? data.chars ?? []);
+  // 可选剧情阶段（中文/英文阶段名均可）：只用于选词约束，不影响其它字段解析
+  const stage = cleanStage(data.stage ?? data.storyStage ?? '');
   // 可选的画面参数：AI 只允许提供负向词 / 宽高 / seed；接口和 workflow 始终由用户设置决定
   const negativePrompt = cleanText(data.negativePrompt ?? data.negative_prompt ?? '').slice(0, 600);
   const safeDimension = (value) => {
@@ -94,6 +105,7 @@ function parseFenceBody(body) {
   return {
     title, think: '', prompt,
     ...(characters.length ? { characters } : {}),
+    ...(stage ? { stage } : {}),
     ...(negativePrompt ? { negativePrompt } : {}),
     ...(width && height ? { width, height } : {}),
     ...(seed !== undefined ? { seed } : {}),
@@ -107,6 +119,7 @@ function blockFromImageObject(data) {
   if (!prompt) return null;
   const title = cleanText(data.title || data.caption || '').slice(0, 40);
   const characters = cleanCharacters(data.characters ?? data.chars ?? []);
+  const stage = cleanStage(data.stage ?? data.storyStage ?? '');
   const negativePrompt = cleanText(data.negativePrompt ?? data.negative_prompt ?? '').slice(0, 600);
   const safeDimension = (value) => {
     if (value === undefined || value === null || value === '') return undefined;
@@ -124,6 +137,7 @@ function blockFromImageObject(data) {
   return {
     title, think: '', prompt,
     ...(characters.length ? { characters } : {}),
+    ...(stage ? { stage } : {}),
     ...(negativePrompt ? { negativePrompt } : {}),
     ...(width && height ? { width, height } : {}),
     ...(seed !== undefined ? { seed } : {}),
@@ -213,7 +227,11 @@ export function parseImageFillBlocks(content) {
       const titleMatch = raw.slice(Math.max(0, match.index - 160), match.index).match(/"title"\s*:\s*"((?:[^"\\]|\\.)*)"/i);
       let title = '';
       if (titleMatch) { try { title = JSON.parse(`"${titleMatch[1]}"`); } catch { title = titleMatch[1]; } }
-      pushBlocks({ title, prompt });
+      const stageMatch = raw.slice(Math.max(0, match.index - 200), match.index).match(/"stage"\s*:\s*"((?:[^"\\]|\\.)*)"/i);
+      let stage = '';
+      if (stageMatch) { try { stage = JSON.parse(`"${stageMatch[1]}"`); } catch { stage = stageMatch[1]; } }
+      const stageValue = cleanStage(stage);
+      pushBlocks({ title, prompt, ...(stageValue ? { stage: stageValue } : {}) });
     }
   }
   return blocks;
@@ -550,6 +568,21 @@ export function splitImageContent(content, streaming = false) {
   return segments;
 }
 
+/**
+ * 取最近若干条消息的正文（去掉 img 块）作为剧情阶段判断上下文，并截断到合理长度。
+ * 供 App 主配图/补图阶段检测使用；去掉 img 块可避免英文提示词标签干扰本地阶段判断。
+ */
+export function storyContextTextOf(history, maxMessages = 6, maxChars = 2400) {
+  const list = Array.isArray(history) ? history : [];
+  const messageLimit = Math.max(1, Math.round(Number(maxMessages) || 6));
+  const charLimit = Math.max(0, Math.round(Number(maxChars) || 0));
+  const text = list.slice(-messageLimit)
+    .map((item) => stripImageBlocks(String(item?.content || '')))
+    .filter(Boolean)
+    .join('\n');
+  return charLimit > 0 ? text.slice(-charLimit) : '';
+}
+
 /** 去掉所有图片块，用于朗读与导出。 */
 export function stripImageBlocks(content) {
   const text = String(content || '');
@@ -614,9 +647,21 @@ function userPresenceLine(userName) {
 }
 
 /** 只给补图请求用的轻量指令：模型只输出 img 代码块，不写正文。 */
-export function buildImageFillInstruction({ missing = 1, expected = 0, actual = 0, appearances = [], realism = false, styleExamples = [], rule, userName = '' } = {}) {
+export function buildImageFillInstruction({ missing = 1, expected = 0, actual = 0, appearances = [], realism = false, styleExamples = [], rule, userName = '', storyState = null, storyStagesEnabled = true } = {}) {
   const { names, userName: userLabel } = promptModeOption({ appearances, realism, userName });
   const normalizedRule = normalizeImageRule(rule);
+  const storyEnabled = storyStagesEnabled !== false;
+  const storyConstraint = storyEnabled ? buildStoryStageConstraint(storyState) : '';
+  const storyRefStage = storyEnabled ? normalizeStoryStage(storyState) : '';
+  const exampleStageLabel = storyRefStage ? STORY_STAGE_MAP[storyRefStage].label : '日常';
+  const storyRule = storyEnabled
+    ? (storyConstraint
+      ? `- ${storyConstraint}\n- 补图优先按上面的阶段约束选词；如本轮正文阶段与约束不同，可在 img 块加可选 "stage" 字段（中文/英文阶段名均可，不影响 title/characters/prompt 解析）说明实际阶段。`
+      : '- 先根据上下文判断本轮剧情阶段，并在 img 块加可选 "stage" 字段（中文/英文阶段名均可，不影响 title/characters/prompt 解析，只用于选词约束）；按该阶段选择动作/身体/衣物/视角/场景标签，避免日常或暧昧写成露骨内容、进行中只写暧昧、事后仍写进行中动作。')
+    : '';
+  const stageFieldLine = storyEnabled
+    ? '每个代码块必须包含非空 title（短中文标题）和 prompt（至少 10 个英文标签）；禁止输出 HTML/XML 标签、解释文字或其他无关字段；"stage" 为可选字段。'
+    : '每个代码块必须包含非空 title（短中文标题）和 prompt（至少 10 个英文标签）；禁止输出 HTML/XML 标签、解释文字或其他字段。';
   const formatRule = 'prompt 用英文逗号分隔标签（通用 tag 风格），简短明确';
   const realismRule = buildRealismInstruction(realism);
   const examples = (Array.isArray(styleExamples) ? styleExamples : [])
@@ -635,12 +680,12 @@ export function buildImageFillInstruction({ missing = 1, expected = 0, actual = 
   const userLine = userPresenceLine(userLabel);
   const expectedText = expected ? `要求配 ${expected} 张图，目前只有 ${actual} 张` : `目前还缺 ${missing} 张图`;
   return `上一轮${expectedText}。请不要再写剧情正文，只补输出 ${missing} 个独立的 \`\`\`img 代码块，每个代码块一行 JSON：
-{"title":"短标题","characters":["角色名"],"prompt":"英文画面提示词"}
+{"title":"短标题",${storyEnabled ? `"stage":"${exampleStageLabel}",` : ''}"characters":["角色名"],"prompt":"英文画面提示词"}
 - characters：按本图人物从左到右列出实际出场的角色名（可用别名）；没有人物写 []。
 ${userLine ? `${userLine}\n` : ''}- ${immediateAppearanceRule}
-- ${formatRule}；控制在约 ${normalizedRule.minWords}~${normalizedRule.maxWords} 个英文标签，不要过长；画面承接最新剧情且彼此不同。
+${storyRule ? `${storyRule}\n` : ''}- ${formatRule}；控制在约 ${normalizedRule.minWords}~${normalizedRule.maxWords} 个英文标签，不要过长；画面承接最新剧情且彼此不同。
 - 每张必须是完整剧情画面：人物 + 具体动作/互动 + 场景 + 景别；不要只写大头照、正面证件照、纯单人肖像；除非剧情明确要求特写，默认用 medium shot / two-shot / full scene。
-- 每个代码块必须包含非空 title（短中文标题）和 prompt（至少 10 个英文标签）；禁止输出 HTML/XML 标签、解释文字或其他字段。
+- ${stageFieldLine}
 ${styleRule}
 ${realismRule ? `- ${realismRule}` : ''}
 ${names.length ? `- 可用角色：${names.join('、')}` : ''}
@@ -651,6 +696,14 @@ export function buildImageInstruction(count = 'auto', options = {}) {
   const policy = parseImageCountPolicy(count);
   const { names, realism, userName } = promptModeOption(options);
   const rule = normalizeImageRule(options?.rule);
+  const storyEnabled = options?.storyStagesEnabled !== false;
+  const storyRefStage = storyEnabled ? normalizeStoryStage(options?.storyState) : '';
+  const storyRefLabel = storyRefStage ? STORY_STAGE_MAP[storyRefStage].label : '';
+  const exampleStageLabel = storyRefLabel || '日常';
+  const storyRulebook = storyEnabled ? buildStoryStageRulebook() : '';
+  const storyStageLine = storyEnabled
+    ? `- ${storyRefLabel ? `当前参考阶段：${storyRefLabel}（以本轮正文为准，可变化）。` : ''}先根据本轮正文判断阶段，在 img 块增加可选 "stage" 字段（中文/英文阶段名均可）；stage 不影响 title/characters/prompt 解析，只用于选词约束。`
+    : '';
   let countRule = '';
   let opening = '';
   let closing = '';
@@ -699,14 +752,14 @@ export function buildImageInstruction(count = 'auto', options = {}) {
   return `【本轮配图要求（必须遵守）】
 ${opening}
 \`\`\`img
-{"title":"5-12字的中文画面标题","characters":["角色名A","角色名B"],"prompt":"英文画面提示词"}
+{"title":"5-12字的中文画面标题",${storyEnabled ? `"stage":"${exampleStageLabel}",` : ''}"characters":["角色名A","角色名B"],"prompt":"英文画面提示词"}
 \`\`\`
 - 数量：${countRule}如果用户在本轮消息里明确说了要几张图或说了不要配图，以用户说的为准。
 ${positionLine}
 ${fixedAppearanceLine}
 - characters：按本图人物从左到右列出实际出场的角色名（可用别名），只列本图出现的角色；没有人物写 []。后台会按这个顺序自动拼接对应固定外观。
 ${characterLines}
-${userLine ? `${userLine}\n` : ''}${realismRule ? `- ${realismRule}\n` : ''}${!userLine && !realismRule ? '\n' : ''}- 提示词：${formatRule} 只写动作、表情、互动、场景、光线、镜头、构图、道具等${noRepeat}；如本图有换装，再在 prompt 里补充换装描述。控制在约 ${rule.minWords}~${rule.maxWords} 个英文标签，不要太长；多张图之间要变化姿势、景别、场景或光线，不要重复。
+${userLine ? `${userLine}\n` : ''}${realismRule ? `- ${realismRule}\n` : ''}${!userLine && !realismRule ? '\n' : ''}${storyEnabled ? `${storyRulebook}\n${storyStageLine}\n` : ''}- 提示词：${formatRule} 只写动作、表情、互动、场景、光线、镜头、构图、道具等${noRepeat}；如本图有换装，再在 prompt 里补充换装描述。控制在约 ${rule.minWords}~${rule.maxWords} 个英文标签，不要太长；多张图之间要变化姿势、景别、场景或光线，不要重复。
 ${styleLine}
 ${optionalLine}
 - 正文照常写故事，不要提到“提示词”“生成”“标签”“代码块”等机制。

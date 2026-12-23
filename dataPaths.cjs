@@ -92,6 +92,26 @@ function canWriteDirectory(dir) {
 }
 
 /**
+ * 复制旧数据目录的 Chromium `Local State`，用于便携目录的 sessionData 解密 safeStorage 密钥。
+ * 只在目标缺失时复制，不覆盖已有文件；失败不阻塞启动。
+ */
+function copyLegacyLocalState(sourceDir, targetDir) {
+  const source = safeResolve(sourceDir);
+  const target = safeResolve(targetDir);
+  if (!source || !target || source === target) return false;
+  const from = path.join(source, 'Local State');
+  const to = path.join(target, 'Local State');
+  try {
+    if (!fsSync.existsSync(from) || fsSync.existsSync(to)) return false;
+    fsSync.mkdirSync(target, { recursive: true });
+    fsSync.copyFileSync(from, to);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * 规划数据根目录。
  * 优先级：MINGLE_USER_DATA_DIR > 打包版 exeDir/data（可写且非系统目录） > Electron 默认 userData。
  */
@@ -373,6 +393,7 @@ module.exports = {
   COMFY_STATS_PATH,
   isSystemOrInstallDirectory,
   canWriteDirectory,
+  copyLegacyLocalState,
   planDataRoot,
   ensureDataLayoutSync,
   buildMigrationPlan,

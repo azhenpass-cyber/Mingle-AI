@@ -65,6 +65,18 @@
   - 主 Agent 补充：同步移除 `src/imagePromptTools.js` 的“Moss 自然语言”片段分组，AI 改写统一标签风格（`ImageStudio.jsx` 未改）。
   - 实现记录：`改动记录/2026-12-23 T32-标签化出图与用户身份.md`；测试：`scripts/test-user-identity.mjs`（9 项）；`npm test` 237 项 / 22 脚本。
 
+## 已完成（T33，本会话）
+
+- **T33 剧情阶段自动判断 + 生图提示词用词约束**（已完成，待主 Agent 验收与真实模型测试；未提交、未推送）
+  - 新增 `src/storyState.js`：6 阶段（日常 daily / 暧昧 ambiguous / 亲密接触 intimate / 进行中 explicit / 事后 aftercare / 冲突战斗 conflict）；每阶段含中英文关键词、必须/禁止标签方向与成年边界；`detectStoryState` 关键词加权 + 基本否定（没有/不要/未/没/别等，排除“忍不住/不禁/不得不”正例）+ 无命中/仅单个弱关键词回退 daily 低置信；`resolveStoryState` 合并 AI 自报 `stage` 与本地检测（本地高置信冲突用本地，低/中置信时用 AI，AI 无效且本地无信号回退 daily）；`buildStoryStageRulebook`（522 字符 / 351 中文字符）与 `buildStoryStageConstraint`（进行中输出与方案示例一致）。
+  - `src/chatImages.js`：`buildImageInstruction` 在“提示词”要求前加入阶段规则与 `stage` 字段说明，支持 `options.storyState`（“当前参考阶段：X（以本轮正文为准，可变化）”）与 `storyStagesEnabled:false`；`buildImageFillInstruction` 有 `storyState` 时加具体约束、无则让 AI 按上下文选阶段；`parseFenceBody`/宽松 JSON/补图解析保留 `stage`，旧块无 stage 正常、非法类型不崩、旧 `<image>` 兼容。
+  - `src/App.jsx`：`imageGen` 加入最近 6 条正文（去 img 块、截断 2400 字）的 `detectStoryState`；补图用当前回复 + 最近 4 条检测；done/流式/补图逐块 `resolveStoryState({ aiStage: block.stage, text: 当前回复正文 })`；`storyStage` 写入图片块、任务、新图片元数据，重试/复制保留；缓存键未加 stage；T30/T31、T32 核心、免责声明逻辑未改。
+  - `src/dialogs.jsx`：图片详情新增「剧情阶段」一行（有元数据时）。
+  - 写入范围：`src/storyState.js`（新增）、`src/chatImages.js`、`src/App.jsx`、`src/dialogs.jsx`、`scripts/test-story-state.mjs`（新增）、`scripts/test-image-rule.mjs`、`package.json`、文档。
+  - 测试：`scripts/test-story-state.mjs` 26 项；`test-image-rule` 14 → 15 项（T33 新哈希 + T32 旧哈希关闭兼容）；`npm test` 265 项 / 23 脚本、`test:workflows` 1 项、`build`、`git diff --check` 通过。
+  - 实现记录：`改动记录/2026-12-23 T33-剧情阶段与用词约束.md`。
+  - 风险：规则是提示词约束，真实模型是否遵守需真实接口抽样；关键词判断为启发式；参考阶段来自最近上下文可能滞后；图片详情「剧情阶段」未做 Electron 视觉验证；无 UI 开关（仅 `storyStagesEnabled` 代码选项）。
+
 ## 已完成（第二批）
 
 - **T7 图片工作室细节优化**：`src/ImageStudio.jsx`、`src/imageStudio.css`（顶部保留唯一主生成按钮；已完成/已取消任务折叠；批量全部取消确认；详见 `改动记录/2026-12-23 T1-T5集成与T7-T8完成.md`）。
@@ -145,7 +157,8 @@ T1–T5 已由其他对话的智能体完成并报告，主 Agent 已验收、�
 - **QA 双智能体测试与全量修复（已完成，本会话）**：修复思考过程 OOC、仅思考停止、清空记忆文案、超预算可见提示、重试快照、ComfyUI 取消/竞态、2× 放大元数据、固定 seed 批量重复、state.json EPERM 重试；实现记录见 `改动记录/2026-12-23 QA测试与全量修复.md`。
 - **T29. 全局 AI 出图规则（可配置，已完成，本会话）**：聊天配图/补图的 AI img 提示词规则全局可配置（标签数、堆叠、风格一致、固定外貌、可选字段、补充规则），设置页折叠区支持预览/恢复默认。T32 起 `minWords`/`maxWords` 语义改为标签数，默认输出基线按 tags 重新生成；实现见 `改动记录/2026-12-23 T29-全局出图规则.md` 与 `改动记录/2026-12-23 T32-标签化出图与用户身份.md`，测试 `scripts/test-image-rule.mjs` 已接入 `npm test`。
 - **T30. 开放工作流导入 + 提示词节点手动映射（已完成，主 Agent 已验收合并）**：任意 API 工作流照收、未知节点原样透传；识别不到提示词加载器时工作流中心手动选择正/负向节点（可搜索、支持显式无负向与自定义字段）；`main.cjs` 已去掉强制 `CLIPTextEncode` 依赖；不做节点/模型适配、不预检。详见 `改动记录/2026-12-23 T30-开放工作流导入.md` 与 `改动记录/2026-12-23 T30-T31-下一步目标.md`。
-- **T31. 便携数据目录 + 首次启动 ComfyUI 检测（已完成，主 Agent 已验收合并）**：数据默认放解压目录 `data/`、旧数据迁移、ComfyUI 服务探测；不扫描磁盘、不自动启动。实现见 `改动记录/2026-12-23 T31-便携数据目录与首次启动.md`，测试见 `scripts/test-data-root.mjs`。
+- **T31. 便携数据目录 + 首次启动 ComfyUI 检测（已完成，主 Agent 已验收合并）**：数据默认放解压目录 `data/`、旧数据迁移、ComfyUI 服务探测；不扫描磁盘、不自动启动。实现见 `改动记录/2026-12-23 T31-便携数据目录与首次启动.md`，测试见 `scripts/test-data-root.mjs`。后续修复：便携模式首次启动会复制旧 `Local State` 到 `data/cache/Local State`，避免 safeStorage 密钥解密失败（详见同记录「后续修复」）。
+- **T33. 剧情阶段自动判断 + 生图提示词用词约束（已完成，待主 Agent 验收与真实模型测试）**：`src/storyState.js` 6 阶段检测与冲突合并；主配图/补图指令按阶段约束标签方向，img 块支持可选 `stage`；App 写入 `storyStage` 元数据，图片详情显示「剧情阶段」。实现见 `改动记录/2026-12-23 T33-剧情阶段与用词约束.md`，测试见 `scripts/test-story-state.mjs`（26 项）。
 - **流式配图提前启动与截断消息保留（已完成）**：完整 img 块流式出现即入队生图；截断/空回复/流错误时保留已输出正文、思考过程与已开始图片。详见 `改动记录/2026-12-23 流式配图提前启动与截断消息保留.md`。
 - **T27. 多角色群聊与发言控制（后续低优先，暂不执行）**：群成员轮换、点名、排除上轮发言者、轮次/费用上限、停止；保留每角色及平台级身份锁。当前仅登记。
 - **T28. Provider 体验（后续低优先，暂不执行）**：provider 能力标志、多 Key 轮换/冷却、命名连接配置；密钥继续使用现有加密存储，不引入云同步。当前仅登记。
@@ -171,7 +184,7 @@ T1–T5 已由其他对话的智能体完成并报告，主 Agent 已验收、�
 
 ## 当前基线（供领取任务时参考）
 
-- `npm test`：237 项（22 个测试脚本：chat-images 12、models 14、image-prompt 18、import-compat 6、app-core 15、session-model 9、chat-meta 10、image-presets 10、texttools 9、provider-url 5、workflows-extra 12、workflow-open 14、security 14、role-guard 8、content-pack 13、worldinfo-extra 16、prompt-slots 5、prompt-budget 6、structured-memory 3、image-rule 14、data-root 15、user-identity 9）
+- `npm test`：265 项（23 个测试脚本：chat-images 12、models 14、image-prompt 18、import-compat 6、app-core 15、session-model 9、chat-meta 10、image-presets 10、texttools 9、provider-url 5、workflows-extra 12、workflow-open 14、security 14、role-guard 8、content-pack 13、worldinfo-extra 16、prompt-slots 5、prompt-budget 6、structured-memory 3、image-rule 15、data-root 16、user-identity 9、story-state 26）
 - `npm run test:workflows`：1 项
 - `npm run build`：通过
 - 便携包：`release-package/Mingle AI-0.1.0-win.zip`（本地构建，不入库）
