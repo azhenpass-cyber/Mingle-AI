@@ -1255,6 +1255,16 @@ export default function App() {
           Math.max(0, Number.isFinite(activeVersionIndex) ? activeVersionIndex : (messageNow?.versionIndex ?? 0)),
           Math.max(0, ((messageNow?.versions?.length || 1) - 1)),
         );
+        // 若服务端 done 没带回已流式输出的正文（截断/兼容异常），保留界面已经收到的内容，
+        // 绝不能把已经展示给用户的消息整条清空或替换成空回复。
+        const streamedContent = String(messageNow?.content ?? messageNow?.versions?.[doneVersionIndex]?.content ?? '');
+        if (!String(finalContent || '').trim() && streamedContent.trim()) {
+          finalContent = streamedContent;
+          finalContent = repairImageBlockPlacement(finalContent);
+        }
+        const finishReason = String(payload.finishReason || '').toLowerCase();
+        const filtered = finishReason === 'content_filter';
+        const truncated = !filtered && ['length', 'max_tokens', 'max_output_tokens', 'max_tokens_reached'].includes(finishReason);
         const oldImages = messageNow?.versions?.[doneVersionIndex]?.images || [];
         const parsedBlocks = enrichImageBlocksWithAppearances(
           finalContent ? parseImageBlocks(finalContent) : [],
@@ -1330,15 +1340,6 @@ export default function App() {
             const messages = s.messages.map((m) => {
               if (m.id !== mid) return m;
               const content = finalContent;
-              if (!content.trim()) {
-                const versions = m.versions || [];
-                if (versions.length > 1) {
-                  const kept = versions.slice(0, -1);
-                  const index = Math.max(0, kept.length - 1);
-                  return { ...m, streaming: undefined, versions: kept, versionIndex: index, content: kept[index]?.content || '', model: kept[index]?.model || m.model, error: '服务商返回了空回复。' };
-                }
-                return { ...m, role: 'error', content: '服务商返回了空回复。', versions: undefined, versionIndex: undefined, model: undefined, streaming: undefined };
-              }
               const index = Math.min(Math.max(0, Number.isFinite(activeVersionIndex) ? activeVersionIndex : (m.versionIndex ?? 0)), Math.max(0, (m.versions?.length || 1) - 1));
               const rawOldReasoning = m.versions?.[index]?.reasoning || m.reasoning || '';
               const oldReasoning = rawOldReasoning && !detectRoleIdentityLeak(rawOldReasoning, guardContext) ? rawOldReasoning : '';
@@ -1346,9 +1347,26 @@ export default function App() {
               // 思考过程可能被用户展开查看：任何现实身份自指都不落库。正文安全时只清 reasoning，不丢掉角色回复。
               const incomingReasoning = rawIncomingReasoning && !detectRoleIdentityLeak(rawIncomingReasoning, guardContext) ? rawIncomingReasoning : '';
               const finalReasoning = active.appendMode ? [oldReasoning, incomingReasoning].filter(Boolean).join('\n') : (incomingReasoning || oldReasoning);
-              const finishReason = String(payload.finishReason || '').toLowerCase();
-              const filtered = finishReason === 'content_filter';
-              const truncated = !filtered && ['length', 'max_tokens', 'max_output_tokens', 'max_tokens_reached'].includes(finishReason);
+              const currentImages = m.versions?.[index]?.images || [];
+              if (!content.trim()) {
+                // 已流式输出（尤其只有思考过程/已开始的配图）时，空回复/截断绝不能把消息清空。
+                if (finalReasoning || currentImages.length) {
+                  const versions = (m.versions || []).map((v, i) => (i === index ? { ...v, content, ...(finalReasoning ? { reasoning: finalReasoning } : {}) } : v));
+                  return {
+                    ...m, content: '', ...(finalReasoning ? { reasoning: finalReasoning } : {}),
+                    truncated: truncated || undefined, filtered: filtered || undefined, stopped: undefined,
+                    versions, versionIndex: index, streaming: undefined,
+                    error: filtered || truncated ? undefined : '服务商没有返回正文内容。',
+                  };
+                }
+                const versions = m.versions || [];
+                if (versions.length > 1) {
+                  const kept = versions.slice(0, -1);
+                  const keptIndex = Math.max(0, kept.length - 1);
+                  return { ...m, streaming: undefined, versions: kept, versionIndex: keptIndex, content: kept[keptIndex]?.content || '', model: kept[keptIndex]?.model || m.model, error: '服务商返回了空回复。' };
+                }
+                return { ...m, role: 'error', content: '服务商返回了空回复。', versions: undefined, versionIndex: undefined, model: undefined, streaming: undefined };
+              }
               const versions = (m.versions || []).map((v, i) => (i === index ? { ...v, content, ...(blocks.length ? { images: blocks } : {}), ...(finalReasoning ? { reasoning: finalReasoning } : {}) } : v));
               return {
                 ...m, content, ...(finalReasoning ? { reasoning: finalReasoning } : {}),
@@ -1417,7 +1435,8 @@ export default function App() {
         const preMessage = preSession?.messages.find((m) => m.id === mid);
         const partialContent = Boolean(String(preMessage?.content || '').trim() || bufferedDelta);
         const partialReasoning = Boolean(String(preMessage?.reasoning || '').trim() || bufferedReasoning);
-        const keptPartial = partialContent || partialReasoning;
+        const partialImages = Boolean((preMessage?.versions?.[preMessage?.versionIndex ?? 0]?.images || []).length);
+        const keptPartial = partialContent || partialReasoning || partialImages;
         setState((old) => ({
           ...old,
           sessions: old.sessions.map((s) => {
@@ -1426,8 +1445,10 @@ export default function App() {
               if (m.id !== mid) return [m];
               const content = m.content || '';
               const reasoning = m.reasoning || '';
-              if (content.trim() || reasoning.trim()) {
-                const index = Math.min(Math.max(0, m.versionIndex ?? 0), Math.max(0, (m.versions?.length || 1) - 1));
+              const currentIndex = Math.min(Math.max(0, m.versionIndex ?? 0), Math.max(0, (m.versions?.length || 1) - 1));
+              const partialImages = (m.versions?.[currentIndex]?.images || []).length;
+              if (content.trim() || reasoning.trim() || partialImages) {
+                const index = currentIndex;
                 return [{
                   ...m,
                   streaming: undefined,
@@ -1447,7 +1468,7 @@ export default function App() {
           }),
         }));
         setToast(keptPartial
-          ? (partialContent ? '已停止生成，已保留当前内容，可点击「从这里继续写」。' : '已停止生成，已保留当前思考过程；可以重新生成。')
+          ? (partialContent ? '已停止生成，已保留当前内容，可点击「从这里继续写」。' : (partialReasoning ? '已停止生成，已保留当前思考过程；可以重新生成。' : '已停止生成，已保留已开始的配图。'))
           : '已停止生成。', 'info');
         pluginHost.emit('generation:cancelled', { generationId, chatId: currentChatId, source: 'reply', partial: keptPartial });
         return;
@@ -1460,12 +1481,14 @@ export default function App() {
             if (s.id !== sid) return s;
             const messages = s.messages.flatMap((m) => {
               if (m.id !== mid) return [m];
-              if ((m.content || '').trim()) return [{ ...m, streaming: undefined, error: payload.message }];
               const versions = m.versions || [];
+              const index = Math.min(Math.max(0, m.versionIndex ?? 0), Math.max(0, versions.length - 1));
+              const hasPartial = Boolean(String(m.content || '').trim() || String(m.reasoning || '').trim() || (versions[index]?.images || []).length);
+              if (hasPartial) return [{ ...m, streaming: undefined, error: payload.message }];
               if (versions.length > 1) {
                 const kept = versions.slice(0, -1);
-                const index = kept.length - 1;
-                return [{ ...m, streaming: undefined, versions: kept, versionIndex: index, content: kept[index]?.content || '', model: kept[index]?.model || m.model }];
+                const keptIndex = Math.max(0, kept.length - 1);
+                return [{ ...m, streaming: undefined, versions: kept, versionIndex: keptIndex, content: kept[keptIndex]?.content || '', reasoning: kept[keptIndex]?.reasoning || '', model: kept[keptIndex]?.model || m.model }];
               }
               return [{ ...m, streaming: undefined, role: 'error', content: payload.message || '请求失败。', versions: undefined, versionIndex: undefined }];
             });
@@ -1480,13 +1503,15 @@ export default function App() {
     return () => { window.mingle.offChatEvent(handler); if (deltaTimerRef.current) { clearTimeout(deltaTimerRef.current); deltaTimerRef.current = null; } };
   }, []);
 
-  // 统一在 AI 输出完成后（done 流程）直接入队生图：不弹窗，也不在流式阶段提前出图
+  // 流式阶段一旦出现完整 img 代码块就立刻入队生图：长回复/截断时不必等整条消息结束。
+  // 自动确认提示词开启时仍等 done 后的确认流程；防出戏元问题/重试的缓冲内容不提前生图。
   useEffect(() => {
     if (!ready || !current) return;
     const stNow = stateRef.current;
-    return;
+    if (stNow.settings.imagePromptConfirm !== false) return;
+    if (activeRef.current?.roleGuard?.suppressUi) return;
     const streamingMessage = current.messages.find((m) => m.streaming);
-    if (!streamingMessage) return;
+    if (!streamingMessage || streamingMessage.role !== 'assistant') return;
     const versionIndex = streamingMessage.versionIndex ?? 0;
     const version = streamingMessage.versions?.[versionIndex];
     const content = version?.content || streamingMessage.content || '';
