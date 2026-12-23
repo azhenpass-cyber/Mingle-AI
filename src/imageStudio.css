@@ -500,3 +500,29 @@
 .studio-image-controls .studio-advanced:not([open]) .studio-advanced-body{display:none!important}
 
 .task-panel .task-actions .task-retry-button{width:auto;padding:0 7px;display:inline-flex;align-items:center;gap:4px;font-size:11px}
+
+/* 任务队列：已完成 / 已取消折叠为摘要行 */
+.task-panel .task-finished-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 9px;
+  border: 1px dashed var(--t-line, #dce5e1);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--t-muted, #5f6b66);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.task-panel .task-finished-toggle:hover:not(:disabled) {
+  border-color: var(--t-accent, #337f74);
+  color: var(--t-ink, #141414);
+}
+.task-panel .task-finished-toggle > span { font-weight: 600; }
+.task-panel .task-finished-toggle > em { margin-left: auto; font-style: normal; }
+.task-panel .task-finished-toggle > svg { flex: 0 0 auto; transition: transform .16s; }
+.task-panel .task-finished-toggle[aria-expanded="true"] > svg { transform: rotate(180deg); }
+.task-panel .task-finished-list { display: flex; flex-direction: column; gap: 6px; }
+.task-panel .task-finished-list[hidden] { display: none; }

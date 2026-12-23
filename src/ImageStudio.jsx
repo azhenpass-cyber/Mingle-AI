@@ -1,4 +1,4 @@
-import React, { lazy, Suspense } from 'react';
+import React, { lazy, Suspense, useState } from 'react';
 import {
   Archive, Check, ChevronDown, Copy, Download, Image as ImageIcon, Layers, Pencil, RefreshCw, Save,
   SlidersHorizontal, Sparkles, Trash2, Upload, WandSparkles, X,
@@ -11,6 +11,7 @@ import {
 import { sortImagePresets } from './imagePresets.js';
 import { workflowSupportsReference } from './workflows.js';
 import { kindLabels, timeLabel } from './appCore.js';
+import { confirmDialog } from './confirm.js';
 import './imageStudio.css';
 
 // 与 App.jsx 相同的懒加载方式；提示词工具只在图片工作室渲染到时才加载。
@@ -207,8 +208,17 @@ export function ImageStudio({
   saveImageFile,
   deleteImage,
 }) {
+  const [finishedExpanded, setFinishedExpanded] = useState(false);
   const activeTaskCount = state.imageTasks.filter((task) => task.status === 'queued' || task.status === 'running').length;
   const failedTaskCount = state.imageTasks.filter((task) => task.status === 'error').length;
+  const doneTaskCount = state.imageTasks.filter((task) => task.status === 'done').length;
+  const cancelledTaskCount = state.imageTasks.filter((task) => task.status === 'cancelled').length;
+  const finishedSummary = [doneTaskCount ? `已完成 ${doneTaskCount}` : '', cancelledTaskCount ? `已取消 ${cancelledTaskCount}` : ''].filter(Boolean).join(' · ');
+  // 队列默认只显示排队/生成中/失败；已完成与已取消折叠为摘要行。编辑已完成任务时保持展开，避免编辑器被隐藏。
+  const activeTasks = state.imageTasks.filter((task) => task.status === 'queued' || task.status === 'running' || task.status === 'error').slice().reverse();
+  const finishedTasks = state.imageTasks.filter((task) => task.status === 'done' || task.status === 'cancelled').slice().reverse();
+  const editingFinishedTask = Boolean(taskEditId) && finishedTasks.some((task) => task.id === taskEditId);
+  const showFinishedTasks = finishedExpanded || editingFinishedTask;
   const isComfy = activeImageProvider?.kind === 'comfyui';
   const studioWorkflow = isComfy ? activeWorkflow : null;
   const customSizeAllowed = ['comfyui', 'sd-webui', 'custom-image'].includes(activeImageProvider?.kind || '');
@@ -277,6 +287,66 @@ export function ImageStudio({
       ) : <p className="studio-hint">当前生图接口暂不支持参考图；切换到 ComfyUI 或 SD WebUI 后可使用图生图。</p>}
     </div>
   );
+  const renderTaskRow = (task) => {
+    const taskMeta = [
+      task.chat ? '聊天配图' : '',
+      task.workflowName || task.providerName,
+      task.width && task.height ? `${task.width}×${task.height}` : '',
+      task.steps !== null && task.steps !== undefined && task.steps !== '' ? `${task.steps}步` : '',
+      task.cfg !== null && task.cfg !== undefined && task.cfg !== '' ? `CFG ${task.cfg}` : '',
+      task.seed !== null && task.seed !== undefined && task.seed !== '' ? `seed ${task.seed}` : '',
+      task.durationMs ? `${(task.durationMs / 1000).toFixed(1)}s` : '',
+    ].filter(Boolean).join(' · ');
+    const taskDetail = task.status === 'error' ? task.error
+      : task.status === 'running' ? (task.progress || '生成中…')
+        : (task.status === 'queued' ? (task.progress || '排队中') : taskMeta);
+    return <div className={`task-row ${task.status}`} key={task.id}>
+      <span className="task-status">{task.status === 'queued' ? '排队' : task.status === 'running' ? '生成中' : task.status === 'done' ? '完成' : task.status === 'cancelled' ? '已取消' : '失败'}</span>
+      {taskEditId === task.id ? (
+        <div className="task-edit">
+          <textarea value={taskEditPrompt} onChange={(event) => setTaskEditPrompt(event.target.value)} rows={2} placeholder="修改提示词后保存并重跑" />
+          <div className="task-edit-actions">
+            <button type="button" className="save-button" onClick={() => saveTaskEdit(task)}><Check size={13} />保存并重跑</button>
+            <button type="button" className="test-button" onClick={cancelTaskEdit}>取消</button>
+          </div>
+        </div>
+      ) : <>
+        <div className="task-main">
+          <b>{task.chat ? '［聊天配图］' : ''}{task.prompt}</b>
+          <small>{taskDetail}</small>
+        </div>
+        <div className="task-actions">
+          {(task.status === 'queued' || task.status === 'running') && <button type="button" title="取消任务" onClick={() => cancelTask(task)}><X size={14} /></button>}
+          {(task.status === 'error' || task.status === 'cancelled') && <button type="button" className="task-retry-button" title="重试" onClick={() => retryTask(task)}><WandSparkles size={14} /><span>重试</span></button>}
+          {task.status !== 'running' && <button type="button" title="修改提示词重跑" onClick={() => beginTaskEdit(task)}><Pencil size={14} /></button>}
+          {task.status !== 'running' && <button type="button" title="复制为新任务" onClick={() => duplicateTask(task)}><Copy size={14} /></button>}
+          {task.status !== 'running' && <button type="button" title="载入参数到工作室" onClick={() => loadTaskIntoStudio(task)}><SlidersHorizontal size={14} /></button>}
+        </div>
+      </>}
+    </div>;
+  };
+  // 「全部取消」：活动任务 >1 时先确认；单任务直接取消，避免重复确认。
+  const handleCancelAll = async () => {
+    if (activeTaskCount > 1) {
+      const ok = await confirmDialog({
+        title: '取消全部任务',
+        message: `当前有 ${activeTaskCount} 个进行中的生图任务（排队或生成中）。\n\n确定全部取消吗？正在生成的任务会被停止，已完成和已取消的任务不受影响。`,
+        confirmLabel: '全部取消',
+        cancelLabel: '保留任务',
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    cancelAllImageTasks();
+  };
+  const handleClearFinished = () => {
+    setFinishedExpanded(false);
+    clearFinishedTasks();
+  };
+  const toggleFinishedTasks = () => {
+    if (editingFinishedTask) return;
+    setFinishedExpanded((open) => !open);
+  };
   return (<main className="main-panel full-panel">
     <header className="topbar">
       <div className="crumb"><span>创作</span><span className="crumb-slash">/</span><strong>图片工作室</strong></div>
@@ -312,7 +382,7 @@ export function ImageStudio({
           </div>
           <div className="sq-item sq-size"><span>尺寸</span>{sizeSelect}</div>
           <div className="sq-item sq-count"><span>数量</span><input type="number" min="1" max="50" value={studioCount} onChange={(event) => setStudioCount(Math.max(1, Math.min(50, Math.round(Number(event.target.value) || 1))))} aria-label="生成数量" title="一次加入队列的图片数量（>8 张会先确认）" /></div>
-          <button type="button" className="generate-button sq-generate" disabled={!prompt.trim()} onClick={() => enqueueImage(false)}><WandSparkles size={16} />生成{studioCount > 1 ? ` ×${studioCount}` : ''}</button>
+          <button type="button" className="generate-button sq-generate" disabled={!prompt.trim()} title={prompt.trim() ? '加入生成队列' : '请先填写画面描述'} onClick={() => enqueueImage(false)}><WandSparkles size={16} />生成{studioCount > 1 ? ` ×${studioCount}` : ''}</button>
         </div>
         <div className="field-label-row">
           <label className="field-label">画面描述</label>
@@ -411,7 +481,6 @@ export function ImageStudio({
             </div>
           </div>
         </details>
-        <button className="generate-button" disabled={!prompt.trim()} onClick={() => enqueueImage(false)}><WandSparkles size={17} />加入生成队列{studioCount > 1 ? ` ×${studioCount}` : ''}<span>↗</span></button>
         <button className="test-button studio-redraw-button" type="button" disabled={!prompt.trim()} onClick={() => enqueueImage(true)}><RefreshCw size={14} />重画（忽略缓存，重新生成）</button>
         <div className="privacy-note"><span className="status-dot" />提示词仅发送至当前选择的生图服务商。</div>
       </section>
@@ -420,49 +489,33 @@ export function ImageStudio({
           <div className="task-head">
             <h3>任务队列 <span>{state.imageTasks.length}</span></h3>
             <div className="task-head-actions">
-              {activeTaskCount > 0 && <button type="button" className="text-action danger" onClick={cancelAllImageTasks}>全部取消</button>}
+              {activeTaskCount > 0 && <button type="button" className="text-action danger" onClick={handleCancelAll}>全部取消</button>}
               {failedTaskCount > 0 && <button type="button" className="text-action" onClick={retryFailedImageTasks}>重试失败</button>}
-              <button type="button" className="text-action" onClick={clearFinishedTasks}>清理已完成</button>
+              <button type="button" className="text-action" title="清理已完成、已取消与失败任务" onClick={handleClearFinished}>清理已完成</button>
             </div>
           </div>
-          <div className="task-list">{state.imageTasks.slice().reverse().map((task) => {
-            const taskMeta = [
-              task.chat ? '聊天配图' : '',
-              task.workflowName || task.providerName,
-              task.width && task.height ? `${task.width}×${task.height}` : '',
-              task.steps !== null && task.steps !== undefined && task.steps !== '' ? `${task.steps}步` : '',
-              task.cfg !== null && task.cfg !== undefined && task.cfg !== '' ? `CFG ${task.cfg}` : '',
-              task.seed !== null && task.seed !== undefined && task.seed !== '' ? `seed ${task.seed}` : '',
-              task.durationMs ? `${(task.durationMs / 1000).toFixed(1)}s` : '',
-            ].filter(Boolean).join(' · ');
-            const taskDetail = task.status === 'error' ? task.error
-              : task.status === 'running' ? (task.progress || '生成中…')
-                : (task.status === 'queued' ? (task.progress || '排队中') : taskMeta);
-            return <div className={`task-row ${task.status}`} key={task.id}>
-              <span className="task-status">{task.status === 'queued' ? '排队' : task.status === 'running' ? '生成中' : task.status === 'done' ? '完成' : task.status === 'cancelled' ? '已取消' : '失败'}</span>
-              {taskEditId === task.id ? (
-                <div className="task-edit">
-                  <textarea value={taskEditPrompt} onChange={(event) => setTaskEditPrompt(event.target.value)} rows={2} placeholder="修改提示词后保存并重跑" />
-                  <div className="task-edit-actions">
-                    <button type="button" className="save-button" onClick={() => saveTaskEdit(task)}><Check size={13} />保存并重跑</button>
-                    <button type="button" className="test-button" onClick={cancelTaskEdit}>取消</button>
-                  </div>
-                </div>
-              ) : <>
-                <div className="task-main">
-                  <b>{task.chat ? '［聊天配图］' : ''}{task.prompt}</b>
-                  <small>{taskDetail}</small>
-                </div>
-                <div className="task-actions">
-                  {(task.status === 'queued' || task.status === 'running') && <button type="button" title="取消任务" onClick={() => cancelTask(task)}><X size={14} /></button>}
-                  {(task.status === 'error' || task.status === 'cancelled') && <button type="button" className="task-retry-button" title="重试" onClick={() => retryTask(task)}><WandSparkles size={14} /><span>重试</span></button>}
-                  {task.status !== 'running' && <button type="button" title="修改提示词重跑" onClick={() => beginTaskEdit(task)}><Pencil size={14} /></button>}
-                  {task.status !== 'running' && <button type="button" title="复制为新任务" onClick={() => duplicateTask(task)}><Copy size={14} /></button>}
-                  {task.status !== 'running' && <button type="button" title="载入参数到工作室" onClick={() => loadTaskIntoStudio(task)}><SlidersHorizontal size={14} /></button>}
-                </div>
-              </>}
-            </div>;
-          })}</div>
+          <div className="task-list">
+            {activeTasks.map(renderTaskRow)}
+            {finishedTasks.length > 0 && <>
+              <button
+                type="button"
+                className="task-finished-toggle"
+                aria-expanded={showFinishedTasks}
+                aria-controls="studio-finished-tasks"
+                aria-label={editingFinishedTask ? '正在编辑已完成任务，保存或取消后可收起' : `${showFinishedTasks ? '收起' : '展开'}已完成和已取消的任务（${finishedSummary}）`}
+                title={editingFinishedTask ? '正在编辑已完成任务，保存或取消后可收起' : (showFinishedTasks ? '收起已完成 / 已取消任务' : '展开已完成 / 已取消任务')}
+                disabled={editingFinishedTask}
+                onClick={toggleFinishedTasks}
+              >
+                <ChevronDown size={14} aria-hidden="true" />
+                <span>{finishedSummary}</span>
+                <em>{showFinishedTasks ? '收起' : '展开'}</em>
+              </button>
+              <div className="task-finished-list" id="studio-finished-tasks" hidden={!showFinishedTasks}>
+                {showFinishedTasks && finishedTasks.map(renderTaskRow)}
+              </div>
+            </>}
+          </div>
         </div>}
         <div className="gallery-heading"><div><h3>最近创作</h3><span>{state.images.length} 张图片</span></div><button className="icon-button" title="清空历史" onClick={clearImageHistory}><Archive size={16} /></button></div>
         {state.images.length ? <div className="image-grid">{state.images.map((image) => <article key={image.id} className="image-card" onClick={() => setImageDetail(image)}>

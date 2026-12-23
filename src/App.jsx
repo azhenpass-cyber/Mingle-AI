@@ -7,7 +7,7 @@ const LibraryCenter = lazy(() => import('./library.jsx').then((module) => ({ def
 const SettingsPage = lazy(() => import('./settings.jsx').then((module) => ({ default: module.SettingsPage })));
 import { applyRegexRules, buildMemoryInfo, normalizeMemory, normalizeRegexImport, normalizeRegexRule } from './texttools.js';
 import { Markdown, stripMarkdown } from './markdown.jsx';
-import { buildChatMessages, mergePersonas, normalizePersona, resolveMacros, toCharacterCardV2, toCharacterCardV3 } from './characters.js';
+import { buildChatMessages, mergePersonas, normalizePersona, toCharacterCardV2, toCharacterCardV3 } from './characters.js';
 import { analyzeWorkflow, defaultsFromAnalysis, normalizeWorkflow, workflowSupportsReference } from './workflows.js';
 import { IMAGE_SIZE_PRESETS, QUALITY_PRESETS, SIZE_SNAP_MULTIPLE, normalizeImageLoras, qualityStepsFor, seedForMode, snapImageDimension, validateImageSize } from './imageOptions.js';
 import { applyImagePreset, createImagePresetFromStudio, mergeImagePresets, normalizeImagePreset, presetSummary } from './imagePresets.js';
@@ -44,6 +44,7 @@ import {
 import './featureDialogs.css';
 
 import { CharacterStartScreen } from './CharacterStartScreen.jsx';
+import { CharacterPickerDialog, ExportDialog, FeedbackDialog, GreetingDialog, RewriteDialog, SelectionToolbar } from './AppDialogs.jsx';
 import {
   DEFAULT_QUICK_PROMPTS, SESSION_DRAFTS_KEY, buildSession, chatErrorText, chatImagePolicyOption, defaults,
   id, loadStoredDrafts, memoryMessagesOf, memoryStatsOf, resolveChatProvider, resolveImageProvider,
@@ -4891,16 +4892,11 @@ export default function App() {
       onTogglePin={togglePinImagePreset}
     />
     </Suspense>}
-    {exportOpen && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) { setExportOpen(false); setExportTargetId(''); } }}>
-      <section className="persona-dialog export-dialog" role="dialog" aria-modal="true" aria-label="导出对话">
-        {(() => { const target = state.sessions.find((item) => item.id === exportTargetId) || current; return <header className="dialog-head"><div className="dialog-icon"><Download size={18} /></div><div><h2>导出对话</h2><p>{target?.title ? `「${target.title}」— ` : ''}选择导出格式，保存到本机任意位置，不会切换当前会话。</p></div><button type="button" className="icon-button" aria-label="关闭" onClick={() => { setExportOpen(false); setExportTargetId(''); }} title="关闭"><X size={18} /></button></header>; })()}
-        <div className="export-options">
-          <button onClick={() => exportConversation('md')}><b>Markdown (.md)</b><span>保留标题与段落，适合归档和再编辑</span></button>
-          <button onClick={() => exportConversation('txt')}><b>纯文本 (.txt)</b><span>最简单的对话记录</span></button>
-          <button onClick={() => exportConversation('json')}><b>JSON (.json)</b><span>包含全部版本与元数据，便于备份迁移</span></button>
-        </div>
-      </section>
-    </div>}
+    {exportOpen && <ExportDialog
+      targetTitle={(state.sessions.find((item) => item.id === exportTargetId) || current)?.title || ''}
+      onClose={() => { setExportOpen(false); setExportTargetId(''); }}
+      onExport={exportConversation}
+    />}
     {switchPersonaOpen && <PersonaPicker
       personas={state.personas}
       currentPersonaId={persona?.id || ''}
@@ -4923,81 +4919,30 @@ export default function App() {
         setToast(`当前对话已切换为「${nextPersona.name || '未命名角色'}」，历史消息保留各自角色署名；后续回复使用新角色。`);
       }}
     />}
-    {personaPickerOpen && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setPersonaPickerOpen(false); }}>
-      <section className="persona-dialog character-picker-dialog" role="dialog" aria-modal="true" aria-label="选择角色卡">
-        <button type="button" className="icon-button character-picker-close" title="关闭" aria-label="关闭" onClick={() => setPersonaPickerOpen(false)}><X size={18} /></button>
-        <CharacterStartScreen
-          personas={state.personas}
-          onPick={startNewSessionForPersona}
-          onCreate={openCharacterCreate}
-          onImport={() => { setPersonaPickerOpen(false); setPendingCharacterCreate(false); setPendingCharacterImport(true); openSettings('characters'); }}
-          onManage={() => { setPersonaPickerOpen(false); openSettings('characters'); }}
-          hasChatProvider={Boolean(activeProvider)}
-          onConfigureApi={openChatApiSettings}
-        />
-      </section>
-    </div>}
-    {greetingPicker && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setGreetingPicker(null); }}>
-      <section className="persona-dialog greeting-dialog" role="dialog" aria-modal="true" aria-label="选择开场白">
-        <header className="dialog-head"><div className="dialog-icon"><Bot size={18} /></div><div><h2>选择开场白</h2><p>{greetingPicker.name} 有 {greetingPicker.greetings.length} 条开场白，选择这次对话从哪条开始。</p></div><button type="button" className="icon-button" aria-label="关闭" onClick={() => setGreetingPicker(null)} title="关闭"><X size={18} /></button></header>
-        <div className="greeting-list">
-          {greetingPicker.greetings.map((text, index) => <button key={index} type="button" className="greeting-option" onClick={() => { const target = greetingPicker; setGreetingPicker(null); newSession(target.id, index); }}>
-            <b>开场白 {index + 1}</b>
-            <span>{resolveMacros(text, greetingPicker.name || '角色', state.settings.userName || '你')}</span>
-          </button>)}
-        </div>
-        <footer className="persona-actions"><button type="button" className="cancel-button" onClick={() => setGreetingPicker(null)}>取消</button></footer>
-      </section>
-    </div>}
-    {selectionTool && <div className="selection-toolbar" style={{ left: selectionTool.x, top: selectionTool.y }} onMouseDown={(event) => event.preventDefault()}>
-      <span className="selection-toolbar-title"><Sparkles size={12} />AI 局部改写</span>
-      <button type="button" onMouseDown={(event) => { event.preventDefault(); startSelectionRewrite('expand'); }}>扩写</button>
-      <button type="button" onMouseDown={(event) => { event.preventDefault(); startSelectionRewrite('shorten'); }}>缩写</button>
-      <button type="button" onMouseDown={(event) => { event.preventDefault(); startSelectionRewrite('polish'); }}>润色</button>
-      <button type="button" onMouseDown={(event) => { event.preventDefault(); startSelectionRewrite('tone'); }}>更口语</button>
-      <button type="button" onMouseDown={(event) => { event.preventDefault(); startSelectionRewrite('rewrite'); }}>重写</button>
-    </div>}
-    {rewriteDialog && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !rewriteDialog.busy) setRewriteDialog(null); }}>
-      <section className="persona-dialog rewrite-dialog" role="dialog" aria-modal="true" aria-label="AI 局部改写">
-        <header className="dialog-head">
-          <div className="dialog-icon"><Pencil size={18} /></div>
-          <div><h2>AI 局部改写</h2><p>只改写你选中的这一段文字，不会重新生成整轮回复。</p></div>
-          <button type="button" className="icon-button" title="关闭" aria-label="关闭" disabled={rewriteDialog.busy} onClick={() => setRewriteDialog(null)}><X size={18} /></button>
-        </header>
-        <div className="persona-form">
-          <label>选中的原文
-            <pre className="rewrite-original">{rewriteDialog.original}</pre>
-          </label>
-          <label>改写方式
-            <select value={rewriteDialog.action} disabled={rewriteDialog.busy} onChange={(event) => {
-              const action = event.target.value;
-              const labels = { expand: '扩写得更详细', shorten: '精简压缩', polish: '润色文笔', tone: '改得更口语自然', rewrite: '重新改写这一段' };
-              setRewriteDialog((cur) => (cur ? { ...cur, action, instruction: labels[action] || cur.instruction } : cur));
-            }}>
-              <option value="expand">扩写得更详细</option>
-              <option value="shorten">精简压缩</option>
-              <option value="polish">润色文笔</option>
-              <option value="tone">改得更口语自然</option>
-              <option value="rewrite">重新改写这一段</option>
-            </select>
-          </label>
-          <label>补充要求（可选）
-            <input value={rewriteDialog.instruction} disabled={rewriteDialog.busy} onChange={(event) => setRewriteDialog((cur) => (cur ? { ...cur, instruction: event.target.value } : cur))} placeholder="例如：更克制一点、少用形容词、保留对话……" />
-          </label>
-          {rewriteDialog.error && <div className="form-error">{rewriteDialog.error}</div>}
-          {rewriteDialog.result && <label>改写结果（可以直接再修改）
-            <textarea className="rewrite-result-text" rows={Math.min(10, Math.max(4, Math.ceil(rewriteDialog.result.length / 60)))} value={rewriteDialog.result} disabled={rewriteDialog.busy} onChange={(event) => setRewriteDialog((cur) => (cur ? { ...cur, result: event.target.value } : cur))} />
-          </label>}
-        </div>
-        <footer className="persona-actions">
-          <button type="button" className="cancel-button" disabled={rewriteDialog.busy} onClick={() => setRewriteDialog(null)}>取消</button>
-          <button type="button" className="test-button" disabled={rewriteDialog.busy || !rewriteDialog.original.trim()} onClick={runRewriteDialog}>
-            {rewriteDialog.busy ? <LoaderCircle className="spin" size={14} /> : <WandSparkles size={14} />}{rewriteDialog.busy ? 'AI 改写中…' : rewriteDialog.result ? '再改写一次' : '让 AI 改写'}
-          </button>
-          <button type="button" className="save-button" disabled={rewriteDialog.busy || !rewriteDialog.result} onClick={applyRewriteResult}><Check size={14} />替换原文</button>
-        </footer>
-      </section>
-    </div>}
+    {personaPickerOpen && <CharacterPickerDialog
+      personas={state.personas}
+      hasChatProvider={Boolean(activeProvider)}
+      onClose={() => setPersonaPickerOpen(false)}
+      onPick={startNewSessionForPersona}
+      onCreate={openCharacterCreate}
+      onImport={() => { setPersonaPickerOpen(false); setPendingCharacterCreate(false); setPendingCharacterImport(true); openSettings('characters'); }}
+      onManage={() => { setPersonaPickerOpen(false); openSettings('characters'); }}
+      onConfigureApi={openChatApiSettings}
+    />}
+    {greetingPicker && <GreetingDialog
+      persona={greetingPicker}
+      userName={state.settings.userName || '你'}
+      onClose={() => setGreetingPicker(null)}
+      onPick={(personaId, greetingIndex) => { setGreetingPicker(null); newSession(personaId, greetingIndex); }}
+    />}
+    {selectionTool && <SelectionToolbar x={selectionTool.x} y={selectionTool.y} onAction={startSelectionRewrite} />}
+    {rewriteDialog && <RewriteDialog
+      dialog={rewriteDialog}
+      onClose={() => setRewriteDialog(null)}
+      onUpdate={(patch) => setRewriteDialog((cur) => (cur ? { ...cur, ...patch } : cur))}
+      onRun={runRewriteDialog}
+      onApply={applyRewriteResult}
+    />}
     {requestPreview && <Suspense fallback={<div className="modal-backdrop"><div className="lazy-page-loading">正在加载请求预览…</div></div>}><RequestPreviewDialog preview={requestPreview} onClose={() => setRequestPreview(null)} /></Suspense>}
     {imagePromptDialog && <Suspense fallback={<div className="modal-backdrop"><div className="lazy-page-loading">正在加载配图确认…</div></div>}><ImagePromptDialog
       key={`${imagePromptDialog.kind}-${imagePromptDialog.messageId}-${imagePromptDialog.kind === 'block' ? imagePromptDialog.blockId : 'batch'}`}
@@ -5009,41 +4954,19 @@ export default function App() {
       defaultSkipNext={state.settings.imagePromptConfirm === false}
     /></Suspense>}
     {quickPromptEditorOpen && <Suspense fallback={<div className="modal-backdrop"><div className="lazy-page-loading">正在加载快捷指令…</div></div>}><QuickPromptEditor prompts={quickPrompts} onClose={() => setQuickPromptEditorOpen(false)} onSave={saveQuickPrompts} /></Suspense>}
-    {feedbackOpen && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !feedbackExporting) setFeedbackOpen(false); }}>
-      <section className="persona-dialog feedback-dialog" role="dialog" aria-modal="true" aria-label="使用反馈与报错导出">
-        <header className="dialog-head">
-          <div className="dialog-icon"><CircleHelp size={18} /></div>
-          <div><h2>使用反馈 / 报错导出</h2><p>遇到报错、显示异常或操作不顺手，填写后一键导出 ZIP 发给开发者分析。默认不包含当前对话文本与界面截图，可在下方按需勾选。</p></div>
-          <button type="button" className="icon-button" aria-label="关闭" onClick={() => { if (!feedbackExporting) setFeedbackOpen(false); }} title="关闭"><X size={18} /></button>
-        </header>
-        <div className="persona-form">
-          <label>问题类型
-            <select value={feedbackCategory} onChange={(event) => setFeedbackCategory(event.target.value)}>
-              <option value="报错/崩溃">报错 / 崩溃</option>
-              <option value="功能异常">功能异常</option>
-              <option value="显示问题">显示问题</option>
-              <option value="使用不方便">使用不方便</option>
-              <option value="功能建议">功能建议</option>
-              <option value="其他">其他</option>
-            </select>
-          </label>
-          <label>发生了什么 / 哪里不方便
-            <textarea rows={6} value={feedbackText} onChange={(event) => setFeedbackText(event.target.value)} placeholder="例如：点了“编辑并重发”后看不到按钮；或者：希望某个操作更顺手。尽量写清你当时在做什么、期望是什么、实际发生了什么。" />
-          </label>
-          <div className="feedback-options">
-            <label className="st-check"><input type="checkbox" checked={feedbackIncludeSession} onChange={(event) => setFeedbackIncludeSession(event.target.checked)} />包含当前对话文本与报错信息（默认不包含；不含图片文件内容）</label>
-            <label className="st-check"><input type="checkbox" checked={feedbackIncludeScreenshot} onChange={(event) => setFeedbackIncludeScreenshot(event.target.checked)} />包含当前界面截图（screenshot.png，默认不包含）</label>
-          </div>
-          <div className="feedback-note">
-            默认只附带：版本/系统信息、客户端报错日志、插件错误、接口配置（仅名称/地址/模型/路径，<b>不含 API 密钥、请求头值</b>）、会话统计和最近报错消息。只有勾选后才会附带当前对话文本与界面截图。导出后可把 ZIP 文件直接发给开发者分析。
-          </div>
-        </div>
-        <footer className="persona-actions">
-          <button type="button" className="cancel-button" disabled={feedbackExporting} onClick={() => setFeedbackOpen(false)}>取消</button>
-          <button type="button" className="save-button" disabled={feedbackExporting} onClick={exportFeedbackZip}><Download size={15} />{feedbackExporting ? '正在导出…' : '导出反馈 ZIP'}</button>
-        </footer>
-      </section>
-    </div>}
+    {feedbackOpen && <FeedbackDialog
+      category={feedbackCategory}
+      text={feedbackText}
+      includeSession={feedbackIncludeSession}
+      includeScreenshot={feedbackIncludeScreenshot}
+      exporting={feedbackExporting}
+      onCategoryChange={setFeedbackCategory}
+      onTextChange={setFeedbackText}
+      onIncludeSessionChange={setFeedbackIncludeSession}
+      onIncludeScreenshotChange={setFeedbackIncludeScreenshot}
+      onClose={() => setFeedbackOpen(false)}
+      onExport={exportFeedbackZip}
+    />}
     {toast && <div className={`toast toast-${toast.type || 'success'}`} role={toast.type === 'error' || toast.type === 'warning' ? 'alert' : 'status'}>
       {toast.type === 'error' || toast.type === 'warning' ? <CircleAlert size={15} /> : toast.type === 'info' ? <Info size={15} /> : <Check size={15} />}
       <span className="toast-msg">{toast.message}</span>
