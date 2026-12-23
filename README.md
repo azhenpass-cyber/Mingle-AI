@@ -3,6 +3,25 @@ Mingle AI
 
 Windows x64 桌面 AI 聊天与图片创作工具。本软件不提供任何 AI 服务、账号或额度，只连接用户自行配置的接口，不提供真人通讯。
 
+界面预览
+--------
+
+| 聊天界面 | 预设管理 |
+| --- | --- |
+| ![聊天界面](docs/screenshots/chat.png) | ![预设管理](docs/screenshots/presets.png) |
+
+| 世界书 | 工作流中心 |
+| --- | --- |
+| ![世界书](docs/screenshots/worldbooks.png) | ![工作流中心](docs/screenshots/workflow-center.png) |
+
+| 生图设置 | 用户与界面设置 |
+| --- | --- |
+| ![生图设置](docs/screenshots/image-settings.png) | ![用户与界面设置](docs/screenshots/user-settings.png) |
+
+| 插件 |
+| --- |
+| ![插件](docs/screenshots/plugins.png) |
+
 功能
 ----
 
