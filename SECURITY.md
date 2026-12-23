@@ -13,11 +13,21 @@
 - `*.exe`、`*.msi`、`*.zip`、`*.7z`、`*.rar`、`*.asar`、`*.dll`、`*.pak`：可执行文件/压缩包
 - `state.json`、`images/`、`plugins/`、`plugin-data/`：运行时用户数据
 - `.env`、`*.pem`、`*.key`、`*.p12`、`*.pfx`、`.npmrc`：可能的密钥与本地配置
-- `workflows/moss-real-api.json`：含成人提示词与本地模型/LoRA 名称，仅本地保留
+- `workflows/*.local.json`、`workflows/*.private.json`：个人保存的完整提示词/敏感工作流变体（`workflows/moss-real-api.json` 示例已脱敏为中性占位提示词，可随仓库跟踪）
 - `改动记录/参考项目分析/_logs/`：参考项目克隆日志（含本机路径）
 - 本地测试目录与基线快照
 
 > 说明：`改动记录/` 下的分析文档可能提到开发时的本机路径（如 `E:\codex\...`），但不包含 API 密钥、聊天记录或用户数据。若公开仓库不希望出现这些路径，可在推送前清理或将其加入本地忽略。
+
+### 关于成人内容与 GitHub 政策
+
+GitHub 的 [Sexually Obscene Content](https://docs.github.com/en/site-policy/acceptable-use-policies/github-sexually-obscene-content) 政策禁止色情内容，以及包括文字、图片、动画、计算机生成图像在内的露骨性行为描写；私人仓库同样受 GitHub 服务条款与可接受使用政策约束。艺术、教育、历史、新闻等语境可能有例外，但露骨的性描写本身风险很高，可能被移除内容或限制账号。
+
+因此：
+
+- 仓库只保留脱敏后的 `workflows/moss-real-api.json`（正向提示词为中性占位文本）。
+- 完整成人提示词保存在本地忽略文件 `workflows/*.local.json` / `workflows/*.private.json`，不提交、不推送。
+- 不要把成人图片、截图或含露骨描写的聊天记录提交到仓库。
 
 ## 二、上传到 GitHub 会不会“被传病毒”
 

@@ -48,7 +48,9 @@ _settings-ux-test/
 *.test-output/
 
 # 仅本地保留的敏感/环境相关素材
-# 该工作流含成人提示词与本地模型/LoRA 名称，不纳入公开仓库
-workflows/moss-real-api.json
+# 示例工作流已做脱敏（正向提示词为占位文本），可随仓库跟踪；
+# 如需要保存自己的完整提示词变体，请使用 *.local.json，不纳入仓库。
+workflows/*.local.json
+workflows/*.private.json
 # 参考项目克隆日志包含本机路径，保留在本地即可
 改动记录/参考项目分析/_logs/

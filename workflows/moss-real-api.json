@@ -1,0 +1,151 @@
+{
+  "1": {
+    "class_type": "Power Lora Loader (rgthree)",
+    "inputs": {
+      "model": [
+        "2",
+        0
+      ],
+      "clip": [
+        "3",
+        0
+      ],
+      "lora_1": {
+        "on": true,
+        "lora": "Moss\\asianMix_v3-R4_lora.safetensors",
+        "strength": 0.7,
+        "strengthTwo": null
+      },
+      "lora_2": {
+        "on": true,
+        "lora": "Moss\\moss_pussy_lora_v3.0.safetensors",
+        "strength": 1,
+        "strengthTwo": null
+      },
+      "lora_3": {
+        "on": true,
+        "lora": "Moss\\moss_pussy_lora_v3.0_8steps_dmd2_only.safetensors",
+        "strength": 1,
+        "strengthTwo": null
+      }
+    }
+  },
+  "2": {
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "moss\\moss_image_sft_int8_convrot.safetensors",
+      "weight_dtype": "default"
+    }
+  },
+  "3": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+      "clip_name": "qwen3.5_9b_w4a8_gptq.safetensors",
+      "type": "moss_image",
+      "device": "default"
+    }
+  },
+  "4": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "flux2-vae_small.safetensors"
+    }
+  },
+  "5": {
+    "class_type": "EmptyLatentImage",
+    "inputs": {
+      "width": 896,
+      "height": 1568,
+      "batch_size": 1
+    }
+  },
+  "6": {
+    "class_type": "KSampler",
+    "inputs": {
+      "model": [
+        "1",
+        0
+      ],
+      "positive": [
+        "8",
+        0
+      ],
+      "negative": [
+        "9",
+        0
+      ],
+      "latent_image": [
+        "5",
+        0
+      ],
+      "seed": 634258136727449,
+      "steps": 8,
+      "cfg": 1,
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "denoise": 1
+    }
+  },
+  "7": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "6",
+        0
+      ],
+      "vae": [
+        "4",
+        0
+      ]
+    }
+  },
+  "8": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "clip": [
+        "1",
+        1
+      ],
+      "text": "A cinematic portrait in a neon-lit city at night, soft film lighting, shallow depth of field, high detail."
+    }
+  },
+  "9": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "clip": [
+        "1",
+        1
+      ],
+      "text": "worst quality, bad anatomy, watermark, jpeg artifact, extra fingers, bad hands, fused limbs, deformed, mosaic, blurry, lowres, airbrushed skin, beauty filter, retouched, plastic skin, heavy makeup"
+    }
+  },
+  "11": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": [
+        "16",
+        0
+      ],
+      "filename_prefix": "MOSS"
+    }
+  },
+  "15": {
+    "class_type": "UpscaleModelLoader",
+    "inputs": {
+      "model_name": "OmniSR_X2_DIV2K.safetensors"
+    }
+  },
+  "16": {
+    "class_type": "ImageUpscaleWithModel",
+    "inputs": {
+      "upscale_model": [
+        "15",
+        0
+      ],
+      "image": [
+        "7",
+        0
+      ]
+    }
+  }
+}
