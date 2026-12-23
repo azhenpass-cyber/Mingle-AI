@@ -24,6 +24,7 @@ AI 角色扮演 / AI 桌面工作台参考项目源码与深度分析。
 - [KoboldCpp 源码分析](_分析/koboldcpp.md)
 - [Cherry Studio 源码分析](_分析/cherry-studio.md)
 - [ChatBox 源码分析](_分析/ChatBox.md)
+- [2026-12-23 可借鉴亮点复查](2026-12-23%20可借鉴亮点复查.md)（对照当前 Mingle 已实现功能后的增量建议）
 
 ## 使用提醒
 
