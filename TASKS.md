@@ -1,0 +1,93 @@
+# TASKS.md — 并行任务板
+
+最后更新：2026-12-23
+
+本文件给**其他对话中的智能体**领取任务使用。开始前必须先读 `AGENTS.md`、`README.md`、`改动记录/00-索引.md`，并遵守其中的安全、测试与提交规则。
+
+## 领取规则
+
+1. 每次只领取一个任务，只修改该任务“写入范围”内的文件；不要碰其他任务或“进行中”任务的文件。
+2. 默认不启动 Electron GUI、不 `git push`、不 `git add` 其他任务文件、不改写已推送历史。
+3. 改完必须运行任务列出的验收命令；失败要如实报告，不要隐藏。
+4. 完成后按下面格式报告：
+   - 任务编号与结论
+   - 修改/新增文件
+   - 关键行为与验证命令结果
+   - 未完成项、风险、需要主 Agent 集成的事项
+5. 如果发现写入范围与当前工作区未提交改动冲突，停止并先报告，不要覆盖别人的改动。
+
+## 已完成（不要重复领取）
+
+- **App.jsx 拆分第一阶段**：已拆分 `src/appCore.js`、`src/CharacterStartScreen.jsx`、`src/ImageStudio.jsx`，新增 `scripts/test-app-core.mjs`；`src/App.jsx` 从 5249 行降到 4880 行；`npm test` 63 项 + workflows 1 项通过；详见 `改动记录/2026-12-23 App.jsx拆分第一阶段.md` 与 `改动记录/2026-12-23 App.jsx拆分计划.md`。
+- 拆分第一阶段涉及的文件：`src/App.jsx`、`src/appCore.js`、`src/CharacterStartScreen.jsx`、`src/ImageStudio.jsx`、`scripts/test-app-core.mjs`、`package.json`。其他智能体不要重做；后续改动这些文件前请先看当前 `git status`。
+
+## 可立即领取
+
+### T1. 设置搜索字段级定位（UX 优化）
+
+- **写入范围**：`src/settings.jsx`、`src/settings.css`
+- **不要改**：`App.jsx`、`chat.css`、`tavo.css`、`package.json`、其他文件
+- **目标**：
+  - 设置页左侧搜索目前只定位到导航项/面板；改为能定位到具体字段并滚动高亮。
+  - 至少覆盖：搜索“图片数 / 每轮 / 配图数量”定位到生图设置里的「每轮生成图片数」；搜索“语音 / 朗读”定位到语音设置；搜索“备份 / 数据目录”定位到设置页数据与备份区域。
+  - 保持现有未保存修改保护（dirty 提示、离开确认）和窄窗口布局。
+- **验收**：`npm test`、`npm run test:workflows`、`npm run build` 全部通过。
+- **提示**：不要重构整个设置中心；优先在现有 `NAV_KEYWORDS` / `SettingsPage` 搜索逻辑上扩展，用 `data-settings-anchor` 或等效方式滚动/高亮。
+
+### T2. 依赖与安全审计（只读 + 报告）
+
+- **写入范围**：只新增 `改动记录/2026-12-23 依赖与安全审计.md`；不要改源码、`package.json`、lockfile 或依赖。
+- **目标**：
+  - 运行 `npm audit --omit=dev` / `npm audit`（如网络可用），记录结果与处理建议。
+  - 审查 Electron 版本、主进程 IPC、插件权限、外部链接/文件访问、`preload.cjs` 暴露面。
+  - 检查发布包签名/哈希、GitHub Actions/发布流程风险。
+  - 输出按优先级排序的风险清单和可执行建议，不夸大结论。
+- **验收**：报告文件内容完整；不改任何源码；不启动 Electron。
+
+### T3. 纯逻辑测试补齐
+
+- **写入范围**：新增 `scripts/test-*.mjs`（例如 `test-session-model.mjs`、`test-chat-meta.mjs`、`test-image-presets.mjs`、`test-texttools.mjs`、`test-provider-url.mjs`、`test-workflows-extra.mjs`）；**暂不改 `package.json`**（主 Agent 统一接入 `npm test`）。
+- **不要改**：`src/` 源码、`App.jsx`、现有测试脚本
+- **目标**：为尚未覆盖的纯逻辑补测试，重点：
+  - `sessionModel.js`：normalizeSession / normalizeMessage / sessionPreviewOf / sortSessionsByList / stripEmotionTagsForDisplay
+  - `chatMeta.js`：extractChapterInfo / stripIncompleteAuxTail / hasCompleteZw 等
+  - `imagePresets.js`：normalize / apply / createFromStudio / summary
+  - `texttools.js`：正则规则、记忆信息、导入归一
+  - `providerUrl.js`、`workflows.js` 边界
+- **验收**：每个新脚本单独 `node scripts/test-xxx.mjs` 通过；不引入依赖；不启动 Electron。
+- **报告**：列出新增脚本与建议的 `package.json` 接入命令。
+
+### T4. 主题与窄窗口静态可读性审查（只读报告）
+
+- **写入范围**：只新增 `改动记录/2026-12-23 主题可读性审查.md`；不要改 CSS/JS。
+- **目标**：静态审查 `src/*.css` 五套主题（paper/mist/sand/ink/classic）与 900/720 窄宽度下的对比度、字号、换行、溢出风险；重点看弹窗底栏、图片详情、插件权限徽标、角色卡片、工作流映射。
+- **报告**：按“文件:行号 + 问题 + 建议”列出，区分必须修复/可选优化。不要启动 Electron。
+
+### T5. GitHub Actions CI（可选）
+
+- **写入范围**：只新增 `.github/workflows/ci.yml`。
+- **目标**：在 push / PR 时运行 `npm ci`、`npm test`、`npm run test:workflows`、`npm run build`。
+- **安全要求**：
+  - `permissions` 最小化（如 `contents: read`）；
+  - 官方 Action 固定到完整 commit SHA，不用浮动 tag；
+  - 不使用 `pull_request_target`，不接触 Secrets，不执行 PR 里的脚本；
+  - 不发布 Release、不签名、不接触真实 API。
+- **验收**：YAML 语法正确；不改 `package.json`；在报告中说明为何安全。若不确定 Action SHA 或无法验证，先只写方案不提交。
+
+## 需要改 App.jsx 的任务（同一时间只允许一个智能体领取）
+
+以下任务会改 `App.jsx` / `ImageStudio.jsx` / `package.json` / `AGENTS.md`。由于 `App.jsx` 是单写入文件，同一时间只允许一个智能体领取其中一项；领取前先看 `git status`，并在任务报告里写清自己改了哪些文件。
+
+- **T6. 长会话性能**：虚拟列表/分段加载、会话内搜索、流式重渲染优化。
+- **T7. 图片工作室后续**：顶部/底部主生成按钮合并、已完成任务折叠、批量取消确认。
+- **T8. 剩余内联弹窗接入 `useModalA11y`**：导出、开场白、角色选择、反馈、改写等。
+- **T9. 文档同步**：README / AGENTS / 改动记录测试计数与架构说明（63 项 `npm test` + 1 项 workflows）。
+- **T10. 会话列表细节**：`改名` 文案改为 `编辑会话信息`、标签筛选、筛选标签细节。
+
+## 当前基线（供领取任务时参考）
+
+- `npm test`：63 项（聊天配图 11 + 模型 14 + 提示词 17 + 导入兼容 6 + app-core 15）
+- `npm run test:workflows`：1 项
+- `npm run build`：通过
+- 便携包：`release-package/Mingle AI-0.1.0-win.zip`（本地构建，不入库）
+- 最近提交：见 `git log --oneline -5`

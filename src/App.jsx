@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { Activity, Archive, ArrowUpRight, BookOpen, Bot, Brain, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleHelp, Copy, Download, FileText, GitBranch, Image as ImageIcon, Info, Layers, ListChecks, LoaderCircle, MessageSquareText, MessageSquarePlus, MoreHorizontal, Paperclip, Palette, Pencil, Pin, Play, Plus, Puzzle, RefreshCw, Regex, Save, ScrollText, Search, Send, Settings, Settings2, SlidersHorizontal, Sparkles, Square, SquarePen, Star, Trash2, Upload, UserRound, Volume2, VolumeX, WandSparkles, X } from 'lucide-react';
+import { Activity, ArrowUpRight, BookOpen, Bot, Brain, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleHelp, Copy, Download, FileText, GitBranch, Image as ImageIcon, Info, ListChecks, LoaderCircle, MessageSquareText, MessageSquarePlus, MoreHorizontal, Paperclip, Palette, Pencil, Pin, Play, Plus, Puzzle, RefreshCw, Regex, Save, ScrollText, Search, Send, Settings, Settings2, SlidersHorizontal, Sparkles, Square, SquarePen, Star, Trash2, UserRound, Volume2, VolumeX, WandSparkles, X } from 'lucide-react';
 import { SessionSettingsModal, ImageDetailModal, ModelPicker, PersonaPicker } from './dialogs.jsx';
 const CharacterCenter = lazy(() => import('./characters.jsx').then((module) => ({ default: module.CharacterCenter })));
 const WorkflowCenter = lazy(() => import('./workflows.jsx').then((module) => ({ default: module.WorkflowCenter })));
@@ -7,15 +7,13 @@ const LibraryCenter = lazy(() => import('./library.jsx').then((module) => ({ def
 const SettingsPage = lazy(() => import('./settings.jsx').then((module) => ({ default: module.SettingsPage })));
 import { applyRegexRules, buildMemoryInfo, normalizeMemory, normalizeRegexImport, normalizeRegexRule } from './texttools.js';
 import { Markdown, stripMarkdown } from './markdown.jsx';
-import { buildChatMessages, greetingMessage, mergePersonas, normalizePersona, resolveMacros, toCharacterCardV2, toCharacterCardV3 } from './characters.js';
+import { buildChatMessages, mergePersonas, normalizePersona, resolveMacros, toCharacterCardV2, toCharacterCardV3 } from './characters.js';
 import { analyzeWorkflow, defaultsFromAnalysis, normalizeWorkflow, workflowSupportsReference } from './workflows.js';
-import { IMAGE_SIZE_PRESETS, QUALITY_PRESETS, SIZE_SNAP_MULTIPLE, formatMegapixels, normalizeImageLoras, qualityStepsFor, seedForMode, snapImageDimension, validateImageSize } from './imageOptions.js';
-import { applyImagePreset, createImagePresetFromStudio, mergeImagePresets, normalizeImagePreset, presetSummary, sortImagePresets } from './imagePresets.js';
+import { IMAGE_SIZE_PRESETS, QUALITY_PRESETS, SIZE_SNAP_MULTIPLE, normalizeImageLoras, qualityStepsFor, seedForMode, snapImageDimension, validateImageSize } from './imageOptions.js';
+import { applyImagePreset, createImagePresetFromStudio, mergeImagePresets, normalizeImagePreset, presetSummary } from './imagePresets.js';
 const ImagePresetDialog = lazy(() => import('./ImagePresetDialog.jsx').then((module) => ({ default: module.ImagePresetDialog })));
-const ImagePromptTools = lazy(() => import('./ImagePromptTools.jsx').then((module) => ({ default: module.ImagePromptTools })));
 import { aiPromptInstruction, insertPromptFragment } from './imagePromptTools.js';
-import './imageStudio.css';
-import { BUILTIN_PRESETS, DEFAULT_PRESET_ID, DEFAULT_PRESET_NAME, buildWorldInfo, buildWorldInfoDetailed, mergePresets, normalizePreset, normalizeWorldBook, presetCard, presetImportFromRaw, presetPromptOf, resolveSessionPreset, worldBookCard } from './library.js';
+import { DEFAULT_PRESET_ID, DEFAULT_PRESET_NAME, buildWorldInfo, buildWorldInfoDetailed, mergePresets, normalizeWorldBook, presetCard, presetImportFromRaw, presetPromptOf, resolveSessionPreset, worldBookCard } from './library.js';
 import { buildImageFillInstruction, mergeBlocksIntoStory, parseImageBlocks, parseImageFillBlocks, repairImageBlockPlacement, sanitizeImageFillBlock, splitImageContent, stripImageBlocks } from './chatImages.js';
 import { applyCharacterAppearanceToPrompt, collectCharacterAppearances, enrichImageBlocksWithAppearances, normalizeImagePromptMode } from './imageAppearance.js';
 import { applyRealismLock, isRealisticWorkflow } from './imageRealism.js';
@@ -23,6 +21,7 @@ import { extractPresetPanels } from './presetTags.js';
 import { pluginHost, tavoChatId, tavoMessageId, tavoMessageSummary, tavoChatSummary } from './pluginRuntime.js';
 import { PluginFragmentMount, usePluginRuntimeVersion } from './plugins.jsx';
 import { SmoothImage } from './SmoothImage.jsx';
+import { ImageStudio } from './ImageStudio.jsx';
 import { confirmDialog } from './confirm.js';
 import { normalizeProviderBaseUrl } from './providerUrl.js';
 import { getDiagnostics, recordDiagnostic } from './diagnostics.js';
@@ -33,7 +32,7 @@ const RequestPreviewDialog = lazy(() => import('./RequestPreviewDialog.jsx').the
 const QuickPromptEditor = lazy(() => import('./QuickPromptEditor.jsx').then((module) => ({ default: module.QuickPromptEditor })));
 import { EmotionPortrait } from './EmotionPortrait.jsx';
 import {
-  CLOUD_IMAGE_SIZE_KEYS, IMAGE_SIZE_LABELS, activeWorkflowLoras, chatImageParamsOf, defaultWorkflowLoras,
+  IMAGE_SIZE_LABELS, activeWorkflowLoras, chatImageParamsOf, defaultWorkflowLoras,
   findCachedImage, imageCacheKeyOf, imageSrc, isCloudStandardImageSize, nearestStandardImageSize, normalizeDenoiseValue,
   normalizeImageSizeForProvider, normalizeSeedValue, parseFixedImageCount, parseStudioSizeValue,
   removePromptFragment, studioParamsFromWorkflow, trimImageTasks,
@@ -44,162 +43,12 @@ import {
 } from './sessionModel.js';
 import './featureDialogs.css';
 
-const worldbookOptionsOf = (st) => ({
-  scanDepth: Math.min(50, Math.max(1, Math.round(Number(st?.settings?.worldbookScanDepth) || 6))),
-  recursiveScanning: st?.settings?.worldbookRecursive === true,
-  tokenBudget: Math.max(0, Math.round(Number(st?.settings?.worldbookTokenBudget) || 0)),
-});
-const DEFAULT_QUICK_PROMPTS = ['继续推进剧情', '回顾一下前情', '切换到一个新场景', '写一段角色的内心独白', '总结当前章节'];
-
-const defaults = {
-  providers: [],
-  personas: [],
-  sessions: [],
-  lastSessionId: '',
-  images: [],
-  workflows: [],
-  imageTasks: [],
-  imagePresets: [],
-  presets: BUILTIN_PRESETS.map(normalizePreset),
-  worldBooks: [],
-  memories: [],
-  regexRules: [],
-  settings: {
-    activeProviderId: '', activeImageProviderId: '', activeWorkflowId: '', defaultPresetId: DEFAULT_PRESET_ID,
-    temperature: 0.7, maxTokens: 2048, ttsRate: 1, autoSpeak: false,
-    zoom: 1.15, userName: '你', userColor: '#c8795b', defaultImageSize: '768x1360', chatImageCount: 'story',
-    memoryEnabled: true, shortMemoryCount: 50, memoryInterval: 20, memoryProviderId: '', theme: 'paper',
-    quickPrompts: DEFAULT_QUICK_PROMPTS, imagePromptConfirm: false, imagePromptMode: 'moss', imageUpscaleEnabled: true,
-    worldbookScanDepth: 6, worldbookRecursive: false, worldbookTokenBudget: 0,
-    imageStudioSize: '768x1360', imageStudioKeepSize: false, workflowLastUsed: {},
-    recentImagePresets: [], recentPrompts: [], promptSnippets: [], lastImageSeed: 0,
-  },
-};
-
-const id = () => (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : `id-${Date.now()}-${Math.random().toString(16).slice(2)}`);
-const stamp = () => new Date().toISOString();
-const kindLabels = { openai: 'OpenAI 兼容', anthropic: 'Anthropic', gemini: 'Google Gemini', ollama: 'Ollama 本地', 'openai-image': 'OpenAI 兼容生图', 'gemini-image': 'Gemini 生图', nai: 'NovelAI (NAI)', comfyui: 'ComfyUI', 'sd-webui': 'SD WebUI', 'custom-image': '自定义生图' };
-const SESSION_DRAFTS_KEY = 'mingle:session-drafts:v1';
-function loadStoredDrafts() {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(SESSION_DRAFTS_KEY) || '{}');
-    const map = new Map();
-    if (parsed && typeof parsed === 'object') {
-      for (const [idValue, draft] of Object.entries(parsed)) {
-        if (!idValue || !draft || typeof draft !== 'object') continue;
-        const text = typeof draft.text === 'string' ? draft.text : '';
-        const attachments = Array.isArray(draft.attachments) ? draft.attachments : [];
-        if (text || attachments.length) map.set(idValue, { text, attachments });
-      }
-    }
-    return map;
-  } catch { return new Map(); }
-}
-const chatErrorText = (message) => {
-  const raw = String(message || '');
-  if (!raw || raw.includes('请求过于频繁')) return raw;
-  if (/(?:^|\D)429(?:\D|$)|too many requests|rate.?limit/i.test(raw)) {
-    return `请求过于频繁（429 限流）：上游接口暂时限制了请求频率，请稍后点击“重试这条请求”，或检查接口额度/并发限制，也可临时切换模型或接口。${raw.includes('上游信息') ? '' : `（上游信息：${raw.slice(0, 160)}）`}`;
-  }
-  return raw;
-};
-const timeLabel = (value) => {
-  const date = new Date(value);
-  const now = new Date();
-  return date.toDateString() === now.toDateString()
-    ? date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
-    : date.toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' });
-};
-function buildSession(personasList, targetPersonaId, greetingIndex = 0, userName = '你', defaultPresetId = DEFAULT_PRESET_ID) {
-  const target = personasList.find((item) => item.id === targetPersonaId) || personasList[0];
-  const greeting = greetingMessage(target, userName, greetingIndex);
-  return {
-    id: id(), title: '新对话', personaId: target?.id || '', providerId: '', model: '', presetId: defaultPresetId || DEFAULT_PRESET_ID, temperature: null, maxTokens: null,
-    pinned: false, favorite: false, folder: '', tags: [],
-    memory: { summary: '', summarizedUntilId: '', summarizedAt: '', enabled: true },
-    background: null,
-    messages: greeting ? [{ ...greeting, ...personaAuthorFields(target) }] : [], createdAt: stamp(), updatedAt: stamp(),
-  };
-}
-
-/** 用于记忆的聊天消息：去掉问候语、错误与空消息，并去掉配图代码块。 */
-function memoryMessagesOf(session) {
-  return (session?.messages || [])
-    .filter((m) => (m.role === 'user' || m.role === 'assistant') && !m.greeting && !m.hidden && String(m.content || '').trim())
-    .map((m) => ({ id: m.id, role: m.role, content: (stripImageBlocks(m.content || '') || String(m.content || '')).trim() }))
-    .filter((m) => m.content);
-}
-
-/** 记忆状态：短记忆窗口（最近 N 条原文）之外、尚未总结的消息 = 可总结消息。 */
-function chatImagePolicyOption(value) {
-  const raw = String(value ?? 'story').trim();
-  if (raw === 'off' || raw === '0') return { value: 'off', label: '关闭配图' };
-  if (raw === 'auto') return { value: 'auto', label: '自动配图' };
-  const soft = raw.match(/^soft:(\d+)$/i);
-  if (soft) return { value: `soft:${soft[1]}`, label: `最多 ${soft[1]} 张` };
-  if (/^\d+$/.test(raw)) return { value: raw, label: `固定 ${raw} 张` };
-  return { value: 'story', label: '仅剧情' };
-}
-
-function memoryStatsOf(session, settings) {
-  const list = memoryMessagesOf(session);
-  const shortCount = Math.min(200, Math.max(4, Number(settings?.shortMemoryCount) || 50));
-  const cutoff = Math.max(0, list.length - shortCount);
-  const summarizedUntilId = session?.memory?.summarizedUntilId || '';
-  const summarizedIndex = summarizedUntilId ? list.findIndex((m) => m.id === summarizedUntilId) : -1;
-  const eligible = list.slice(Math.max(0, summarizedIndex + 1), cutoff);
-  return { list, shortCount, cutoff, summarizedIndex, eligible, total: list.length };
-}
-
-function resolveChatProvider(stateValue, session) {
-  const list = stateValue.providers.filter((item) => item.type === 'chat');
-  return (session?.providerId && list.find((item) => item.id === session.providerId)) || list.find((item) => item.id === stateValue.settings.activeProviderId) || null;
-}
-
-function resolveImageProvider(stateValue) {
-  const list = stateValue.providers.filter((item) => item.type === 'image');
-  return list.find((item) => item.id === stateValue.settings.activeImageProviderId) || list[0] || null;
-}
-
-function resolvePersona(stateValue, session) {
-  return stateValue.personas.find((item) => item.id === session?.personaId) || stateValue.personas[0] || null;
-}
-
-function CharacterStartScreen({ personas = [], onPick, onImport, onManage, onCreate, hasChatProvider = true, onConfigureApi }) {
-  const list = Array.isArray(personas) ? personas : [];
-  return <div className="character-start">
-    <div className="character-start-head">
-      <span className="eyebrow">CHOOSE A CHARACTER</span>
-      <h2>{list.length ? '选择一张角色卡开始对话' : '还没有角色卡，先导入或新建一张'}</h2>
-      <p>{list.length ? '每次新建对话都需要先选择角色卡；选择后会按角色卡的开场白开始新对话。' : '支持 SillyTavern 角色卡 PNG / JSON（V2 / V3，自动带入内置世界书），也可以直接新建。'}</p>
-    </div>
-    {!hasChatProvider && <div className="start-api-banner" role="status">
-      <MessageSquareText size={17} />
-      <div className="start-api-banner-copy"><b>还没有可用的聊天接口</b><span>先连接并启用一个聊天模型（OpenAI 兼容、Anthropic、Gemini、Ollama 等），配置后就能开始对话。</span></div>
-      <button type="button" className="save-button" onClick={onConfigureApi}><Settings2 size={14} />配置聊天接口</button>
-    </div>}
-    {list.length > 0 && <div className="character-start-grid">
-      {list.map((item) => <button key={item.id} type="button" className="character-start-card" onClick={() => onPick?.(item)}>
-        <span className="character-start-avatar" style={{ background: item.color || '#337f74' }}>
-          {item.avatar ? <img src={item.avatar} alt={item.name || ''} /> : String(item.name || '?').trim().slice(0, 1) || '?'}
-        </span>
-        <span className="character-start-copy">
-          <b>{item.name || '未命名角色'}</b>
-          <small>{item.description || item.category || '角色卡'}</small>
-          <span className="character-start-tags">
-            {item.category && <em>{item.category}</em>}
-            {(item.greetings?.length || 0) > 0 && <em>{item.greetings.length} 条开场白</em>}
-          </span>
-        </span>
-      </button>)}
-    </div>}
-    <div className="character-start-actions">
-      <button type="button" className="save-button" onClick={onCreate}><Plus size={15} />新建角色卡</button>
-      <button type="button" className="test-button" onClick={onImport}><Upload size={15} />导入角色卡</button>
-      <button type="button" className="test-button" onClick={onManage}><Bot size={15} />管理角色卡</button>
-    </div>
-  </div>;
-}
+import { CharacterStartScreen } from './CharacterStartScreen.jsx';
+import {
+  DEFAULT_QUICK_PROMPTS, SESSION_DRAFTS_KEY, buildSession, chatErrorText, chatImagePolicyOption, defaults,
+  id, loadStoredDrafts, memoryMessagesOf, memoryStatsOf, resolveChatProvider, resolveImageProvider,
+  resolvePersona, stamp, timeLabel, worldbookOptionsOf,
+} from './appCore.js';
 
 export default function App() {
   const [state, setState] = useState(defaults);
@@ -4529,271 +4378,83 @@ export default function App() {
   }
 
   function renderImageStudio() {
-    const activeTaskCount = state.imageTasks.filter((task) => task.status === 'queued' || task.status === 'running').length;
-    const failedTaskCount = state.imageTasks.filter((task) => task.status === 'error').length;
-    const isComfy = activeImageProvider?.kind === 'comfyui';
-    const studioWorkflow = isComfy ? activeWorkflow : null;
-    const customSizeAllowed = ['comfyui', 'sd-webui', 'custom-image'].includes(activeImageProvider?.kind || '');
-    const sizeValidation = validateImageSize(studioWidth, studioHeight);
-    const sizeText = `${studioWidth}x${studioHeight}`;
-    const workflowDefaultW = Number(studioWorkflow?.defaults?.width) || 0;
-    const workflowDefaultH = Number(studioWorkflow?.defaults?.height) || 0;
-    const workflowDefaultSizeText = workflowDefaultW > 0 && workflowDefaultH > 0
-      ? `${snapImageDimension(workflowDefaultW)}×${snapImageDimension(workflowDefaultH)}` : '';
-    const defaultMatches = workflowDefaultW > 0 && workflowDefaultH > 0
-      && snapImageDimension(workflowDefaultW) === studioWidth && snapImageDimension(workflowDefaultH) === studioHeight;
-    const matchingSizePreset = IMAGE_SIZE_PRESETS.find((item) => item.width === studioWidth && item.height === studioHeight) || null;
-    const sizeSelectValue = customSizeAllowed
-      ? (defaultMatches ? 'workflow-default' : (matchingSizePreset ? matchingSizePreset.id : 'custom'))
-      : sizeText;
-    const sizeGroups = [...new Set(IMAGE_SIZE_PRESETS.map((item) => item.group))];
-    const standardSizeOptions = CLOUD_IMAGE_SIZE_KEYS.map((key) => ({ key, label: IMAGE_SIZE_LABELS[key] || key }));
-    const sortedPresets = sortImagePresets(state.imagePresets || [], state.settings.recentImagePresets || []);
-    const currentPreset = sortedPresets.find((item) => item.id === studioPresetId) || null;
-    const activePresetLabel = currentPreset ? currentPreset.name : '当前工作室设置';
-    const refSupportedByProvider = ['comfyui', 'sd-webui'].includes(activeImageProvider?.kind || '');
-    const refNeedsMapping = activeImageProvider?.kind === 'comfyui' && activeWorkflow && !workflowSupportsReference(activeWorkflow);
-    const sizeSelect = (
-      <select value={sizeSelectValue} onChange={(event) => selectStudioSizePreset(event.target.value)} aria-label="输出尺寸">
-        {studioWorkflow && workflowDefaultSizeText && <option value="workflow-default">工作流默认（{workflowDefaultSizeText}）</option>}
-        {customSizeAllowed
-          ? sizeGroups.map((group) => (
-            <optgroup key={group} label={group}>
-              {IMAGE_SIZE_PRESETS.filter((item) => item.group === group).map((item) => (
-                <option key={item.id} value={item.id}>{item.label}</option>
-              ))}
-            </optgroup>
-          ))
-          : standardSizeOptions.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}
-        {customSizeAllowed && <option value="custom">自定义（{studioWidth}×{studioHeight}）</option>}
-        {!customSizeAllowed && !standardSizeOptions.some((item) => item.key === sizeText) && <option value={sizeText}>自定义（{studioWidth}×{studioHeight}）</option>}
-      </select>
-    );
-    const advancedSummary = [
-      `${studioSteps || studioWorkflow?.defaults?.steps || '默认'} 步`,
-      `CFG ${studioCfg || studioWorkflow?.defaults?.cfg || '默认'}`,
-      studioSampler || studioWorkflow?.defaults?.sampler || '采样器默认',
-      studioSeedMode === 'fixed' ? `固定 seed ${studioSeed || '—'}` : (studioSeedMode === 'last' ? '沿用上次 seed' : '随机 seed'),
-    ].join(' · ');
-    const referenceBlock = (
-      <div className="studio-reference-box">
-        <div className="field-label-row">
-          <label className="field-label">参考图（图生图）<span>可选</span></label>
-          {studioReferenceImage && <button type="button" className="text-action" onClick={clearStudioReference}>移除参考图</button>}
-        </div>
-        {refSupportedByProvider ? (
-          <>
-            <label className="studio-reference-upload">
-              <input type="file" accept="image/png,image/jpeg,image/webp" onChange={readStudioReferenceFile} />
-              <Upload size={14} />{studioReferenceImage ? '更换参考图' : '上传参考图'}
-            </label>
-            {studioReferenceImage && (
-              <div className="studio-reference-preview">
-                <img src={studioReferenceImage} alt="参考图预览" />
-                <div><b>{studioReferenceName || '参考图'}</b><span>降噪强度 {studioDenoise || '0.65'}（越低越贴近原图）</span></div>
-              </div>
-            )}
-            {refNeedsMapping && <p className="studio-warning">当前工作流未识别到参考图节点（LoadImage），请先到工作流中心把“参考图节点”映射到 LoadImage 节点。</p>}
-            <p className="studio-hint">仅 ComfyUI / SD WebUI 支持参考图；上传后会以图生图方式生成，需工作流包含 LoadImage 节点。</p>
-          </>
-        ) : <p className="studio-hint">当前生图接口暂不支持参考图；切换到 ComfyUI 或 SD WebUI 后可使用图生图。</p>}
-      </div>
-    );
-    return (<main className="main-panel full-panel">
-      <header className="topbar">
-        <div className="crumb"><span>创作</span><span className="crumb-slash">/</span><strong>图片工作室</strong></div>
-        <div className="top-actions">
-          <button className="provider-select" onClick={() => openSettings('image')}><span className={`provider-dot ${activeImageProvider ? 'online' : ''}`} /><span>{activeImageProvider?.name || '选择生图接口'}</span><ChevronDown size={14} /></button>
-        </div>
-      </header>
-      <div className="image-workspace">
-        <section className="image-controls studio-image-controls">
-          <div className="section-title"><div><span className="eyebrow">IMAGE STUDIO</span><h2>把想象变成画面</h2></div><span className="workspace-chip"><span className={`provider-dot ${activeImageProvider ? 'online' : ''}`} />{activeImageProvider ? kindLabels[activeImageProvider.kind] || '已连接' : '尚未连接'}</span></div>
-          <div className="studio-quickbar">
-            <div className="sq-item sq-workflow">
-              <span>工作流</span>
-              {isComfy ? <>
-                <select value={activeWorkflow?.id || ''} onChange={(event) => selectStudioWorkflow(event.target.value)} aria-label="切换工作流">
-                  <option value="">未选择</option>
-                  {state.workflows.slice().sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))).map((item) => <option key={item.id} value={item.id}>{item.pinned ? '★ ' : ''}{item.name} · {item.category}</option>)}
-                </select>
-                <button type="button" className="icon-button" title="工作流中心" onClick={() => goView('workflows')}><Layers size={15} /></button>
-              </> : <em>{activeImageProvider ? (kindLabels[activeImageProvider.kind] || activeImageProvider.name) : '未连接接口'}</em>}
-            </div>
-            <div className="sq-item sq-preset">
-              <span>方案</span>
-              <select value={currentPreset ? studioPresetId : ''} onChange={(event) => {
-                const preset = sortedPresets.find((item) => item.id === event.target.value);
-                if (preset) applyImagePresetToStudio(preset);
-                else setStudioPresetId('');
-              }} title={activePresetLabel} aria-label="生图方案">
-                <option value="">当前工作室设置</option>
-                {sortedPresets.map((preset) => <option key={preset.id} value={preset.id}>{preset.pinned ? '★ ' : ''}{preset.name}</option>)}
-              </select>
-              <button type="button" className="icon-button" title="保存 / 管理生图方案" onClick={() => { setPresetDialogEditingId(studioPresetId || ''); setPresetDialogOpen(true); }}><Save size={15} /></button>
-            </div>
-            <div className="sq-item sq-size"><span>尺寸</span>{sizeSelect}</div>
-            <div className="sq-item sq-count"><span>数量</span><input type="number" min="1" max="50" value={studioCount} onChange={(event) => setStudioCount(Math.max(1, Math.min(50, Math.round(Number(event.target.value) || 1))))} aria-label="生成数量" title="一次加入队列的图片数量（>8 张会先确认）" /></div>
-            <button type="button" className="generate-button sq-generate" disabled={!prompt.trim()} onClick={() => enqueueImage(false)}><WandSparkles size={16} />生成{studioCount > 1 ? ` ×${studioCount}` : ''}</button>
-          </div>
-          <div className="field-label-row">
-            <label className="field-label">画面描述</label>
-            <span className="studio-label-hint">{prompt.trim().length} 字 · 支持 {'{{char}}'} / {'{{user}}'} 变量</span>
-          </div>
-          <textarea className="prompt-input" value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="描述主体、环境、光线、镜头与整体氛围..." rows={5} />
-          <Suspense fallback={<div className="studio-tools-loading">提示词工具加载中…</div>}>
-          <ImagePromptTools
-            prompt={prompt}
-            onPromptChange={setPrompt}
-            negative={negative}
-            onNegativeChange={setNegative}
-            personaName={persona?.name || ''}
-            userName={state.settings.userName || ''}
-            recentPrompts={state.settings.recentPrompts || []}
-            onUseRecent={(item) => setPrompt(typeof item === 'string' ? item : String(item?.prompt || item?.text || ''))}
-            onClearRecent={() => setState((old) => ({ ...old, settings: { ...old.settings, recentPrompts: [] } }))}
-            aiBusy={studioPromptRewriting}
-            onAiTransform={(actionId) => transformStudioPrompt(actionId)}
-            customSnippets={state.settings.promptSnippets || []}
-            onSaveCustomSnippets={(next) => setState((old) => ({ ...old, settings: { ...old.settings, promptSnippets: next } }))}
-          />
-          </Suspense>
-          {referenceBlock}
-          <details className="studio-advanced" open={studioAdvancedOpen} onToggle={(event) => handleStudioAdvancedToggle(event.currentTarget.open)}>
-            <summary>
-              <span><SlidersHorizontal size={14} />高级参数与工作流设置</span>
-              <em>{advancedSummary}</em>
-            </summary>
-            <div className="studio-advanced-body">
-          <label className="field-label negative-label">排除内容 <span>可选</span></label>
-          <textarea className="negative-input" value={negative} onChange={(event) => setNegative(event.target.value)} placeholder="不希望出现在画面中的元素" rows={2} />
-          <div className="studio-size-box">
-            <div className="studio-size-head">
-              <label className="field-label">尺寸与画质</label>
-              <span className="studio-size-meta">{studioWidth}×{studioHeight} · {formatMegapixels(studioWidth, studioHeight)}</span>
-            </div>
-            {customSizeAllowed ? (
-              <>
-                <div className="studio-size-inputs">
-                  <label><span>宽</span><input type="number" min="64" max="8192" step="8" value={studioWidthInput} onChange={(event) => changeStudioWidth(event.target.value)} onBlur={syncStudioSizeInputs} /></label>
-                  <button type="button" className={`size-lock-button ${sizeLock ? 'is-on' : ''}`} onClick={toggleSizeLock} title={sizeLock ? '已锁定宽高比例，点击解锁' : '点击锁定当前宽高比例'}>{sizeLock ? '锁定比例' : '自由比例'}</button>
-                  <label><span>高</span><input type="number" min="64" max="8192" step="8" value={studioHeightInput} onChange={(event) => changeStudioHeight(event.target.value)} onBlur={syncStudioSizeInputs} /></label>
-                  {studioWorkflow && workflowDefaultSizeText && <button type="button" className="text-action" onClick={() => selectStudioSizePreset('workflow-default')} title="恢复当前工作流的默认尺寸">工作流默认</button>}
-                </div>
-                {!sizeValidation.ok && <p className="studio-size-warning">{sizeValidation.warnings.join('；')}</p>}
-                <p className="studio-hint">宽高自动吸附到 8 的倍数；当前为 {formatMegapixels(studioWidth, studioHeight)}。</p>
-              </>
-            ) : <p className="studio-hint">云端接口按画布比例生成；切换到 ComfyUI / SD WebUI 可使用自定义宽高与工作流默认尺寸。</p>}
-            <div className="image-default-row">
-              <span>聊天配图默认：{isComfy && activeWorkflow ? `「${activeWorkflow.name}」· ` : ''}{IMAGE_SIZE_LABELS[state.settings.defaultImageSize] || state.settings.defaultImageSize || '1024x1024'}</span>
-              <button type="button" className="text-action" onClick={setChatDefaultFromStudio}>设为聊天配图默认</button>
-            </div>
-            <label className="studio-check-row">
-              <input type="checkbox" checked={state.settings.imageStudioKeepSize === true} onChange={(event) => setState((old) => ({ ...old, settings: { ...old.settings, imageStudioKeepSize: event.target.checked } }))} />
-              切换工作流时保留当前尺寸
-            </label>
-          </div>
-          <div className="image-options">
-            <label><span>质量档位</span><select value={studioQuality} onChange={(event) => selectStudioQuality(event.target.value)}>
-              {QUALITY_PRESETS.map((item) => <option key={item.id} value={item.id}>{item.label}（{item.description}）</option>)}
-            </select></label>
-            <label><span>绘图模型</span><input value={activeImageProvider?.model || '由服务商决定'} readOnly /></label>
-          </div>
-              <div className="studio-param-grid">
-                <label>步数<input type="number" min="1" max="200" value={studioSteps} placeholder={studioWorkflow?.defaults?.steps ? String(studioWorkflow.defaults.steps) : '默认'} onChange={(event) => setStudioSteps(event.target.value)} /></label>
-                <label>CFG<input type="number" min="0" max="30" step="0.1" value={studioCfg} placeholder={studioWorkflow?.defaults?.cfg ? String(studioWorkflow.defaults.cfg) : '默认'} onChange={(event) => setStudioCfg(event.target.value)} /></label>
-                <label>采样器<input list="studio-sampler-list" value={studioSampler} placeholder={studioWorkflow?.defaults?.sampler || 'euler / dpmpp_2m'} onChange={(event) => setStudioSampler(event.target.value)} /></label>
-                <datalist id="studio-sampler-list"><option value="euler" /><option value="euler_ancestral" /><option value="dpmpp_2m" /><option value="dpmpp_2m_sde" /><option value="dpmpp_sde" /><option value="ddim" /><option value="heun" /><option value="lms" /></datalist>
-                <label>调度器<input list="studio-scheduler-list" value={studioScheduler} placeholder={studioWorkflow?.defaults?.scheduler || 'normal / karras'} onChange={(event) => setStudioScheduler(event.target.value)} /></label>
-                <datalist id="studio-scheduler-list"><option value="normal" /><option value="karras" /><option value="exponential" /><option value="sgm_uniform" /><option value="simple" /><option value="ddim_uniform" /></datalist>
-                <label>种子模式<select value={studioSeedMode} onChange={(event) => setStudioSeedMode(event.target.value)}>
-                  <option value="random">每次随机</option>
-                  <option value="fixed">固定种子</option>
-                  <option value="last">沿用上次</option>
-                </select></label>
-                <label>种子<input type="number" min="0" max="4294967295" value={studioSeed} disabled={studioSeedMode !== 'fixed'} placeholder={studioSeedMode === 'last' ? (state.settings.lastImageSeed ? String(state.settings.lastImageSeed) : '暂无上次种子') : '随机'} onChange={(event) => setStudioSeed(event.target.value)} /></label>
-                <label>降噪 denoise<input type="number" min="0" max="1" step="0.05" value={studioDenoise} placeholder="工作流默认（图生图常用 0.65）" onChange={(event) => setStudioDenoise(event.target.value)} /></label>
-              </div>
-              {studioSeedMode === 'fixed' && <div className="studio-seed-tools"><button type="button" className="text-action" onClick={() => setStudioSeed(String(seedForMode('random')))}>随机一个种子</button><span>固定种子可复现同一张图；留空时按随机处理。</span></div>}
-              <div className="studio-loras-head"><b>LoRA</b><span>{studioLoras.length ? `${studioLoras.filter((item) => item.enabled !== false).length}/${studioLoras.length} 启用` : '无'}</span></div>
-              {studioLoras.length ? (
-                <div className="studio-loras">
-                  {studioLoras.map((lora, index) => (
-                    <div className="studio-lora-row" key={`${lora.nodeId || 'lora'}-${lora.key || ''}-${index}`}>
-                      <label><input type="checkbox" checked={lora.enabled !== false} onChange={(event) => updateStudioLora(index, { enabled: event.target.checked })} /><span>{lora.name || `LoRA ${index + 1}`}</span></label>
-                      <input type="number" min="0" max="2" step="0.05" value={lora.weight ?? 1} onChange={(event) => updateStudioLora(index, { weight: Number(event.target.value) || 0 })} title="LoRA 权重" />
-                    </div>
-                  ))}
-                </div>
-              ) : <p className="studio-hint">当前工作流未识别到 LoRA 节点，或没有默认 LoRA；可在工作流中心手动映射。</p>}
-              <div className="studio-advanced-actions">
-                <button type="button" className="test-button" onClick={resetStudioToWorkflowDefaults}><RefreshCw size={14} />恢复工作流默认</button>
-                <button type="button" className="test-button" onClick={() => { setPresetDialogEditingId(''); setPresetDialogOpen(true); }}><Save size={14} />另存为生图方案</button>
-                <button type="button" className="test-button" onClick={() => { setPresetDialogEditingId(studioPresetId || ''); setPresetDialogOpen(true); }}><SlidersHorizontal size={14} />管理方案</button>
-              </div>
-            </div>
-          </details>
-          <button className="generate-button" disabled={!prompt.trim()} onClick={() => enqueueImage(false)}><WandSparkles size={17} />加入生成队列{studioCount > 1 ? ` ×${studioCount}` : ''}<span>↗</span></button>
-          <button className="test-button studio-redraw-button" type="button" disabled={!prompt.trim()} onClick={() => enqueueImage(true)}><RefreshCw size={14} />重画（忽略缓存，重新生成）</button>
-          <div className="privacy-note"><span className="status-dot" />提示词仅发送至当前选择的生图服务商。</div>
-        </section>
-        <section className="gallery-area">
-          {state.imageTasks.length > 0 && <div className="task-panel">
-            <div className="task-head">
-              <h3>任务队列 <span>{state.imageTasks.length}</span></h3>
-              <div className="task-head-actions">
-                {activeTaskCount > 0 && <button type="button" className="text-action danger" onClick={cancelAllImageTasks}>全部取消</button>}
-                {failedTaskCount > 0 && <button type="button" className="text-action" onClick={retryFailedImageTasks}>重试失败</button>}
-                <button type="button" className="text-action" onClick={clearFinishedTasks}>清理已完成</button>
-              </div>
-            </div>
-            <div className="task-list">{state.imageTasks.slice().reverse().map((task) => {
-              const taskMeta = [
-                task.chat ? '聊天配图' : '',
-                task.workflowName || task.providerName,
-                task.width && task.height ? `${task.width}×${task.height}` : '',
-                task.steps !== null && task.steps !== undefined && task.steps !== '' ? `${task.steps}步` : '',
-                task.cfg !== null && task.cfg !== undefined && task.cfg !== '' ? `CFG ${task.cfg}` : '',
-                task.seed !== null && task.seed !== undefined && task.seed !== '' ? `seed ${task.seed}` : '',
-                task.durationMs ? `${(task.durationMs / 1000).toFixed(1)}s` : '',
-              ].filter(Boolean).join(' · ');
-              const taskDetail = task.status === 'error' ? task.error
-                : task.status === 'running' ? (task.progress || '生成中…')
-                  : (task.status === 'queued' ? (task.progress || '排队中') : taskMeta);
-              return <div className={`task-row ${task.status}`} key={task.id}>
-                <span className="task-status">{task.status === 'queued' ? '排队' : task.status === 'running' ? '生成中' : task.status === 'done' ? '完成' : task.status === 'cancelled' ? '已取消' : '失败'}</span>
-                {taskEditId === task.id ? (
-                  <div className="task-edit">
-                    <textarea value={taskEditPrompt} onChange={(event) => setTaskEditPrompt(event.target.value)} rows={2} placeholder="修改提示词后保存并重跑" />
-                    <div className="task-edit-actions">
-                      <button type="button" className="save-button" onClick={() => saveTaskEdit(task)}><Check size={13} />保存并重跑</button>
-                      <button type="button" className="test-button" onClick={cancelTaskEdit}>取消</button>
-                    </div>
-                  </div>
-                ) : <>
-                  <div className="task-main">
-                    <b>{task.chat ? '［聊天配图］' : ''}{task.prompt}</b>
-                    <small>{taskDetail}</small>
-                  </div>
-                  <div className="task-actions">
-                    {(task.status === 'queued' || task.status === 'running') && <button type="button" title="取消任务" onClick={() => cancelTask(task)}><X size={14} /></button>}
-                    {(task.status === 'error' || task.status === 'cancelled') && <button type="button" className="task-retry-button" title="重试" onClick={() => retryTask(task)}><WandSparkles size={14} /><span>重试</span></button>}
-                    {task.status !== 'running' && <button type="button" title="修改提示词重跑" onClick={() => beginTaskEdit(task)}><Pencil size={14} /></button>}
-                    {task.status !== 'running' && <button type="button" title="复制为新任务" onClick={() => duplicateTask(task)}><Copy size={14} /></button>}
-                    {task.status !== 'running' && <button type="button" title="载入参数到工作室" onClick={() => loadTaskIntoStudio(task)}><SlidersHorizontal size={14} /></button>}
-                  </div>
-                </>}
-              </div>;
-            })}</div>
-          </div>}
-          <div className="gallery-heading"><div><h3>最近创作</h3><span>{state.images.length} 张图片</span></div><button className="icon-button" title="清空历史" onClick={clearImageHistory}><Archive size={16} /></button></div>
-          {state.images.length ? <div className="image-grid">{state.images.map((image) => <article key={image.id} className="image-card" onClick={() => setImageDetail(image)}>
-            <SmoothImage src={imageSrc(image)} alt={image.prompt} loading="lazy" decoding="async" />
-            <div className="image-card-info"><p>{image.prompt}</p><div><time>{timeLabel(image.createdAt)}{image.width && image.height ? ` · ${image.width}×${image.height}` : ''}</time><span className="image-card-actions"><button title="保存图片" onClick={(event) => { event.stopPropagation(); saveImageFile(image); }}><Download size={15} /></button><button className="danger" title="删除图片" onClick={(event) => { event.stopPropagation(); deleteImage(image); }}><Trash2 size={15} /></button></span></div></div>
-          </article>)}</div> : <div className="gallery-empty"><div className="empty-art"><ImageIcon size={25} /><Sparkles size={16} /></div><b>还没有创作记录</b><span>生成的图片会保存在这个工作区。</span></div>}
-        </section>
-      </div>
-    </main>);
+    return <ImageStudio
+      state={state}
+      setState={setState}
+      activeImageProvider={activeImageProvider}
+      activeWorkflow={activeWorkflow}
+      persona={persona}
+      prompt={prompt}
+      setPrompt={setPrompt}
+      negative={negative}
+      setNegative={setNegative}
+      studioWidth={studioWidth}
+      studioHeight={studioHeight}
+      studioWidthInput={studioWidthInput}
+      studioHeightInput={studioHeightInput}
+      sizeLock={sizeLock}
+      selectStudioSizePreset={selectStudioSizePreset}
+      changeStudioWidth={changeStudioWidth}
+      changeStudioHeight={changeStudioHeight}
+      syncStudioSizeInputs={syncStudioSizeInputs}
+      toggleSizeLock={toggleSizeLock}
+      studioQuality={studioQuality}
+      selectStudioQuality={selectStudioQuality}
+      studioSteps={studioSteps}
+      setStudioSteps={setStudioSteps}
+      studioCfg={studioCfg}
+      setStudioCfg={setStudioCfg}
+      studioSampler={studioSampler}
+      setStudioSampler={setStudioSampler}
+      studioScheduler={studioScheduler}
+      setStudioScheduler={setStudioScheduler}
+      studioSeedMode={studioSeedMode}
+      setStudioSeedMode={setStudioSeedMode}
+      studioSeed={studioSeed}
+      setStudioSeed={setStudioSeed}
+      studioDenoise={studioDenoise}
+      setStudioDenoise={setStudioDenoise}
+      studioLoras={studioLoras}
+      updateStudioLora={updateStudioLora}
+      studioCount={studioCount}
+      setStudioCount={setStudioCount}
+      studioPresetId={studioPresetId}
+      setStudioPresetId={setStudioPresetId}
+      applyImagePresetToStudio={applyImagePresetToStudio}
+      setPresetDialogOpen={setPresetDialogOpen}
+      setPresetDialogEditingId={setPresetDialogEditingId}
+      studioAdvancedOpen={studioAdvancedOpen}
+      handleStudioAdvancedToggle={handleStudioAdvancedToggle}
+      studioReferenceImage={studioReferenceImage}
+      studioReferenceName={studioReferenceName}
+      readStudioReferenceFile={readStudioReferenceFile}
+      clearStudioReference={clearStudioReference}
+      studioPromptRewriting={studioPromptRewriting}
+      transformStudioPrompt={transformStudioPrompt}
+      enqueueImage={enqueueImage}
+      openSettings={openSettings}
+      goView={goView}
+      selectStudioWorkflow={selectStudioWorkflow}
+      resetStudioToWorkflowDefaults={resetStudioToWorkflowDefaults}
+      setChatDefaultFromStudio={setChatDefaultFromStudio}
+      taskEditId={taskEditId}
+      taskEditPrompt={taskEditPrompt}
+      setTaskEditPrompt={setTaskEditPrompt}
+      cancelAllImageTasks={cancelAllImageTasks}
+      retryFailedImageTasks={retryFailedImageTasks}
+      clearFinishedTasks={clearFinishedTasks}
+      retryTask={retryTask}
+      cancelTask={cancelTask}
+      beginTaskEdit={beginTaskEdit}
+      saveTaskEdit={saveTaskEdit}
+      cancelTaskEdit={cancelTaskEdit}
+      duplicateTask={duplicateTask}
+      loadTaskIntoStudio={loadTaskIntoStudio}
+      clearImageHistory={clearImageHistory}
+      setImageDetail={setImageDetail}
+      saveImageFile={saveImageFile}
+      deleteImage={deleteImage}
+    />;
   }
 
   const chatImagePolicy = chatImagePolicyOption(state.settings?.chatImageCount);

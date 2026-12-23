@@ -13,7 +13,8 @@
     "test:models": "node scripts/test-models.mjs",
     "test:image-prompt": "node scripts/test-image-prompt.mjs",
     "test:import-compat": "node scripts/test-import-compat.mjs",
-    "test": "npm run test:chat-images && npm run test:models && npm run test:image-prompt && npm run test:import-compat",
+    "test:app-core": "node scripts/test-app-core.mjs",
+    "test": "npm run test:chat-images && npm run test:models && npm run test:image-prompt && npm run test:import-compat && npm run test:app-core",
     "test:workflows": "node scripts/test-workflows.mjs",
     "dist:dir": "vite build && electron-builder --win dir",
     "dist:installer": "vite build && electron-builder --win nsis"

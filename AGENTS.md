@@ -1,6 +1,6 @@
 # AGENTS.md — Mingle AI 协作说明
 
-本文件给所有参与本项目的 AI 编码助手（Codex、Claude Code、Cursor、Copilot 及其他 Agent）阅读。开始工作前请先读本文件，再读 `README.md`、`SECURITY.md` 和 `改动记录/00-索引.md`。
+本文件给所有参与本项目的 AI 编码助手（Codex、Claude Code、Cursor、Copilot 及其他 Agent）阅读。开始工作前请先读本文件，再读 `README.md`、`SECURITY.md`、`改动记录/00-索引.md` 和并行任务板 `TASKS.md`。
 
 ## 1. 项目概览
 
@@ -17,7 +17,7 @@
 
 ```powershell
 npm install                 # 首次安装
-npm test                    # 48 项：聊天配图 11 + 模型 14 + 提示词 17 + 导入兼容 6
+npm test                    # 63 项：聊天配图 11 + 模型 14 + 提示词 17 + 导入兼容 6 + app-core 15
 npm run test:workflows      # 1 项 ComfyUI 工作流测试
 npm run build               # Vite 生产构建到 dist/
 npm start                   # 启动 Electron（默认不要运行，见“隔离测试”）
@@ -112,7 +112,7 @@ npm start
 截至 2026-12-23：
 
 - 仓库已初始化并推送；`main` 包含 UX 优化、双栏布局、生图高级参数收纳、导入兼容测试与工作流脱敏。
-- 测试：`npm test` 48 项 + `npm run test:workflows` 1 项，全部通过。
+- 测试：`npm test` 63 项 + `npm run test:workflows` 1 项，全部通过。
 - 便携包：`release-package/Mingle AI-0.1.0-win.zip`（本地构建，不入库）。
 - 可继续优化的方向见 `改动记录/2026-12-23 UX体验优化记录.md` 与 `2026-12-23 第二轮界面与导入优化.md` 的“未完成/后续”：
   - 设置搜索字段级定位

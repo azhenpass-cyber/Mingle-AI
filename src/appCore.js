@@ -1,0 +1,127 @@
+import { BUILTIN_PRESETS, DEFAULT_PRESET_ID, normalizePreset } from './library.js';
+import { greetingMessage } from './characters.js';
+import { personaAuthorFields } from './sessionModel.js';
+import { stripImageBlocks } from './chatImages.js';
+
+/** 从 App.jsx 顶部迁出的纯函数与常量；不依赖 React / DOM（loadStoredDrafts 仅在调用时读取 localStorage）。 */
+
+export const worldbookOptionsOf = (st) => ({
+  scanDepth: Math.min(50, Math.max(1, Math.round(Number(st?.settings?.worldbookScanDepth) || 6))),
+  recursiveScanning: st?.settings?.worldbookRecursive === true,
+  tokenBudget: Math.max(0, Math.round(Number(st?.settings?.worldbookTokenBudget) || 0)),
+});
+export const DEFAULT_QUICK_PROMPTS = ['继续推进剧情', '回顾一下前情', '切换到一个新场景', '写一段角色的内心独白', '总结当前章节'];
+
+export const defaults = {
+  providers: [],
+  personas: [],
+  sessions: [],
+  lastSessionId: '',
+  images: [],
+  workflows: [],
+  imageTasks: [],
+  imagePresets: [],
+  presets: BUILTIN_PRESETS.map(normalizePreset),
+  worldBooks: [],
+  memories: [],
+  regexRules: [],
+  settings: {
+    activeProviderId: '', activeImageProviderId: '', activeWorkflowId: '', defaultPresetId: DEFAULT_PRESET_ID,
+    temperature: 0.7, maxTokens: 2048, ttsRate: 1, autoSpeak: false,
+    zoom: 1.15, userName: '你', userColor: '#c8795b', defaultImageSize: '768x1360', chatImageCount: 'story',
+    memoryEnabled: true, shortMemoryCount: 50, memoryInterval: 20, memoryProviderId: '', theme: 'paper',
+    quickPrompts: DEFAULT_QUICK_PROMPTS, imagePromptConfirm: false, imagePromptMode: 'moss', imageUpscaleEnabled: true,
+    worldbookScanDepth: 6, worldbookRecursive: false, worldbookTokenBudget: 0,
+    imageStudioSize: '768x1360', imageStudioKeepSize: false, workflowLastUsed: {},
+    recentImagePresets: [], recentPrompts: [], promptSnippets: [], lastImageSeed: 0,
+  },
+};
+
+export const id = () => (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : `id-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+export const stamp = () => new Date().toISOString();
+export const kindLabels = { openai: 'OpenAI 兼容', anthropic: 'Anthropic', gemini: 'Google Gemini', ollama: 'Ollama 本地', 'openai-image': 'OpenAI 兼容生图', 'gemini-image': 'Gemini 生图', nai: 'NovelAI (NAI)', comfyui: 'ComfyUI', 'sd-webui': 'SD WebUI', 'custom-image': '自定义生图' };
+export const SESSION_DRAFTS_KEY = 'mingle:session-drafts:v1';
+export function loadStoredDrafts() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(SESSION_DRAFTS_KEY) || '{}');
+    const map = new Map();
+    if (parsed && typeof parsed === 'object') {
+      for (const [idValue, draft] of Object.entries(parsed)) {
+        if (!idValue || !draft || typeof draft !== 'object') continue;
+        const text = typeof draft.text === 'string' ? draft.text : '';
+        const attachments = Array.isArray(draft.attachments) ? draft.attachments : [];
+        if (text || attachments.length) map.set(idValue, { text, attachments });
+      }
+    }
+    return map;
+  } catch { return new Map(); }
+}
+export const chatErrorText = (message) => {
+  const raw = String(message || '');
+  if (!raw || raw.includes('请求过于频繁')) return raw;
+  if (/(?:^|\D)429(?:\D|$)|too many requests|rate.?limit/i.test(raw)) {
+    return `请求过于频繁（429 限流）：上游接口暂时限制了请求频率，请稍后点击“重试这条请求”，或检查接口额度/并发限制，也可临时切换模型或接口。${raw.includes('上游信息') ? '' : `（上游信息：${raw.slice(0, 160)}）`}`;
+  }
+  return raw;
+};
+export const timeLabel = (value) => {
+  const date = new Date(value);
+  const now = new Date();
+  return date.toDateString() === now.toDateString()
+    ? date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+    : date.toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' });
+};
+export function buildSession(personasList, targetPersonaId, greetingIndex = 0, userName = '你', defaultPresetId = DEFAULT_PRESET_ID) {
+  const target = personasList.find((item) => item.id === targetPersonaId) || personasList[0];
+  const greeting = greetingMessage(target, userName, greetingIndex);
+  return {
+    id: id(), title: '新对话', personaId: target?.id || '', providerId: '', model: '', presetId: defaultPresetId || DEFAULT_PRESET_ID, temperature: null, maxTokens: null,
+    pinned: false, favorite: false, folder: '', tags: [],
+    memory: { summary: '', summarizedUntilId: '', summarizedAt: '', enabled: true },
+    background: null,
+    messages: greeting ? [{ ...greeting, ...personaAuthorFields(target) }] : [], createdAt: stamp(), updatedAt: stamp(),
+  };
+}
+
+/** 用于记忆的聊天消息：去掉问候语、错误与空消息，并去掉配图代码块。 */
+export function memoryMessagesOf(session) {
+  return (session?.messages || [])
+    .filter((m) => (m.role === 'user' || m.role === 'assistant') && !m.greeting && !m.hidden && String(m.content || '').trim())
+    .map((m) => ({ id: m.id, role: m.role, content: (stripImageBlocks(m.content || '') || String(m.content || '')).trim() }))
+    .filter((m) => m.content);
+}
+
+/** 记忆状态：短记忆窗口（最近 N 条原文）之外、尚未总结的消息 = 可总结消息。 */
+export function chatImagePolicyOption(value) {
+  const raw = String(value ?? 'story').trim();
+  if (raw === 'off' || raw === '0') return { value: 'off', label: '关闭配图' };
+  if (raw === 'auto') return { value: 'auto', label: '自动配图' };
+  const soft = raw.match(/^soft:(\d+)$/i);
+  if (soft) return { value: `soft:${soft[1]}`, label: `最多 ${soft[1]} 张` };
+  if (/^\d+$/.test(raw)) return { value: raw, label: `固定 ${raw} 张` };
+  return { value: 'story', label: '仅剧情' };
+}
+
+export function memoryStatsOf(session, settings) {
+  const list = memoryMessagesOf(session);
+  const shortCount = Math.min(200, Math.max(4, Number(settings?.shortMemoryCount) || 50));
+  const cutoff = Math.max(0, list.length - shortCount);
+  const summarizedUntilId = session?.memory?.summarizedUntilId || '';
+  const summarizedIndex = summarizedUntilId ? list.findIndex((m) => m.id === summarizedUntilId) : -1;
+  const eligible = list.slice(Math.max(0, summarizedIndex + 1), cutoff);
+  return { list, shortCount, cutoff, summarizedIndex, eligible, total: list.length };
+}
+
+export function resolveChatProvider(stateValue, session) {
+  const list = stateValue.providers.filter((item) => item.type === 'chat');
+  return (session?.providerId && list.find((item) => item.id === session.providerId)) || list.find((item) => item.id === stateValue.settings.activeProviderId) || null;
+}
+
+export function resolveImageProvider(stateValue) {
+  const list = stateValue.providers.filter((item) => item.type === 'image');
+  return list.find((item) => item.id === stateValue.settings.activeImageProviderId) || list[0] || null;
+}
+
+export function resolvePersona(stateValue, session) {
+  return stateValue.personas.find((item) => item.id === session?.personaId) || stateValue.personas[0] || null;
+}
