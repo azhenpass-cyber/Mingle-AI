@@ -47,7 +47,7 @@
 
 ## 已完成（T32，本会话）
 
-- **T32 标签化出图与用户身份**（已实现，待主 Agent 验收合并）
+- **T32 标签化出图与用户身份**（已完成并合并，commit `1e007a7`；数据与发布已落地，见记录「数据与发布」）
   - 移除 Moss 自然语言出图模式：`IMAGE_PROMPT_MODES` 只保留 tags，`normalizeImagePromptMode()` 恒返回 `'tags'`；`appearanceTags` 统一外观，旧 `appearanceMoss` 仅在 tags 为空时兼容回退且保存不丢；聊天配图/补图提示词只保留英文逗号标签风格；设置页移除“角色外观提示词风格”下拉，保存固定 `imagePromptMode: 'tags'`；T29 的 `minWords`/`maxWords` 字段名保留，语义改为标签数，默认输出哈希按 tags 重新生成 16 组基线。
   - 新增 `settings.userDescription`（聊天最高优先级固定块，角色锁之后、角色卡之前，始终注入；与预设/世界书/角色卡冲突以用户身份为准）与 `settings.userAppearanceTags`（生图 synthetic user 放在角色列表最前，`characters` 含用户并按顺序拼 tags 前缀；可用角色名单含用户）；旧数据无新字段时为空、不注入、不生成 synthetic user。
   - 写入范围：`src/imageAppearance.js`、`src/chatImages.js`、`src/characters.js`、`src/appCore.js`、`src/App.jsx`、`src/settings.jsx`、`src/dialogs.jsx`、`src/library.jsx`、`src/library.js`、`scripts/test-user-identity.mjs`、`scripts/test-*.mjs`、`package.json`、文档。
