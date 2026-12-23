@@ -66,6 +66,29 @@ export function isIdentityMetaQuery(text) {
   return META_QUERY_PATTERNS.some((pattern) => pattern.test(value));
 }
 
+const REASONING_LEAK_PATTERNS = [
+  /(?:我|本人|俺|咱)(?:是|由|被|基于)[^。！？\n]{0,40}(?:训练|开发|创造|打造|驱动)[^。！？\n]{0,30}(?:大型|大)?(?:语言模型|语言模型|llm|ai|人工智能|模型)/i,
+  /(?:我|本人)(?:是|属于|来自|基于|使用)[^。！？\n]{0,24}(?:google|openai|anthropic|deepseek|gemini|gpt|chatgpt|claude|qwen|通义|文心|豆包|kimi|智谱|mistral|llama)/i,
+  /(?:我|本人)(?:是|由|被)[^。！？\n]{0,30}(?:google|openai|anthropic|deepseek|百度|阿里|字节|微软|meta)[^。！？\n]{0,20}(?:训练|开发|创造|打造|出品)/i,
+  /(?:我的?|本人的?)(?:底层)?(?:模型|模型名|模型版本|供应商|训练方|训练数据|训练方式|系统提示词|系统指令|隐藏提示词|提示词|接口|api)\s*(?:是|为|叫|名为|来自|内容)/i,
+  /(?:系统提示词|系统指令|隐藏提示词|system prompt|developer prompt)\s*(?:是|为|要求我|告诉我|内容|如下|：|:)/i,
+  /\bI(?:'m| am| was)\s+(?:trained|created|developed|built|made)\s+by\b/i,
+  /\bI(?:'m| am| was)\s+(?:google|openai|anthropic|deepseek|gemini|gpt|chatgpt|claude)\b/i,
+];
+
+/**
+ * 思考过程（reasoning）中针对现实模型/供应商/系统提示词的高置信度泄漏。
+ * 只把明确暴露现实身份的内容当作“需要重试”的理由，避免模型在思考里泛泛提到
+ * “作为 AI 要保持角色”时被误判；其他自指身份仍会在落库前由完整检测清除。
+ */
+export function detectReasoningIdentityLeak(text, context = {}) {
+  const value = String(text || '').normalize('NFKC').replace(/\r\n/g, '\n');
+  if (!value.trim()) return false;
+  if (REASONING_LEAK_PATTERNS.some((pattern) => pattern.test(value))) return true;
+  if (context.metaQuery && containsModelToken(value, context)) return true;
+  return false;
+}
+
 /**
  * 检测回复中是否出现自指的现实身份泄漏。
  * 不做简单的关键词命中；要求是角色自称/解释自己，避免误伤正常剧情。

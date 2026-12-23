@@ -141,6 +141,22 @@ let activeGeneration = false;
 let allowCloseWhileGenerating = false;
 
 function stateFile() { return path.join(app.getPath('userData'), 'state.json'); }
+
+/** Windows 上目标文件可能被杀毒/同步软件短暂占用，rename 失败时退避重试。 */
+async function renameWithRetry(from, to, attempts = 5) {
+  let lastError;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    try {
+      await fs.rename(from, to);
+      return;
+    } catch (error) {
+      lastError = error;
+      if (!['EPERM', 'EACCES', 'EBUSY'].includes(error?.code) || attempt === attempts - 1) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 40 * (attempt + 1)));
+    }
+  }
+  throw lastError;
+}
 function imagesDir() { return path.join(app.getPath('userData'), 'images'); }
 function avatarsDir() { return path.join(app.getPath('userData'), 'avatars'); }
 function pluginsDir() { return path.join(app.getPath('userData'), 'plugins'); }
@@ -2094,7 +2110,36 @@ function disableWorkflowUpscale(workflow) {
   return workflow;
 }
 
-async function generateImage(provider, input, signal, onProgress) {
+async function cancelComfyQueuedTask(provider, promptId, comfyHeaders) {
+  if (!provider?.baseUrl || !promptId) return;
+  const targetId = String(promptId);
+  const hdrs = comfyHeaders || headers({ ...provider, apiKey: '' });
+  try {
+    const readQueue = () => request(endpoint(provider.baseUrl, provider.queuePath || '/queue'), { headers: hdrs }, 15000);
+    const idOf = (entry) => (Array.isArray(entry) ? String(entry[1] ?? '') : String(entry?.prompt_id ?? entry?.id ?? ''));
+    let queue = await readQueue();
+    let running = Array.isArray(queue?.queue_running) ? queue.queue_running : [];
+    let pending = Array.isArray(queue?.queue_pending) ? queue.queue_pending : [];
+    if (pending.some((entry) => idOf(entry) === targetId)) {
+      await request(endpoint(provider.baseUrl, provider.queuePath || '/queue'), {
+        method: 'POST', headers: hdrs, body: JSON.stringify({ delete: [targetId] }),
+      }, 15000).catch(() => {});
+      // delete 与执行开始可能竞态：删完后复查一次，若目标已开始执行则定向 interrupt。
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      queue = await readQueue().catch(() => null);
+      running = Array.isArray(queue?.queue_running) ? queue.queue_running : running;
+    }
+    if (running.some((entry) => idOf(entry) === targetId)) {
+      await request(endpoint(provider.baseUrl, provider.interruptPath || '/interrupt'), {
+        method: 'POST', headers: hdrs, body: JSON.stringify({ prompt_id: targetId }),
+      }, 15000).catch(() => {});
+    }
+  } catch {
+    // ComfyUI 已结束/不可达时无需影响前端取消状态。
+  }
+}
+
+async function generateImage(provider, input, signal, onProgress, onComfyQueued) {
   const progress = (message) => { if (onProgress) onProgress(message); };
   const kind = provider.kind || 'openai-image';
   if (!provider.baseUrl) throw new Error('请先填写生图接口地址。');
@@ -2140,8 +2185,15 @@ async function generateImage(provider, input, signal, onProgress) {
       workflow[imageNodeId].inputs.image = subfolder ? `${subfolder}/${uploadedName}` : uploadedName;
     }
     progress('正在提交任务到 ComfyUI…');
-    const queued = await request(endpoint(provider.baseUrl, provider.generatePath || '/prompt'), { method: 'POST', headers: comfyHeaders, body: JSON.stringify({ prompt: workflow, client_id: crypto.randomUUID() }), signal });
+    // 注意：/prompt 提交请求不能直接绑定取消 signal。否则取消发生在 ComfyUI 已入队但响应尚未返回时，
+    // fetch 会被中止、拿不到 prompt_id，服务端会残留一个无法定向取消的任务。
+    // 这里等提交响应拿到 prompt_id 后立刻根据 signal.aborted 清理队列任务。
+    const queued = await request(endpoint(provider.baseUrl, provider.generatePath || '/prompt'), {
+      method: 'POST', headers: comfyHeaders, body: JSON.stringify({ prompt: workflow, client_id: crypto.randomUUID() }),
+    }, 60000);
     if (!queued.prompt_id) throw new Error('ComfyUI 没有返回任务 ID。');
+    onComfyQueued?.({ promptId: queued.prompt_id, provider, headers: comfyHeaders });
+    if (signal?.aborted) throw cancelledError();
     const started = Date.now();
     let dots = 0;
     while (Date.now() - started < 600000) {
@@ -2695,7 +2747,7 @@ app.whenReady().then(async () => {
       const content = JSON.stringify(prepared, null, 2);
       const temp = `${stateFile()}.${process.pid}.tmp`;
       await fs.writeFile(temp, content, 'utf8');
-      await fs.rename(temp, stateFile());
+      await renameWithRetry(temp, stateFile());
       // 返回图片 / 头像 id → 文件名映射，渲染进程据此把新资源切到本地文件并释放 base64
       const files = {};
       for (const image of prepared.images || []) {
@@ -2753,14 +2805,23 @@ app.whenReady().then(async () => {
     const sender = event.sender;
     const emit = (payload) => { if (!sender.isDestroyed()) sender.send('image:event', { requestId, ...payload }); };
     try {
-      const result = await generateImage(provider, input, controller.signal, (message) => emit({ type: 'progress', message }));
+      const result = await generateImage(provider, input, controller.signal, (message) => emit({ type: 'progress', message }), (info) => {
+        controller.comfyJob = info;
+        if (controller.signal.aborted) void cancelComfyQueuedTask(info.provider, info.promptId, info.headers);
+      });
       return { ok: true, result };
     } catch (error) {
       if (controller.signal.aborted || error?.cancelled) { emit({ type: 'cancelled' }); return { ok: false, cancelled: true }; }
       return { ok: false, error: error?.message || String(error) };
     } finally { jobs.delete(requestId); }
   });
-  trustedOn('image:cancel', (_event, requestId) => { const controller = jobs.get(requestId); if (controller) controller.abort(); });
+  trustedOn('image:cancel', (_event, requestId) => {
+    const controller = jobs.get(requestId);
+    if (!controller) return;
+    const job = controller.comfyJob;
+    controller.abort();
+    if (job) void cancelComfyQueuedTask(job.provider, job.promptId, job.headers);
+  });
 
   trustedHandle('image:save', async (_event, image, suggestedName) => {
     let bytes = null;

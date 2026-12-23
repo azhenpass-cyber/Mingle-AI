@@ -139,6 +139,10 @@ test('imageModel: 缓存键区分种子/denoise/cacheScope/LoRA，同输入命�
   const hit = findCachedImage(base, [{ ...same, id: 'img1' }]);
   assert.equal(hit.id, 'img1');
   assert.equal(findCachedImage({ ...base, seed: 9 }, [{ ...same, id: 'img1' }]), null);
+  // 工作流 2× 放大后，图片实际宽高记录为输出尺寸，但缓存键应使用请求尺寸匹配。
+  const upscaled = { ...same, id: 'img2', width: 2048, height: 2048, requestWidth: 1024, requestHeight: 1024 };
+  assert.equal(imageCacheKeyOf(upscaled), imageCacheKeyOf(base));
+  assert.equal(findCachedImage(base, [upscaled])?.id, 'img2');
 });
 
 test('imageModel: 任务裁剪保留排队/运行中 + 最近 60 个已完成', () => {

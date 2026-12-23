@@ -8,7 +8,7 @@ const SettingsPage = lazy(() => import('./settings.jsx').then((module) => ({ def
 import { applyRegexRules, buildMemoryInfo, normalizeMemory, normalizeRegexImport, normalizeRegexRule } from './texttools.js';
 import { Markdown, stripMarkdown } from './markdown.jsx';
 import { buildChatMessagesWithMeta, mergePersonas, normalizePersona, toCharacterCardV2, toCharacterCardV3 } from './characters.js';
-import { buildRoleGuardRetryMessage, detectRoleIdentityLeak, isIdentityMetaQuery } from './roleGuard.js';
+import { buildRoleGuardRetryMessage, detectReasoningIdentityLeak, detectRoleIdentityLeak, isIdentityMetaQuery } from './roleGuard.js';
 import { analyzeWorkflow, defaultsFromAnalysis, normalizeWorkflow, workflowSupportsReference } from './workflows.js';
 import { IMAGE_SIZE_PRESETS, QUALITY_PRESETS, SIZE_SNAP_MULTIPLE, normalizeImageLoras, qualityStepsFor, seedForMode, snapImageDimension, validateImageSize } from './imageOptions.js';
 import { applyImagePreset, createImagePresetFromStudio, mergeImagePresets, normalizeImagePreset, presetSummary } from './imagePresets.js';
@@ -53,6 +53,20 @@ import {
 } from './appCore.js';
 
 const DEFAULT_MESSAGE_WINDOW = 120;
+
+/** 读取生成结果 data URL 的实际像素尺寸；工作流内置 2× 放大时元数据必须以实际输出为准。 */
+function measureImageDataUrl(dataUrl) {
+  return new Promise((resolve) => {
+    try {
+      const image = new Image();
+      image.onload = () => resolve({ width: image.naturalWidth || image.width || 0, height: image.naturalHeight || image.height || 0 });
+      image.onerror = () => resolve(null);
+      image.src = dataUrl;
+    } catch {
+      resolve(null);
+    }
+  });
+}
 
 export default function App() {
   const [state, setState] = useState(defaults);
@@ -1099,7 +1113,7 @@ export default function App() {
                 const index = kept.length - 1;
                 return { ...m, streaming: undefined, versions: kept, versionIndex: index, content: kept[index]?.content || '', model: kept[index]?.model || m.model, roleGuardBlocked: true };
               }
-              return { ...m, streaming: undefined, role: 'error', content: '角色身份保护已拦截这条回复，请重新生成。', versions: undefined, versionIndex: undefined, model: undefined, roleGuardBlocked: true };
+              return { ...m, streaming: undefined, role: 'error', content: '角色身份保护已拦截这条回复，请重新生成。', reasoning: '', versions: undefined, versionIndex: undefined, model: undefined, roleGuardBlocked: true };
             }) };
           }),
         }));
@@ -1121,7 +1135,10 @@ export default function App() {
             : `${base}${text}`;
         };
         const rawCandidate = candidateOf(payload.content || '');
-        const rawLeak = detectRoleIdentityLeak(rawCandidate, guardContext);
+        const rawReasoning = typeof payload.reasoning === 'string' ? payload.reasoning : '';
+        const rawContentLeak = detectRoleIdentityLeak(rawCandidate, guardContext);
+        const rawReasoningLeak = detectReasoningIdentityLeak(rawReasoning, guardContext);
+        const rawLeak = rawContentLeak || rawReasoningLeak;
         let appendedContent = '';
         if (!rawLeak) {
           const successEvent = { type: 'generation:success', generationId, chatId: currentChatId, source: 'reply', text: payload.content || '' };
@@ -1131,13 +1148,39 @@ export default function App() {
           appendedContent = payload.content || '';
         }
         const finalCandidate = candidateOf(appendedContent);
-        const finalLeak = rawLeak || detectRoleIdentityLeak(finalCandidate, guardContext);
+        const contentLeak = rawContentLeak || detectRoleIdentityLeak(finalCandidate, guardContext);
+        const reasoningLeak = rawReasoningLeak;
+        const finalLeak = contentLeak || reasoningLeak;
         const roleGuard = active.roleGuard || { meta: false, attempt: 0, maxAttempts: 1, suppressUi: false };
-        if (finalLeak) {
+        if (finalLeak && (contentLeak || reasoningLeak)) {
           if ((roleGuard.attempt || 0) < (roleGuard.maxAttempts ?? 1)) {
             const retryId = id();
             const retryMessages = [...(active.messages || []), { role: 'system', content: buildRoleGuardRetryMessage() }];
             resetGuardMessage(active, activeVersionIndex);
+            // 重试请求才是产生最终回复的请求：同步刷新内存预览与持久化快照。
+            const snapshotKey = `${mid}:${activeVersionIndex}`;
+            const previousPreview = requestPreviewsRef.current.get(snapshotKey);
+            if (previousPreview) {
+              const retryPreview = {
+                ...previousPreview,
+                messages: retryMessages.map((item) => ({ role: item.role || 'user', content: String(item.content ?? '') })),
+                retryAttempt: (roleGuard.attempt || 0) + 1,
+                note: '这是防出戏自动重试后实际发送的请求快照。',
+              };
+              requestPreviewsRef.current.set(snapshotKey, retryPreview);
+              const retrySnapshot = compactRequestSnapshot(retryPreview);
+              setState((old) => ({
+                ...old,
+                sessions: old.sessions.map((s) => (s.id !== sid ? s : {
+                  ...s,
+                  messages: s.messages.map((m) => (m.id !== mid ? m : {
+                    ...m,
+                    requestSnapshot: retrySnapshot,
+                    versions: (m.versions || []).map((v, indexValue) => (indexValue === activeVersionIndex ? { ...v, requestSnapshot: retrySnapshot } : v)),
+                  })),
+                })),
+              }));
+            }
             activeRef.current = {
               ...active,
               requestId: retryId,
@@ -1164,11 +1207,14 @@ export default function App() {
             });
             return;
           }
-          clearActive();
-          blockGuardMessage(active, activeVersionIndex);
-          setToast('回复触发了角色身份保护，已拦截，请重新生成。', 'error');
-          pluginHost.emit('generation:error', { type: 'generation:error', generationId, chatId: currentChatId, source: active.source || 'reply', error: { code: 'role_guard_blocked', message: '角色身份保护已拦截' } });
-          return;
+          if (contentLeak) {
+            clearActive();
+            blockGuardMessage(active, activeVersionIndex);
+            setToast('回复触发了角色身份保护，已拦截，请重新生成。', 'error');
+            pluginHost.emit('generation:error', { type: 'generation:error', generationId, chatId: currentChatId, source: active.source || 'reply', error: { code: 'role_guard_blocked', message: '角色身份保护已拦截' } });
+            return;
+          }
+          // 只有思考过程泄漏而正文安全：不丢弃正文，落库前清除思考过程即可。
         }
         clearActive();
         if (active.appendMode && !appendedContent.trim()) {
@@ -1283,8 +1329,11 @@ export default function App() {
                 return { ...m, role: 'error', content: '服务商返回了空回复。', versions: undefined, versionIndex: undefined, model: undefined, streaming: undefined };
               }
               const index = Math.min(Math.max(0, Number.isFinite(activeVersionIndex) ? activeVersionIndex : (m.versionIndex ?? 0)), Math.max(0, (m.versions?.length || 1) - 1));
-              const oldReasoning = m.versions?.[index]?.reasoning || m.reasoning || '';
-              const incomingReasoning = typeof payload.reasoning === 'string' && payload.reasoning.trim() ? payload.reasoning : '';
+              const rawOldReasoning = m.versions?.[index]?.reasoning || m.reasoning || '';
+              const oldReasoning = rawOldReasoning && !detectRoleIdentityLeak(rawOldReasoning, guardContext) ? rawOldReasoning : '';
+              const rawIncomingReasoning = typeof payload.reasoning === 'string' && payload.reasoning.trim() ? payload.reasoning : '';
+              // 思考过程可能被用户展开查看：任何现实身份自指都不落库。正文安全时只清 reasoning，不丢掉角色回复。
+              const incomingReasoning = rawIncomingReasoning && !detectRoleIdentityLeak(rawIncomingReasoning, guardContext) ? rawIncomingReasoning : '';
               const finalReasoning = active.appendMode ? [oldReasoning, incomingReasoning].filter(Boolean).join('\n') : (incomingReasoning || oldReasoning);
               const finishReason = String(payload.finishReason || '').toLowerCase();
               const filtered = finishReason === 'content_filter';
@@ -1353,6 +1402,11 @@ export default function App() {
       }
       if (payload.type === 'aborted') {
         clearActive();
+        const preSession = stateRef.current.sessions.find((s) => s.id === sid);
+        const preMessage = preSession?.messages.find((m) => m.id === mid);
+        const partialContent = Boolean(String(preMessage?.content || '').trim() || bufferedDelta);
+        const partialReasoning = Boolean(String(preMessage?.reasoning || '').trim() || bufferedReasoning);
+        const keptPartial = partialContent || partialReasoning;
         setState((old) => ({
           ...old,
           sessions: old.sessions.map((s) => {
@@ -1360,25 +1414,31 @@ export default function App() {
             const messages = s.messages.flatMap((m) => {
               if (m.id !== mid) return [m];
               const content = m.content || '';
-              if (content.trim()) return [{ ...m, streaming: undefined, stopped: true, versions: (m.versions || []).map((v, i) => (i === (m.versionIndex ?? 0) ? { ...v, content } : v)) }];
+              const reasoning = m.reasoning || '';
+              if (content.trim() || reasoning.trim()) {
+                const index = Math.min(Math.max(0, m.versionIndex ?? 0), Math.max(0, (m.versions?.length || 1) - 1));
+                return [{
+                  ...m,
+                  streaming: undefined,
+                  stopped: true,
+                  versions: (m.versions || []).map((v, i) => (i === index ? { ...v, content, ...(reasoning ? { reasoning } : {}) } : v)),
+                }];
+              }
               const versions = m.versions || [];
               if (versions.length > 1) {
                 const kept = versions.slice(0, -1);
                 const index = kept.length - 1;
-                return [{ ...m, streaming: undefined, versions: kept, versionIndex: index, content: kept[index]?.content || '', model: kept[index]?.model || m.model }];
+                return [{ ...m, streaming: undefined, versions: kept, versionIndex: index, content: kept[index]?.content || '', reasoning: kept[index]?.reasoning || '', model: kept[index]?.model || m.model }];
               }
               return [];
             });
             return { ...s, messages, updatedAt: stamp() };
           }),
         }));
-        setToast('已停止生成，可点击回复断点处的「从这里继续写」。', 'info');
-        {
-          const preSession = stateRef.current.sessions.find((s) => s.id === sid);
-          const preMessage = preSession?.messages.find((m) => m.id === mid);
-          const partial = Boolean(String(preMessage?.content || '').trim() || bufferedDelta);
-          pluginHost.emit('generation:cancelled', { generationId, chatId: currentChatId, source: 'reply', partial });
-        }
+        setToast(keptPartial
+          ? (partialContent ? '已停止生成，已保留当前内容，可点击「从这里继续写」。' : '已停止生成，已保留当前思考过程；可以重新生成。')
+          : '已停止生成。', 'info');
+        pluginHost.emit('generation:cancelled', { generationId, chatId: currentChatId, source: 'reply', partial: keptPartial });
         return;
       }
       if (payload.type === 'error') {
@@ -1773,7 +1833,7 @@ export default function App() {
     if (!current) return;
     const ok = await confirmDialog({
       title: '清空会话长期记忆',
-      message: `清空当前对话「${current.title || '未命名对话'}」的长期记忆摘要？清空后会从头开始重新总结，早期对话内容本身不会删除。`,
+      message: `清空当前对话「${current.title || '未命名对话'}」的长期记忆摘要和全部「重要事实」？重要事实不会参与自动总结，确认后这两类记忆都会清空；早期对话内容本身不会删除。`,
       confirmLabel: '清空记忆',
       danger: true,
     });
@@ -3227,14 +3287,20 @@ export default function App() {
     if (!task.force && !task.referenceImage) {
       const cached = findCachedImage(cachedTask, st.images);
       if (cached) {
+        const cachedWidth = Number(cached.width) || resolvedWidth;
+        const cachedHeight = Number(cached.height) || resolvedHeight;
+        const cachedRequestWidth = Number(cached.requestWidth) || resolvedWidth;
+        const cachedRequestHeight = Number(cached.requestHeight) || resolvedHeight;
         updateTask(task.id, {
           status: 'done', progress: '已完成（使用缓存）', imageId: cached.id, finishedAt: stamp(), durationMs: 0,
-          width: resolvedWidth, height: resolvedHeight, seed: resolvedSeed, steps: resolvedSteps, cfg: resolvedCfg,
+          width: cachedWidth, height: cachedHeight, requestWidth: cachedRequestWidth, requestHeight: cachedRequestHeight,
+          seed: resolvedSeed, steps: resolvedSteps, cfg: resolvedCfg,
           sampler: resolvedSampler, scheduler: resolvedScheduler, denoise: resolvedDenoise,
           negativePrompt: resolvedNegative, loras: resolvedLoras, upscaleEnabled: resolvedUpscale,
         });
         patchChatBlock(task, {
-          status: 'done', imageId: cached.id, error: undefined, width: resolvedWidth, height: resolvedHeight,
+          status: 'done', imageId: cached.id, error: undefined, width: cachedWidth, height: cachedHeight,
+          requestWidth: cachedRequestWidth, requestHeight: cachedRequestHeight,
           steps: resolvedSteps, cfg: resolvedCfg, sampler: resolvedSampler, scheduler: resolvedScheduler,
           seed: resolvedSeed, denoise: resolvedDenoise, negativePrompt: resolvedNegative, loras: resolvedLoras,
           upscaleEnabled: resolvedUpscale,
@@ -3288,9 +3354,14 @@ export default function App() {
       const durationMs = Math.max(0, Date.now() - startedAtMs);
       const actualSeed = res?.result?.seed !== undefined && res?.result?.seed !== null ? Number(res.result.seed) : resolvedSeed;
       if (res?.ok && res.result?.dataUrl) {
+        const measured = await measureImageDataUrl(res.result.dataUrl);
+        const outputWidth = measured?.width || resolvedWidth;
+        const outputHeight = measured?.height || resolvedHeight;
         const image = {
           id: id(), dataUrl: res.result.dataUrl, title: task.title || '', prompt: resolvedPrompt, negativePrompt: resolvedNegative ?? '',
-          width: resolvedWidth, height: resolvedHeight, providerId: provider.id, providerName: provider.name,
+          width: outputWidth, height: outputHeight,
+          requestWidth: resolvedWidth, requestHeight: resolvedHeight,
+          providerId: provider.id, providerName: provider.name,
           workflowId: workflow?.id || '', workflowName: workflow?.name || '', workflowStamp: task.workflowStamp || workflow?.updatedAt || '',
           model: task.model || provider.model || '', steps: resolvedSteps ?? '', cfg: resolvedCfg ?? '', sampler: resolvedSampler,
           scheduler: resolvedScheduler, seed: actualSeed, denoise: resolvedDenoise ?? '', usedReference,
@@ -3305,14 +3376,15 @@ export default function App() {
           images: [image, ...old.images],
           imageTasks: old.imageTasks.map((item) => (item.id === task.id ? {
             ...item, status: 'done', progress: '已完成', imageId: image.id, finishedAt: stamp(), durationMs,
-            width: resolvedWidth, height: resolvedHeight, usedReference,
+            width: outputWidth, height: outputHeight, requestWidth: resolvedWidth, requestHeight: resolvedHeight, usedReference,
             seed: actualSeed, steps: resolvedSteps, cfg: resolvedCfg, sampler: resolvedSampler, scheduler: resolvedScheduler,
             denoise: resolvedDenoise, negativePrompt: resolvedNegative, loras: resolvedLoras, referenceImage: '',
           } : item)),
           settings: { ...old.settings, lastImageSeed: actualSeed },
         }));
         patchChatBlock(task, {
-          status: 'done', imageId: image.id, error: undefined, width: resolvedWidth, height: resolvedHeight,
+          status: 'done', imageId: image.id, error: undefined, width: outputWidth, height: outputHeight,
+          requestWidth: resolvedWidth, requestHeight: resolvedHeight,
           steps: resolvedSteps, cfg: resolvedCfg, sampler: resolvedSampler, scheduler: resolvedScheduler,
           seed: actualSeed, denoise: resolvedDenoise, negativePrompt: resolvedNegative, loras: resolvedLoras,
           qualityMode: task.qualityMode || '', presetId: task.presetId || '', presetName: task.presetName || '',
@@ -3810,8 +3882,10 @@ export default function App() {
     const tasks = [];
     let lastSeed = Number.isFinite(Number(baseSeed)) ? Number(baseSeed) : 0;
     for (let i = 0; i < count; i += 1) {
-      const seed = params.seedMode === 'fixed' || params.seedMode === 'last'
-        ? seedForMode('fixed', baseSeed, baseSeed)
+      // 固定 seed 批量生成时自动递增后续 seed，避免一次提交多个完全相同的任务；
+      // 单张仍严格使用用户指定的 seed，保证可复现。
+      const seed = (params.seedMode === 'fixed' || params.seedMode === 'last')
+        ? seedForMode('fixed', Number.isFinite(Number(baseSeed)) ? Number(baseSeed) + i : baseSeed, baseSeed)
         : seedForMode('random', null, lastSeed);
       lastSeed = seed;
       tasks.push(buildImageTaskRecord({
@@ -3826,11 +3900,30 @@ export default function App() {
         force: Boolean(force), progress: force ? '排队中（重画）' : (count > 1 ? `排队中（${i + 1}/${count}）` : '排队中'),
       }));
     }
+    const activeKeys = new Set((st.imageTasks || [])
+      .filter((task) => task && (task.status === 'queued' || task.status === 'running'))
+      .map(imageCacheKeyOf)
+      .filter(Boolean));
+    const uniqueTasks = [];
+    let skippedDuplicates = 0;
+    for (const task of tasks) {
+      const key = imageCacheKeyOf(task);
+      if (key && activeKeys.has(key)) {
+        skippedDuplicates += 1;
+        continue;
+      }
+      if (key) activeKeys.add(key);
+      uniqueTasks.push(task);
+    }
+    if (!uniqueTasks.length) {
+      setToast('相同参数的任务已在队列中，本次未重复提交。', 'info');
+      return;
+    }
     const recentPrompts = [p, ...(st.settings.recentPrompts || []).filter((item) => item !== p)].slice(0, 10);
     const lastUsed = workflow ? { ...params, steps, cfg, sampler, scheduler, negativePrompt, updatedAt: stamp() } : null;
     setState((old) => ({
       ...old,
-      imageTasks: trimImageTasks([...old.imageTasks, ...tasks]),
+      imageTasks: trimImageTasks([...old.imageTasks, ...uniqueTasks]),
       settings: {
         ...old.settings,
         lastImageSeed: lastSeed,
@@ -3840,7 +3933,9 @@ export default function App() {
       },
     }));
     if (workflow) setStudioPresetId(studioPresetId);
-    setToast(force ? '已加入重画队列（忽略缓存）。' : `已加入生成队列${count > 1 ? `（${count} 张）` : ''}。`, 'info');
+    setToast(force
+      ? '已加入重画队列（忽略缓存）。'
+      : `已加入生成队列${uniqueTasks.length > 1 ? `（${uniqueTasks.length} 张）` : ''}${skippedDuplicates ? `，跳过 ${skippedDuplicates} 个重复任务` : ''}。`, 'info');
   }
 
   function cancelTask(task) {
@@ -3973,7 +4068,8 @@ export default function App() {
     const task = buildImageTaskRecord({
       title: image.title || image.prompt.slice(0, 40), prompt: image.prompt,
       negativePrompt: image.negativePrompt ?? workflow?.defaults?.negativePrompt ?? '',
-      width: image.width || workflow?.defaults?.width || 1024, height: image.height || workflow?.defaults?.height || 1024,
+      width: image.requestWidth || image.width || workflow?.defaults?.width || 1024,
+      height: image.requestHeight || image.height || workflow?.defaults?.height || 1024,
       provider, workflow, model: image.model || provider.model,
       loras: Array.isArray(image.loras) ? image.loras : activeWorkflowLoras(workflow),
       steps: image.steps !== null && image.steps !== undefined && image.steps !== '' ? image.steps : (workflow?.defaults?.steps ?? null),
@@ -4289,8 +4385,9 @@ export default function App() {
     const nextPrompt = String(overrides?.prompt ?? block.prompt ?? '').trim();
     if (!nextPrompt) { setToast('提示词不能为空。', 'warning'); return; }
     const nextTitle = String(overrides?.title ?? block.title ?? '生成的图片').trim() || '生成的图片';
-    const rawWidth = Number(overrides?.width) || Number(block.width) || fallbackWidth || 1024;
-    const rawHeight = Number(overrides?.height) || Number(block.height) || fallbackHeight || 1024;
+    // 重试/重画沿用“请求尺寸”而不是超分后的输出尺寸，避免 2× 工作流越重试越大。
+    const rawWidth = Number(overrides?.width) || Number(block.requestWidth) || Number(block.width) || fallbackWidth || 1024;
+    const rawHeight = Number(overrides?.height) || Number(block.requestHeight) || Number(block.height) || fallbackHeight || 1024;
     const [width, height] = normalizeImageSizeForProvider(provider, `${rawWidth}x${rawHeight}`).split('x').map(Number);
     const taskId = id();
     const versionIndex = message.versionIndex ?? 0;
@@ -4976,7 +5073,7 @@ export default function App() {
             <div className="memory-actions">
               <button type="button" className="save-button" disabled={memoryBusyId === current?.id} onClick={() => current && summarizeMemory(current.id, { manual: true })}><Sparkles size={14} />AI 总结</button>
               <button type="button" className="test-button" onClick={saveMemoryDraft}><Save size={14} />保存修改</button>
-              <button type="button" className="test-button danger" title="清空当前会话的长期记忆摘要" onClick={clearSessionMemory}><Trash2 size={14} />清空记忆</button>
+              <button type="button" className="test-button danger" title="清空当前会话的长期记忆摘要与重要事实" onClick={clearSessionMemory}><Trash2 size={14} />清空记忆</button>
             </div>
             <p className="memory-tip">重要事实固定保留并优先注入；摘要作为「长期记忆 · 前情提要」拼进系统提示词；只发送最近 {memoryStats?.shortCount || 50} 条原文对话，更早的内容由摘要提供。全部注入内容还受「上下文预算」与记忆预算设置约束。</p>
           </div>

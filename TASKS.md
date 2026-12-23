@@ -104,6 +104,7 @@ T1–T5 已由其他对话的智能体完成并报告，主 Agent 已验收、�
 - **T22. 提示词插槽 + Author's Note / Post-History + 预设角色条目（已完成，本会话）**：已实现预设条目角色/位置、ST 导入保留 user/assistant 与 jailbreak 映射、角色卡 Post-History 独立槽位；记录见 `改动记录/2026-12-23 T22-T25-提示词槽位与预算及结构化记忆.md`。
 - **T23. 全提示词上下文预算（已完成，本会话）**：新增 `src/promptBudget.js`、上下文预算设置、请求预览统计与历史裁剪；只裁历史、保护固定块/最新消息/平台锁。记录同上。
 - **T25. 结构化长期记忆（已完成，本会话）**：会话重要事实、全局记忆重要/分类、记忆注入预算；确定性注入，尚未实现向量检索。记录同上。
+- **QA 双智能体测试与全量修复（已完成，本会话）**：修复思考过程 OOC、仅思考停止、清空记忆文案、超预算可见提示、重试快照、ComfyUI 取消/竞态、2× 放大元数据、固定 seed 批量重复、state.json EPERM 重试；实现记录见 `改动记录/2026-12-23 QA测试与全量修复.md`。
 - **T27. 多角色群聊与发言控制（后续低优先，暂不执行）**：群成员轮换、点名、排除上轮发言者、轮次/费用上限、停止；保留每角色及平台级身份锁。当前仅登记。
 - **T28. Provider 体验（后续低优先，暂不执行）**：provider 能力标志、多 Key 轮换/冷却、命名连接配置；密钥继续使用现有加密存储，不引入云同步。当前仅登记。
 
@@ -128,7 +129,7 @@ T1–T5 已由其他对话的智能体完成并报告，主 Agent 已验收、�
 
 ## 当前基线（供领取任务时参考）
 
-- `npm test`：181 项（18 个测试脚本：chat-images 11、models 14、image-prompt 17、import-compat 6、app-core 15、session-model 9、chat-meta 10、image-presets 10、texttools 9、provider-url 5、workflows-extra 12、security 14、role-guard 7、content-pack 13、worldinfo-extra 16、prompt-slots 5、prompt-budget 6、structured-memory 3）
+- `npm test`：182 项（18 个测试脚本：chat-images 11、models 14、image-prompt 17、import-compat 6、app-core 15、session-model 9、chat-meta 10、image-presets 10、texttools 9、provider-url 5、workflows-extra 12、security 14、role-guard 8、content-pack 13、worldinfo-extra 16、prompt-slots 5、prompt-budget 6、structured-memory 3）
 - `npm run test:workflows`：1 项
 - `npm run build`：通过
 - 便携包：`release-package/Mingle AI-0.1.0-win.zip`（本地构建，不入库）

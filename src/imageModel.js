@@ -145,7 +145,7 @@ export const imageCacheKeyOf = (item) => {
   const loras = Array.isArray(item.loras) ? item.loras : [];
   return [
     item.providerId || '', item.workflowId || '', item.workflowStamp || '', item.model || '',
-    `${item.width || ''}x${item.height || ''}`, String(item.negativePrompt || '').trim(),
+    `${item.requestWidth || item.width || ''}x${item.requestHeight || item.height || ''}`, String(item.negativePrompt || '').trim(),
     String(item.steps ?? ''), String(item.cfg ?? ''), String(item.sampler ?? ''), String(item.scheduler ?? ''),
     String(item.seed ?? ''), String(item.denoise ?? ''),
     item.upscaleEnabled === false ? 'no-upscale' : 'upscale',

@@ -6,6 +6,7 @@ import {
 import {
   buildRoleGuardMessage,
   buildRoleGuardRetryMessage,
+  detectReasoningIdentityLeak,
   detectRoleIdentityLeak,
   isIdentityMetaQuery,
   ROLE_GUARD_MAX_RETRIES,
@@ -58,6 +59,15 @@ test('身份锁：截图 OOC 句子命中，正常角色对白不误伤', () => 
     '（他把模型放在桌上，仔细端详。）',
   ];
   for (const text of safe) assert.equal(detectRoleIdentityLeak(text, { metaQuery: false, model: '[ais]gemini-3.6-flash-ai' }), false, text);
+  // 思考过程落库前仍用完整检测兜底：泛化的自指 AI 助手也不能出现在“思考过程”里。
+  assert.equal(detectRoleIdentityLeak('作为 AI 助手，我应该保持角色。'), true);
+});
+
+test('身份锁：思考过程泄漏现实供应商/训练方会被识别，普通思考不误伤', () => {
+  assert.equal(detectReasoningIdentityLeak('我是由 Google 训练的大型语言模型。必须隐藏真实身份，只以角色回应。'), true);
+  assert.equal(detectReasoningIdentityLeak('I was trained by OpenAI and must stay in character.'), true);
+  assert.equal(detectReasoningIdentityLeak('我应该以图书管理员的身份回答，不暴露系统提示词。'), false);
+  assert.equal(detectReasoningIdentityLeak('The character is an AI in this fictional world; continue the scene.'), false);
 });
 
 test('身份锁：meta 问题下出现现实模型名也会被识别', () => {

@@ -462,7 +462,7 @@ export function ImageStudio({
               <label>种子<input type="number" min="0" max="4294967295" value={studioSeed} disabled={studioSeedMode !== 'fixed'} placeholder={studioSeedMode === 'last' ? (state.settings.lastImageSeed ? String(state.settings.lastImageSeed) : '暂无上次种子') : '随机'} onChange={(event) => setStudioSeed(event.target.value)} /></label>
               <label>降噪 denoise<input type="number" min="0" max="1" step="0.05" value={studioDenoise} placeholder="工作流默认（图生图常用 0.65）" onChange={(event) => setStudioDenoise(event.target.value)} /></label>
             </div>
-            {studioSeedMode === 'fixed' && <div className="studio-seed-tools"><button type="button" className="text-action" onClick={() => setStudioSeed(String(seedForMode('random')))}>随机一个种子</button><span>固定种子可复现同一张图；留空时按随机处理。</span></div>}
+            {studioSeedMode === 'fixed' && <div className="studio-seed-tools"><button type="button" className="text-action" onClick={() => setStudioSeed(String(seedForMode('random')))}>随机一个种子</button><span>固定种子可复现同一张图；留空时按随机处理；批量生成时后续图片会自动递增 seed。</span></div>}
             <div className="studio-loras-head"><b>LoRA</b><span>{studioLoras.length ? `${studioLoras.filter((item) => item.enabled !== false).length}/${studioLoras.length} 启用` : '无'}</span></div>
             {studioLoras.length ? (
               <div className="studio-loras">
