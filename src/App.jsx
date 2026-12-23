@@ -7,7 +7,7 @@ const LibraryCenter = lazy(() => import('./library.jsx').then((module) => ({ def
 const SettingsPage = lazy(() => import('./settings.jsx').then((module) => ({ default: module.SettingsPage })));
 import { applyRegexRules, buildMemoryInfo, normalizeMemory, normalizeRegexImport, normalizeRegexRule } from './texttools.js';
 import { Markdown, stripMarkdown } from './markdown.jsx';
-import { buildChatMessages, mergePersonas, normalizePersona, toCharacterCardV2, toCharacterCardV3 } from './characters.js';
+import { buildChatMessagesWithMeta, mergePersonas, normalizePersona, toCharacterCardV2, toCharacterCardV3 } from './characters.js';
 import { buildRoleGuardRetryMessage, detectRoleIdentityLeak, isIdentityMetaQuery } from './roleGuard.js';
 import { analyzeWorkflow, defaultsFromAnalysis, normalizeWorkflow, workflowSupportsReference } from './workflows.js';
 import { IMAGE_SIZE_PRESETS, QUALITY_PRESETS, SIZE_SNAP_MULTIPLE, normalizeImageLoras, qualityStepsFor, seedForMode, snapImageDimension, validateImageSize } from './imageOptions.js';
@@ -140,6 +140,7 @@ export default function App() {
   const [feedbackIncludeScreenshot, setFeedbackIncludeScreenshot] = useState(false);
   const [feedbackExporting, setFeedbackExporting] = useState(false);
   const [memoryDraft, setMemoryDraft] = useState('');
+  const [memoryFactsDraft, setMemoryFactsDraft] = useState('');
   const [memoryError, setMemoryError] = useState('');
   const [sessionMenu, setSessionMenu] = useState(null);
   const [plugins, setPlugins] = useState([]);
@@ -349,6 +350,8 @@ export default function App() {
       next.settings.worldbookScanDepth = Math.min(50, Math.max(1, Math.round(Number(next.settings.worldbookScanDepth) || 6)));
       next.settings.worldbookRecursive = next.settings.worldbookRecursive === true;
       next.settings.worldbookTokenBudget = Math.max(0, Math.round(Number(next.settings.worldbookTokenBudget) || 0));
+      next.settings.contextTokenBudget = Math.min(2000000, Math.max(0, Math.round(Number(next.settings.contextTokenBudget) || 0)));
+      next.settings.memoryTokenBudget = Math.min(2000000, Math.max(0, Math.round(Number(next.settings.memoryTokenBudget) || 0)));
       next.imagePresets = mergeImagePresets(saved.imagePresets);
       // 默认 9:16 画布切换为 768×1360；旧版默认 1024×1792 自动迁移一次
       if (!String(next.settings.defaultImageSize || '').trim() || String(next.settings.defaultImageSize) === '1024x1792') {
@@ -557,8 +560,9 @@ export default function App() {
 
   useEffect(() => {
     setMemoryDraft(current?.memory?.summary || '');
+    setMemoryFactsDraft((current?.memory?.facts || []).map((fact) => fact.text || '').filter(Boolean).join('\n'));
     setMemoryError('');
-  }, [current?.id, current?.memory?.summary]);
+  }, [current?.id, current?.memory?.summary, current?.memory?.facts]);
 
   useEffect(() => {
     try { window.speechSynthesis?.cancel(); } catch { /* ignore */ }
@@ -1755,7 +1759,13 @@ export default function App() {
   function saveMemoryDraft() {
     if (!current) return;
     const summary = memoryDraft.trim();
-    setState((old) => ({ ...old, sessions: old.sessions.map((item) => (item.id !== current.id ? item : { ...item, memory: { ...(item.memory || {}), summary, enabled: item.memory?.enabled !== false } })) }));
+    const existingFacts = Array.isArray(current.memory?.facts) ? current.memory.facts : [];
+    const facts = memoryFactsDraft
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((text, index) => ({ id: existingFacts[index]?.id || id(), text, enabled: true }));
+    setState((old) => ({ ...old, sessions: old.sessions.map((item) => (item.id !== current.id ? item : { ...item, memory: { ...(item.memory || {}), summary, facts, enabled: item.memory?.enabled !== false } })) }));
     setToast('记忆已保存。');
   }
 
@@ -1773,11 +1783,12 @@ export default function App() {
       sessions: old.sessions.map((item) => (
         item.id !== current.id ? item : {
           ...item,
-          memory: { ...(item.memory || {}), summary: '', summarizedUntilId: '', summarizedAt: '', enabled: item.memory?.enabled !== false },
+          memory: { ...(item.memory || {}), summary: '', facts: [], summarizedUntilId: '', summarizedAt: '', enabled: item.memory?.enabled !== false },
         }
       )),
     }));
     setMemoryDraft('');
+    setMemoryFactsDraft('');
     setToast('当前会话的长期记忆已清空。', 'info');
   }
   function toggleSessionMemory() {
@@ -2057,7 +2068,7 @@ export default function App() {
       },
     );
     const worldInfo = worldbookDetail.text;
-    const memories = buildMemoryInfo(stNow.memories);
+    const memories = buildMemoryInfo(stNow.memories, { tokenBudget: Number(stNow.settings.memoryTokenBudget) || 0 });
     const imageProvider = resolveImageProvider(stNow);
     const imageWorkflow = imageProvider?.kind === 'comfyui'
       ? (stNow.workflows.find((item) => item.id === stNow.settings.activeWorkflowId) || null)
@@ -2078,12 +2089,21 @@ export default function App() {
     const longMemory = stNow.settings.memoryEnabled !== false && sessionNow?.memory?.enabled !== false
       ? String(sessionNow?.memory?.summary || '').trim()
       : '';
-    const messages = buildChatMessages(personaObj, recentHistory, { preset, worldInfo, memories, longMemory, userName: stNow.settings.userName || '你', ...(imageGen ? { imageGen } : {}) });
     const options = {
       model: sessionNow?.model || provider.model,
       temperature: sessionNow?.temperature ?? preset?.temperature ?? stNow.settings.temperature,
       maxTokens: sessionNow?.maxTokens ?? preset?.maxTokens ?? stNow.settings.maxTokens,
     };
+    const memoryFacts = stNow.settings.memoryEnabled !== false && sessionNow?.memory?.enabled !== false
+      ? (sessionNow?.memory?.facts || []).filter((fact) => fact && fact.enabled !== false && String(fact.text || '').trim()).map((fact) => String(fact.text).trim())
+      : [];
+    const { messages, budget: promptBudget } = buildChatMessagesWithMeta(personaObj, recentHistory, {
+      preset, worldInfo, memories, longMemory, memoryFacts,
+      userName: stNow.settings.userName || '你',
+      contextTokenBudget: Number(stNow.settings.contextTokenBudget) || 0,
+      maxOutputTokens: Number(options.maxTokens) || 0,
+      ...(imageGen ? { imageGen } : {}),
+    });
     const lastUserText = lastUserIndex >= 0 ? String(effectiveHistory[lastUserIndex]?.content || '') : '';
     const roleGuardMeta = isIdentityMetaQuery(lastUserText);
     if (activeRef.current?.requestId === requestId) {
@@ -2151,6 +2171,7 @@ export default function App() {
         imageWorkflowName: imageWorkflow?.name || '',
         historyCount: history.length,
         recentCount: recentHistory.length,
+        promptBudget,
         pluginPreparedText: preparedText !== originalText ? preparedText : '',
         messages: messages.map((item) => ({ role: item.role || 'user', content: String(item.content ?? '') })),
       };
@@ -4946,7 +4967,10 @@ export default function App() {
             <p className="memory-hint">{Number(state.settings.memoryInterval) > 0 ? `自动总结：每新增 ${state.settings.memoryInterval} 条可总结消息时自动调用 AI 总结。` : '自动总结已关闭（间隔为 0），只能手动总结。'}{current?.memory?.summarizedAt ? ` 上次总结：${timeLabel(current.memory.summarizedAt)}` : ''}</p>
             {memoryBusyId === current?.id && <div className="memory-busy"><LoaderCircle className="spin" size={14} />正在调用 AI 总结记忆…</div>}
             {memoryError && <div className="form-error">{memoryError}</div>}
-            <label className="memory-field">长期记忆内容（可手动修改）
+            <label className="memory-field">重要事实（固定保留，每行一条，不参与滚动摘要覆盖）
+              <textarea rows={4} value={memoryFactsDraft} onChange={(event) => setMemoryFactsDraft(event.target.value)} placeholder="例如：角色关系中已经公开的秘密；某件重要物品当前在谁手里；不能忘记的时间线事实……" />
+            </label>
+            <label className="memory-field">最近摘要（可手动修改；AI 总结会更新这里）
               <textarea rows={10} value={memoryDraft} onChange={(event) => setMemoryDraft(event.target.value)} placeholder="还没有长期记忆。点击下方「AI 总结」把早期对话整理成前情提要，或直接手动填写……" />
             </label>
             <div className="memory-actions">
@@ -4954,7 +4978,7 @@ export default function App() {
               <button type="button" className="test-button" onClick={saveMemoryDraft}><Save size={14} />保存修改</button>
               <button type="button" className="test-button danger" title="清空当前会话的长期记忆摘要" onClick={clearSessionMemory}><Trash2 size={14} />清空记忆</button>
             </div>
-            <p className="memory-tip">总结后的记忆会作为「长期记忆 · 前情提要」拼进系统提示词；只发送最近 {memoryStats?.shortCount || 50} 条原文对话，更早的内容由这里的摘要提供。</p>
+            <p className="memory-tip">重要事实固定保留并优先注入；摘要作为「长期记忆 · 前情提要」拼进系统提示词；只发送最近 {memoryStats?.shortCount || 50} 条原文对话，更早的内容由摘要提供。全部注入内容还受「上下文预算」与记忆预算设置约束。</p>
           </div>
           <footer className="memory-drawer-foot">
             <button type="button" className="text-action" onClick={() => { setMemoryOpen(false); openSettings('memory'); }}>记忆设置（短记忆长度 / 间隔 / 长记忆 API）→</button>

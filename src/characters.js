@@ -1,5 +1,6 @@
 import { buildImageInstruction } from './chatImages.js';
 import { buildRoleGuardMessage } from './roleGuard.js';
+import { trimChatHistoryToBudget } from './promptBudget.js';
 
 export const CHARACTER_CATEGORIES = ['通用', '创意', '效率', '学习', '生活'];
 
@@ -75,6 +76,7 @@ export function normalizePersona(raw) {
     description: String(p.description || ''),
     personality: Array.isArray(p.personality) ? p.personality.map((item) => String(item).trim()).filter(Boolean) : [],
     systemPrompt: String(p.systemPrompt || ''),
+    postHistoryInstructions: String(p.postHistoryInstructions || p.post_history_instructions || '').trim(),
     greetings,
     exampleMessages: examples,
     voice: { providerId: String(p.voice?.providerId || ''), voiceId: String(p.voice?.voiceId || '') },
@@ -95,6 +97,7 @@ export function createPersona(overrides = {}) {
     color: CHARACTER_COLORS[Math.floor(Math.random() * CHARACTER_COLORS.length)],
     category: '通用',
     systemPrompt: '',
+    postHistoryInstructions: '',
     greetings: [],
     exampleMessages: [],
     voice: { providerId: '', voiceId: '' },
@@ -132,8 +135,8 @@ export function resolveMacros(text, personaName, userName) {
 }
 
 /** 组装发送给模型的 messages：预设/角色/世界书/记忆提示词 + 示例对话 + 实际历史。 */
-export function buildChatMessages(persona, history, extras = {}) {
-  const { preset, worldInfo, memories, longMemory, imageGen, userName } = extras;
+export function buildChatMessagesWithMeta(persona, history, extras = {}) {
+  const { preset, worldInfo, memories, longMemory, memoryFacts, imageGen, userName, contextTokenBudget = 0, maxOutputTokens = 0 } = extras;
   const charName = persona?.name || '角色';
   const nameOfUser = userName || '你';
   const systemParts = [];
@@ -147,8 +150,21 @@ export function buildChatMessages(persona, history, extras = {}) {
   ].join('\n'));
   // 角色卡放预设之前：当前身份优先，预设只提供文风与创作规则
   if (persona?.systemPrompt) systemParts.push(resolveMacros(persona.systemPrompt, charName, nameOfUser));
-  if (preset?.systemPrompt) systemParts.push(resolveMacros(preset.systemPrompt, charName, nameOfUser));
+  const presetEntries = Array.isArray(preset?.entries)
+    ? preset.entries.filter((entry) => entry && entry.enabled !== false && String(entry.content || '').trim())
+    : [];
+  const presetSystemText = presetEntries.length
+    ? presetEntries
+        .filter((entry) => (entry.role || 'system') === 'system' && (entry.position || 'system') === 'system')
+        .map((entry) => String(entry.content).trim())
+        .join('\n\n')
+    : String(preset?.systemPrompt || '');
+  if (presetSystemText) systemParts.push(resolveMacros(presetSystemText, charName, nameOfUser));
   if (worldInfo) systemParts.push(`以下是当前对话涉及的世界观设定，请在回答时遵守：\n${worldInfo}`);
+  const factLines = (Array.isArray(memoryFacts) ? memoryFacts : [])
+    .map((item) => String(item ?? '').trim())
+    .filter(Boolean);
+  if (factLines.length) systemParts.push(`【重要事实（固定保留）】\n${factLines.map((item) => `- ${item}`).join('\n')}`);
   if (longMemory) systemParts.push(`以下是更早之前对话的长期记忆（前情提要），请在回答时保持连贯，不要与它矛盾：\n${longMemory}`);
   if (memories) systemParts.push(`以下是我记住的长期信息，请在回答时自然参考：\n${memories}`);
   if (imageGen) systemParts.push(buildImageInstruction(
@@ -157,21 +173,56 @@ export function buildChatMessages(persona, history, extras = {}) {
   ));
   // 系统提示词末尾再提醒一次当前身份与选项处理（长世界书容易稀释前面的规则）
   systemParts.push(`【本轮最高优先级提醒】当前身份：「${charName}」。严格保持角色、设定与上一轮选项；不要出戏，不要把用户的数字回复当成测试；用户发数字/数字串时按选项编号直接演绎，按当前角色与设定推进剧情。`);
-  const messages = systemParts.length ? [{ role: 'system', content: systemParts.join('\n\n') }] : [];
+  const fixedMessages = systemParts.length ? [{ role: 'system', content: systemParts.join('\n\n') }] : [];
   for (const example of persona?.exampleMessages || []) {
-    messages.push({ role: example.role, content: resolveMacros(example.content, charName, nameOfUser) });
+    fixedMessages.push({ role: example.role, content: resolveMacros(example.content, charName, nameOfUser) });
   }
+  // 预设的 user/assistant 条目作为 few-shot 示例，保留 SillyTavern 预设中的对话示例。
+  for (const entry of presetEntries) {
+    const role = entry.role === 'assistant' ? 'assistant' : entry.role === 'user' ? 'user' : '';
+    if (!role) continue;
+    fixedMessages.push({ role, content: resolveMacros(String(entry.content).trim(), charName, nameOfUser) });
+  }
+  // 作者注：放在示例之后、历史之前；默认 system，也可按条目角色发送。
+  for (const entry of presetEntries) {
+    if ((entry.position || 'system') !== 'authorNote') continue;
+    const role = ['system', 'user', 'assistant'].includes(entry.role) ? entry.role : 'system';
+    fixedMessages.push({ role, content: resolveMacros(String(entry.content).trim(), charName, nameOfUser) });
+  }
+  const historyMessages = [];
   for (const item of history) {
     if (item.role !== 'user' && item.role !== 'assistant') continue;
     let text = item.content;
     if (item.role === 'user' && Array.isArray(item.attachments) && item.attachments.length) {
       text += '\n\n' + item.attachments.map((file) => `【附件：${file.name}】\n${file.content}`).join('\n\n');
     }
-    messages.push({ role: item.role, content: text });
+    historyMessages.push({ role: item.role, content: text });
+  }
+  const tailMessages = [];
+  // Post-History 插槽：预设的 Post-History 条目与角色卡 post_history_instructions 放在历史之后。
+  for (const entry of presetEntries) {
+    if ((entry.position || 'system') !== 'postHistory') continue;
+    const role = ['system', 'user', 'assistant'].includes(entry.role) ? entry.role : 'system';
+    tailMessages.push({ role, content: resolveMacros(String(entry.content).trim(), charName, nameOfUser) });
+  }
+  if (persona?.postHistoryInstructions) {
+    tailMessages.push({ role: 'system', content: resolveMacros(persona.postHistoryInstructions, charName, nameOfUser) });
   }
   // 应用级身份锁放在所有可编辑内容与历史之后；不写入角色卡/预设，每次请求重新生成。
-  messages.push({ role: 'system', content: buildRoleGuardMessage() });
-  return messages;
+  tailMessages.push({ role: 'system', content: buildRoleGuardMessage() });
+  const budgetResult = trimChatHistoryToBudget({
+    fixedMessages,
+    historyMessages,
+    tailMessages,
+    contextTokenBudget,
+    maxOutputTokens,
+  });
+  const { messages: finalMessages, ...budget } = budgetResult;
+  return { messages: finalMessages, budget };
+}
+
+export function buildChatMessages(persona, history, extras = {}) {
+  return buildChatMessagesWithMeta(persona, history, extras).messages;
 }
 
 /** 导出用的角色卡 JSON（去掉内部字段，保留可迁移数据）。 */
@@ -187,6 +238,7 @@ export function toCharacterCard(persona) {
     description: p.description,
     personality: p.personality,
     systemPrompt: p.systemPrompt,
+    postHistoryInstructions: p.postHistoryInstructions || '',
     greetings: p.greetings,
     exampleMessages: p.exampleMessages,
     voice: p.voice,
@@ -261,7 +313,7 @@ function buildCardV2Data(persona, includeImages) {
     mes_example: mesExample,
     creator_notes: '',
     system_prompt: String(p.systemPrompt || ''),
-    post_history_instructions: '',
+    post_history_instructions: String(p.postHistoryInstructions || ''),
     alternate_greetings: greetings.slice(1),
     character_book: null,
     tags: personality,

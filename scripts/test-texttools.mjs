@@ -227,11 +227,13 @@ test('texttools: normalizeMemory 归一化长期记忆条目', () => {
       name: '未命名记忆',
       content: '',
       enabled: true,
+      pinned: false,
+      category: '',
     });
   }
 
-  const memory = normalizeMemory({ id: 'm1', name: ' 设定 ', content: ' 内容 ', enabled: false });
-  assert.deepEqual(memory, { id: 'm1', name: '设定', content: ' 内容 ', enabled: false });
+  const memory = normalizeMemory({ id: 'm1', name: ' 设定 ', content: ' 内容 ', enabled: false, pinned: true, category: ' 世界观 ' });
+  assert.deepEqual(memory, { id: 'm1', name: '设定', content: ' 内容 ', enabled: false, pinned: true, category: '世界观' });
 
   assert.equal(normalizeMemory({ id: 5 }).id.length > 0, true);
   assert.equal(normalizeMemory({ name: '   ' }).name, '未命名记忆');
@@ -264,6 +266,20 @@ test('texttools: buildMemoryInfo 过滤禁用/空内容并按格式拼接', () =
   );
   assert.equal(buildMemoryInfo([{ name: '关闭', content: 'X', enabled: false }]), '');
   assert.equal(buildMemoryInfo([{ name: '  ', content: '  ' }]), '');
+});
+
+test('texttools: 结构化记忆标签、重要记忆优先与预算', () => {
+  const memories = [
+    { name: '普通', content: 'NORMAL'.repeat(30), enabled: true },
+    { name: '关系', content: 'PINNED', enabled: true, pinned: true, category: '人物' },
+    { name: '另一条', content: 'OTHER'.repeat(30), enabled: true },
+  ];
+  const all = buildMemoryInfo(memories);
+  assert.equal(all.startsWith('【重要｜人物｜关系】\nPINNED'), true);
+  assert.equal(all.indexOf('PINNED') < all.indexOf('NORMAL'), true);
+  const limited = buildMemoryInfo(memories, { tokenBudget: 30 });
+  assert.equal(limited.includes('PINNED'), true);
+  assert.equal(limited.includes('NORMAL'), false);
 });
 
 test('texttools: 导入正则后可直接用于显示替换', () => {

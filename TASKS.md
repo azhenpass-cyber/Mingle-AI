@@ -101,9 +101,9 @@ T1–T5 已由其他对话的智能体完成并报告，主 Agent 已验收、�
 - **T11. 安全加固第一批**（第一批已完成，见 `改动记录/2026-12-23 T11-a安全加固第一批.md`）：已做最小 CSP、导航拦截、IPC sender 校验、ZIP 解压上限、移除 `plugin:install-file`、安全测试 14 项；剩余插件隔离/密钥降敏、完整 CSP 折中、代码签名、发布 SHA-256/`--publish never`、权限知情提示、`image:save` 主进程 fetch 收紧。
 - **T12. 主题可读性修复**（已完成，见“已完成（第二批）”）：M1–M3 已修；M4/M5 仍需实际渲染验证。
 - **T21. 防出戏 / 全局角色身份锁定（已完成，本会话验收）**：应用级身份保密规则 + 元问题请求保护 + OOC 输出检测/重试；跨角色卡/预设/世界书切换生效，不改角色卡/预设数据。实现见 `改动记录/2026-12-23 T21-防出戏实施记录.md`；测试见 `scripts/test-role-guard.mjs`，已接入 `npm test`。其他智能体不要重复领取或覆盖 `App.jsx`/`characters.js` 中相关逻辑。
-- **T22. 提示词插槽 + Author's Note / Post-History + 预设角色条目（排队，依赖 T21）**：为提示词增加稳定插槽、作者注/历史后注入、保留并发送预设 user/assistant 条目；详见 `改动记录/2026-12-23 后续任务拆分.md`。T21 完成后再领取，写入范围包含 `App.jsx`/`characters.js`/`library.js`/`library.jsx`。
-- **T23. 全提示词 token 预算（排队，依赖 T21/T22）**：在整个 prompt 层做预算、预留输出/平台锁/最新用户消息空间、裁剪原因预览；不要破坏现有世界书预算；T21 完成后领取。
-- **T25. 结构化长期记忆（排队，依赖 T21）**：重要事实/最近摘要/可编辑来源与预算；不阻塞发送，不改坏现有记忆数据；T21 完成后领取。
+- **T22. 提示词插槽 + Author's Note / Post-History + 预设角色条目（已完成，本会话）**：已实现预设条目角色/位置、ST 导入保留 user/assistant 与 jailbreak 映射、角色卡 Post-History 独立槽位；记录见 `改动记录/2026-12-23 T22-T25-提示词槽位与预算及结构化记忆.md`。
+- **T23. 全提示词上下文预算（已完成，本会话）**：新增 `src/promptBudget.js`、上下文预算设置、请求预览统计与历史裁剪；只裁历史、保护固定块/最新消息/平台锁。记录同上。
+- **T25. 结构化长期记忆（已完成，本会话）**：会话重要事实、全局记忆重要/分类、记忆注入预算；确定性注入，尚未实现向量检索。记录同上。
 - **T27. 多角色群聊与发言控制（后续低优先，暂不执行）**：群成员轮换、点名、排除上轮发言者、轮次/费用上限、停止；保留每角色及平台级身份锁。当前仅登记。
 - **T28. Provider 体验（后续低优先，暂不执行）**：provider 能力标志、多 Key 轮换/冷却、命名连接配置；密钥继续使用现有加密存储，不引入云同步。当前仅登记。
 
@@ -128,7 +128,7 @@ T1–T5 已由其他对话的智能体完成并报告，主 Agent 已验收、�
 
 ## 当前基线（供领取任务时参考）
 
-- `npm test`：167 项（15 个测试脚本：chat-images 11、models 14、image-prompt 17、import-compat 6、app-core 15、session-model 9、chat-meta 10、image-presets 10、texttools 8、provider-url 5、workflows-extra 12、security 14、role-guard 7、content-pack 13、worldinfo-extra 16）
+- `npm test`：181 项（18 个测试脚本：chat-images 11、models 14、image-prompt 17、import-compat 6、app-core 15、session-model 9、chat-meta 10、image-presets 10、texttools 9、provider-url 5、workflows-extra 12、security 14、role-guard 7、content-pack 13、worldinfo-extra 16、prompt-slots 5、prompt-budget 6、structured-memory 3）
 - `npm run test:workflows`：1 项
 - `npm run build`：通过
 - 便携包：`release-package/Mingle AI-0.1.0-win.zip`（本地构建，不入库）

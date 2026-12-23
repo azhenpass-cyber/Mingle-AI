@@ -247,7 +247,7 @@ test('sessionModel: normalizeSession 默认结构、字段归一化与消息过�
   assert.equal(empty.folder, '');
   assert.deepEqual(empty.tags, []);
   assert.deepEqual(empty.memory, {
-    summary: '', summarizedUntilId: '', summarizedAt: '', enabled: true,
+    summary: '', summarizedUntilId: '', summarizedAt: '', enabled: true, facts: [],
   });
   assert.deepEqual(empty.messages, []);
   assert.equal(empty.background, null);
@@ -295,6 +295,7 @@ test('sessionModel: normalizeSession 默认结构、字段归一化与消息过�
     summarizedUntilId: 'm2',
     summarizedAt: '2020-01-01T00:00:00.000Z',
     enabled: false,
+    facts: [],
   });
   assert.equal(full.messages.length, 2);
   assert.deepEqual(full.messages.map((message) => [message.id, message.role]), [['u1', 'user'], ['a1', 'assistant']]);

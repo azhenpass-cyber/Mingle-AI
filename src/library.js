@@ -34,14 +34,21 @@ export function normalizePresetEntry(raw) {
     content: String(e.content ?? e.prompt ?? e.text ?? ''),
     enabled: e.enabled === undefined ? true : Boolean(e.enabled),
     role: ['system', 'user', 'assistant'].includes(e.role) ? e.role : 'system',
+    position: ['system', 'authorNote', 'postHistory'].includes(e.position) ? e.position : 'system',
   };
 }
 
-/** 预设条目拼接成系统提示词：只拼接启用的条目，保持条目顺序。 */
+/**
+ * 预设条目拼接成系统提示词：只拼接启用的 system 条目，保持条目顺序。
+ * 作者注/Post-History 由聊天提示词构建器放到历史前后的位置；user/assistant 条目作为 few-shot 示例。
+ */
 export function presetPromptOf(preset) {
   const entries = Array.isArray(preset?.entries) ? preset.entries : [];
   return entries
-    .filter((entry) => entry && entry.enabled !== false && String(entry.content || '').trim())
+    .filter((entry) => entry && entry.enabled !== false
+      && (entry.role || 'system') === 'system'
+      && (entry.position || 'system') === 'system'
+      && String(entry.content || '').trim())
     .map((entry) => String(entry.content).trim())
     .join('\n\n');
 }
@@ -76,6 +83,15 @@ export function presetImportFromRaw(raw, filename = '') {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('预设文件格式不正确。');
   const fallbackName = String(filename || '').replace(/\.json$/i, '').trim() || '导入的预设';
   let data = raw;
+  const promptRoleOf = (p) => {
+    const role = String(p?.role || 'system').toLowerCase();
+    return role === 'user' || role === 'assistant' ? role : 'system';
+  };
+  const promptPositionOf = (p, role) => {
+    if (role !== 'system') return 'system';
+    const identifier = String(p?.identifier || p?.id || '').toLowerCase();
+    return /^(?:jailbreak|post[-_]?history(?:[-_]?instructions)?)$/.test(identifier) ? 'postHistory' : 'system';
+  };
   const promptSource = Array.isArray(raw.prompts)
     ? raw.prompts
     : (raw.prompts && typeof raw.prompts === 'object' ? Object.values(raw.prompts) : null);
@@ -103,11 +119,9 @@ export function presetImportFromRaw(raw, filename = '') {
         if (!p || p.marker) continue;
         if (used.has(key)) continue;
         used.add(key);
-        const role = String(p.role || 'system').toLowerCase();
-        const isSystem = role !== 'user' && role !== 'assistant';
-        if (!isSystem) continue;
+        const role = promptRoleOf(p);
         const enabled = entry && entry.enabled !== undefined ? entry.enabled !== false : p.enabled !== false;
-        ordered.push({ p, enabled });
+        ordered.push({ p, enabled, role, position: promptPositionOf(p, role) });
       }
     }
     // 没有 prompt_order 或 order 中未列出全部条目时，按 prompts 原顺序补齐
@@ -115,25 +129,28 @@ export function presetImportFromRaw(raw, filename = '') {
       if (!p || p.marker) continue;
       const key = String(p.identifier ?? p.id ?? '');
       if (used.has(key)) continue;
-      const role = String(p.role || 'system').toLowerCase();
-      if (role === 'user' || role === 'assistant') continue;
+      const role = promptRoleOf(p);
       used.add(key);
-      ordered.push({ p, enabled: p.enabled !== false });
+      ordered.push({ p, enabled: p.enabled !== false, role, position: promptPositionOf(p, role) });
     }
     const entries = ordered
       .filter(({ p }) => String(p.content || '').trim())
-      .map(({ p, enabled }, index) => normalizePresetEntry({
+      .map(({ p, enabled, role, position }, index) => normalizePresetEntry({
         id: p.id || p.identifier || undefined,
         name: String(p.name || `条目 ${index + 1}`).trim().slice(0, 60),
         content: String(p.content).trim(),
         enabled,
-        role: 'system',
+        role,
+        position,
       }));
-    if (!entries.length) throw new Error('预设里没有可用的系统提示词。');
+    if (!entries.length) throw new Error('预设里没有可用的提示词条目。');
+    const systemCount = entries.filter((entry) => entry.role === 'system').length;
+    const exampleCount = entries.filter((entry) => entry.role !== 'system').length;
+    const postHistoryCount = entries.filter((entry) => entry.position === 'postHistory').length;
     const enabledCount = entries.filter((entry) => entry.enabled).length;
     data = {
       name: raw.name || raw.preset_name || raw.data?.name || fallbackName,
-      description: `从 SillyTavern 对话补全预设导入 · ${entries.length} 条（按文件默认启用 ${enabledCount} 条）`,
+      description: `从 SillyTavern 对话补全预设导入 · ${entries.length} 条（系统 ${systemCount}、示例 ${exampleCount}、Post-History ${postHistoryCount}；按文件默认启用 ${enabledCount} 条）`,
       entries,
       temperature: Number.isFinite(Number(raw.temperature ?? raw.temp)) ? Number(raw.temperature ?? raw.temp) : null,
       maxTokens: Number.isFinite(Number(raw.openai_max_tokens ?? raw.max_tokens ?? raw.maxTokens)) ? Number(raw.openai_max_tokens ?? raw.max_tokens ?? raw.maxTokens) : null,
@@ -141,25 +158,25 @@ export function presetImportFromRaw(raw, filename = '') {
   } else if (!Array.isArray(raw.entries)) {
     // SillyTavern 文本补全预设 / 常见单段提示词字段
     const fieldMap = [
-      ['system_prompt', '系统提示词'],
-      ['new_chat_prompt', '新对话提示词'],
-      ['jailbreak_prompt', '补充/越狱提示词'],
-      ['nsfw_prompt', 'NSFW 提示词'],
-      ['impersonation_prompt', '扮演提示词'],
-      ['assistant_prefill', '助手预填'],
-      ['instructions', '指令'],
+      ['system_prompt', '系统提示词', 'system'],
+      ['new_chat_prompt', '新对话提示词', 'system'],
+      ['jailbreak_prompt', 'Post-History 指令', 'postHistory'],
+      ['nsfw_prompt', 'NSFW 提示词', 'system'],
+      ['impersonation_prompt', '扮演提示词', 'system'],
+      ['assistant_prefill', '助手预填', 'system'],
+      ['instructions', '指令', 'system'],
     ];
     const fieldValues = fieldMap
-      .map(([key, label]) => ({ key, label, value: raw[key] ?? raw.data?.[key] }))
+      .map(([key, label, position]) => ({ key, label, position, value: raw[key] ?? raw.data?.[key] }))
       .filter(({ value }) => typeof value === 'string' && value.trim());
     if (fieldValues.length) {
       const entries = [];
       const seen = new Set();
-      for (const { label, value } of fieldValues) {
+      for (const { label, value, position } of fieldValues) {
         const content = String(value).trim();
         if (!content || seen.has(content)) continue;
         seen.add(content);
-        entries.push(normalizePresetEntry({ name: label, content, enabled: true, role: 'system' }));
+        entries.push(normalizePresetEntry({ name: label, content, enabled: true, role: 'system', position: position || 'system' }));
       }
       data = {
         name: raw.name || raw.preset_name || raw.data?.name || fallbackName,
@@ -371,7 +388,7 @@ export function presetCard(preset) {
     version: 2,
     name: preset.name,
     description: preset.description,
-    entries: (preset.entries || []).map((entry) => ({ id: entry.id, name: entry.name, content: entry.content, enabled: entry.enabled !== false, role: entry.role || 'system' })),
+    entries: (preset.entries || []).map((entry) => ({ id: entry.id, name: entry.name, content: entry.content, enabled: entry.enabled !== false, role: entry.role || 'system', position: entry.position || 'system' })),
     systemPrompt: presetPromptOf(preset),
     temperature: preset.temperature,
     maxTokens: preset.maxTokens,

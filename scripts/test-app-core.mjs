@@ -263,7 +263,7 @@ test('appCore: buildSession 新会话结构与开场白', () => {
   assert.equal(session.favorite, false);
   assert.equal(session.folder, '');
   assert.deepEqual(session.tags, []);
-  assert.deepEqual(session.memory, { summary: '', summarizedUntilId: '', summarizedAt: '', enabled: true });
+  assert.deepEqual(session.memory, { summary: '', summarizedUntilId: '', summarizedAt: '', enabled: true, facts: [] });
   assert.equal(session.background, null);
   assert.match(session.createdAt, ISO_RE);
   assert.match(session.updatedAt, ISO_RE);

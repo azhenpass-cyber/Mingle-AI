@@ -279,7 +279,7 @@ export function LibraryCenter({ presets, worldBooks, sessions = [], activePreset
       const tokens = draft.maxTokens === '' || draft.maxTokens === null ? null : Number(draft.maxTokens);
       if (temp !== null && (Number.isNaN(temp) || temp < 0 || temp > 2)) { onToast('温度需要在 0 到 2 之间。', 'warning'); return; }
       if (tokens !== null && (Number.isNaN(tokens) || tokens < 64 || tokens > 200000)) { onToast('最大输出长度需要在 64 到 200000 之间。', 'warning'); return; }
-      const entries = (draft.entries || []).map((entry) => ({ id: entry.id, name: String(entry.name || '').trim() || '未命名条目', content: String(entry.content || ''), enabled: entry.enabled !== false, role: entry.role || 'system' }));
+      const entries = (draft.entries || []).map((entry) => ({ id: entry.id, name: String(entry.name || '').trim() || '未命名条目', content: String(entry.content || ''), enabled: entry.enabled !== false, role: entry.role || 'system', position: entry.position || 'system' }));
       const saved = normalizePreset({ ...draft, entries, systemPrompt: presetPromptOf({ entries }), temperature: temp, maxTokens: tokens, updatedAt: new Date().toISOString() });
       dirtyRef.current = false;
       try { sessionStorage.removeItem(`mingle:lib-draft:${tab}:${saved.id}`); } catch { /* ignore */ }
@@ -314,7 +314,7 @@ export function LibraryCenter({ presets, worldBooks, sessions = [], activePreset
 
   /* ---------- 预设条目操作 ---------- */
   function addPresetEntry() {
-    const entry = { id: crypto.randomUUID(), name: '新条目', content: '', enabled: false, role: 'system' };
+    const entry = { id: crypto.randomUUID(), name: '新条目', content: '', enabled: false, role: 'system', position: 'system' };
     patch({ entries: [...(draft.entries || []), entry] });
     setExpandedEntryId(entry.id);
   }
@@ -525,7 +525,29 @@ export function LibraryCenter({ presets, worldBooks, sessions = [], activePreset
                         </div>
                       </div>
                       {expanded
-                        ? <div className="lib-prompt-body"><textarea className="lib-textarea" rows={Math.min(16, Math.max(4, Math.ceil((entry.content || '').length / 60)))} value={entry.content} onChange={(event) => patchPresetEntry(entry.id, { content: event.target.value })} placeholder="这条预设提示词的内容……" /></div>
+                        ? <div className="lib-prompt-body">
+                          <div className="lib-param-grid">
+                            <label>条目角色
+                              <select value={entry.role || 'system'} onChange={(event) => {
+                                const role = event.target.value;
+                                patchPresetEntry(entry.id, { role, ...(role === 'system' ? {} : { position: 'system' }) });
+                              }}>
+                                <option value="system">系统提示词</option>
+                                <option value="user">用户示例（user）</option>
+                                <option value="assistant">助手示例（assistant）</option>
+                              </select>
+                            </label>
+                            <label>插入位置
+                              <select value={entry.position || 'system'} disabled={(entry.role || 'system') !== 'system'} onChange={(event) => patchPresetEntry(entry.id, { position: event.target.value })}>
+                                <option value="system">系统提示词内</option>
+                                <option value="authorNote">作者注（历史前）</option>
+                                <option value="postHistory">Post-History（历史后）</option>
+                              </select>
+                            </label>
+                          </div>
+                          <p className="lib-prompt-meta">用户/助手条目作为 few-shot 示例；作者注放在聊天历史前，Post-History 放在历史后、平台身份锁前。</p>
+                          <textarea className="lib-textarea" rows={Math.min(16, Math.max(4, Math.ceil((entry.content || '').length / 60)))} value={entry.content} onChange={(event) => patchPresetEntry(entry.id, { content: event.target.value })} placeholder="这条预设提示词的内容……" />
+                        </div>
                         : <p className="lib-prompt-preview" onClick={() => { if (!allExpanded) setExpandedEntryId(entry.id); }}>{String(entry.content || '').replace(/\s+/g, ' ').trim().slice(0, 100) || '（空条目，点击编辑）'}</p>}
                     </div>;
                   })}

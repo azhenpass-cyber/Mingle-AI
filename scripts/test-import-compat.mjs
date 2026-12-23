@@ -106,9 +106,11 @@ test('预设：SillyTavern 聊天补全 prompt_order 与默认启用状态', () 
   };
   const preset = presetImportFromRaw(raw, 'st.json');
   assert.equal(preset.name, 'ST 对话预设');
-  assert.equal(preset.entries.length, 2);
+  assert.equal(preset.entries.length, 3);
   assert.equal(preset.entries[0].enabled, true);
   assert.equal(preset.entries[1].enabled, false);
+  const userExample = preset.entries.find((entry) => entry.role === 'user');
+  assert.equal(userExample?.content, '用户示例');
   assert.equal(preset.temperature, 0.8);
   assert.equal(preset.maxTokens, 2048);
 });

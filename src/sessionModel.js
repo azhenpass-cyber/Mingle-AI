@@ -41,6 +41,24 @@ export const compactRequestSnapshot = (preview) => {
   };
 };
 
+/** 会话级“重要事实”：固定保留，不参与滚动摘要覆盖。 */
+export function normalizeMemoryFacts(raw) {
+  return (Array.isArray(raw) ? raw : []).map((item) => {
+    if (typeof item === 'string') {
+      const text = item.trim();
+      return text ? { id: newSessionId(), text, enabled: true } : null;
+    }
+    if (!item || typeof item !== 'object') return null;
+    const text = String(item.text ?? item.content ?? '').trim();
+    if (!text) return null;
+    return {
+      id: typeof item.id === 'string' && item.id ? item.id : newSessionId(),
+      text,
+      enabled: item.enabled === undefined ? true : Boolean(item.enabled),
+    };
+  }).filter(Boolean);
+}
+
 export function normalizeMessage(raw) {
   const m = raw && typeof raw === 'object' ? { ...raw } : {};
   m.id = m.id || newSessionId();
@@ -91,6 +109,7 @@ export function normalizeSession(raw) {
       summarizedUntilId: String(s.memory?.summarizedUntilId || ''),
       summarizedAt: s.memory?.summarizedAt || '',
       enabled: s.memory?.enabled === undefined ? true : Boolean(s.memory.enabled),
+      facts: normalizeMemoryFacts(s.memory?.facts),
     },
     messages: Array.isArray(s.messages) ? s.messages.filter((m) => m && typeof m === 'object').map(normalizeMessage) : [],
     background: s.background && typeof s.background === 'object' ? s.background : null,

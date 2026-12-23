@@ -246,6 +246,11 @@ export function RequestPreviewDialog({ preview, onClose }) {
     { label: '最大输出', value: formatNumberSetting(data.maxTokens, ' tokens') },
     { label: '发送消息', value: `${messages.length} 条` },
     { label: '历史 / 截取', value: historySummary, title: '历史消息总数 / 实际截取发送的历史条数' },
+    ...(data.promptBudget && data.promptBudget.budgetTokens > 0 ? [{
+      label: '上下文预算',
+      value: `${data.promptBudget.estimatedInputTokens.toLocaleString('zh-CN')}/${data.promptBudget.inputBudgetTokens.toLocaleString('zh-CN')} tokens（估算）`,
+      title: `总预算 ${data.promptBudget.budgetTokens} tokens，已预留输出 ${data.promptBudget.outputReserveTokens} tokens；裁剪历史 ${data.promptBudget.droppedHistoryCount} 条${data.promptBudget.overBudget ? '；当前仍超出预算' : ''}`,
+    }] : []),
     { label: '图片指令', value: imageMode },
     { label: '世界书命中', value: `${worldInfoChars} 字` },
     {

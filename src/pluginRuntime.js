@@ -908,14 +908,20 @@ async function generatePluginText(pluginId, prompt, options = {}) {
     const preset = resolveSessionPreset(st.presets, session?.presetId);
     const history = [...(session?.messages || []).filter((item) => item.role === 'user' || item.role === 'assistant'), { role: 'user', content: String(prompt ?? '') }];
     const worldInfo = buildWorldInfo(st.worldBooks || [], history, { charName: persona?.name, userName: st.settings?.userName || '你' });
-    const memories = buildMemoryInfo(st.memories || []);
+    const memories = buildMemoryInfo(st.memories || [], { tokenBudget: Number(st.settings?.memoryTokenBudget) || 0 });
+    const memoryFacts = st.settings?.memoryEnabled !== false && session?.memory?.enabled !== false
+      ? (session?.memory?.facts || []).filter((fact) => fact && fact.enabled !== false && String(fact.text || '').trim()).map((fact) => String(fact.text).trim())
+      : [];
     messages = buildChatMessages(persona, history, {
       preset,
       worldInfo,
       memories,
       longMemory: st.settings?.memoryEnabled !== false && session?.memory?.enabled !== false ? String(session?.memory?.summary || '').trim() : '',
+      memoryFacts,
       imageGen: null,
       userName: st.settings?.userName || '你',
+      contextTokenBudget: Number(st.settings?.contextTokenBudget) || 0,
+      maxOutputTokens: Number(options?.maxTokens ?? session?.maxTokens ?? st.settings?.maxTokens) || 0,
     });
   }
   const result = await window.mingle.completeChat(provider, messages, {

@@ -406,3 +406,4 @@
   .lib-toolbar-actions{width:100%;justify-content:flex-end}
   .lib-tavo .lib-head-fields,.lib-tavo .lib-param-grid{grid-template-columns:1fr}
 }
+.lib-prompt-meta{margin:8px 0 0;color:var(--t-muted,#7a8782);font-size:11.5px;line-height:1.6}

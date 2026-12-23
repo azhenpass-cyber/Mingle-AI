@@ -483,13 +483,7 @@ function buildSystemPrompt(card, name) {
   } else {
     main = base;
   }
-  const rawPost = String(card.post_history_instructions || '').trim();
-  let post = '';
-  if (rawPost) {
-    // 单段系统提示词里不再重复插入一遍基础设定，只保留附加规则
-    post = rawPost.replace(/\{\{original\}\}/gi, '').trim();
-  }
-  return normalizeCardMacros([main, post ? `【补充规则】\n${post}` : ''].filter(Boolean).join('\n\n'));
+  return normalizeCardMacros(main);
 }
 
 function parseExamples(raw, name) {
@@ -550,6 +544,7 @@ export function cardToPersona(card, avatarDataUrl = '') {
     description: summarize(c, name),
     personality: deriveTags(c),
     systemPrompt: buildSystemPrompt(c, name),
+    postHistoryInstructions: normalizeCardMacros(String(c.post_history_instructions || '').replace(/\{\{original\}\}/gi, '').trim()),
     greetings,
     exampleMessages: parseExamples(c.mes_example, name),
     emotions: assets.emotions,

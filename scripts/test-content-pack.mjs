@@ -273,8 +273,9 @@ test('复用现有 normalize：SillyTavern 角色卡、预设、世界书与正�
   assert.equal(preview.characters[0].exampleMessages.length, 2);
   assert.match(preview.characters[0].systemPrompt, /来自 ST 的角色/);
   assert.equal('license' in preview.manifest, false);
-  assert.equal(preview.presets[0].entries.length, 2);
+  assert.equal(preview.presets[0].entries.length, 3);
   assert.equal(preview.presets[0].entries[1].enabled, false);
+  assert.equal(preview.presets[0].entries[2].role, 'user');
   assert.equal(preview.presets[0].temperature, 0.7);
   assert.equal(preview.worldbooks[0].entries[0].enabled, false);
   assert.equal(preview.regex[0].enabled, false);

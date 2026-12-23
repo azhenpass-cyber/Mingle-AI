@@ -117,12 +117,28 @@ export function normalizeMemory(raw) {
     name: String(m.name || '').trim() || '未命名记忆',
     content: String(m.content || ''),
     enabled: m.enabled === undefined ? true : Boolean(m.enabled),
+    pinned: Boolean(m.pinned),
+    category: String(m.category || '').trim(),
   };
 }
 
-export function buildMemoryInfo(memories) {
-  const chunks = (Array.isArray(memories) ? memories : [])
+export function buildMemoryInfo(memories, options = {}) {
+  const budget = Math.max(0, Math.round(Number(options?.tokenBudget) || 0));
+  const list = (Array.isArray(memories) ? memories : [])
     .filter((item) => item && item.enabled !== false && String(item.content || '').trim())
-    .map((item) => `【${String(item.name || '记忆').trim() || '记忆'}】\n${String(item.content).trim()}`);
+    .map((item, index) => ({ item, index, pinned: Boolean(item.pinned) }))
+    .sort((a, b) => Number(b.pinned) - Number(a.pinned) || a.index - b.index);
+  const chunks = [];
+  let usedTokens = 0;
+  for (const { item, pinned } of list) {
+    const prefix = [pinned ? '重要' : '', String(item.category || '').trim()].filter(Boolean).join('｜');
+    const name = String(item.name || '记忆').trim() || '记忆';
+    const chunk = `【${prefix ? `${prefix}｜` : ''}${name}】\n${String(item.content).trim()}`;
+    const cost = Math.ceil(chunk.length / 1.6);
+    // 重要记忆固定保留；普通记忆在显式设置预算时按顺序填充，避免一次注入无限长内容。
+    if (budget > 0 && !pinned && usedTokens + cost > budget) continue;
+    chunks.push(chunk);
+    usedTokens += cost;
+  }
   return chunks.join('\n\n');
 }

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft, BookOpen, Bot, Brain, Check, ChevronRight, ChevronUp, CircleHelp, Copy, Database, Download,
-  ExternalLink, Eye, EyeOff, FolderOpen, Image as ImageIcon, Info, Layers, LoaderCircle, Palette, Plus, Puzzle, RefreshCw, Regex, Save,
+  ExternalLink, Eye, EyeOff, FolderOpen, Image as ImageIcon, Info, Layers, LoaderCircle, Palette, Pin, Plus, Puzzle, RefreshCw, Regex, Save,
   ScrollText, Search, Settings2, SlidersHorizontal, Trash2, Upload, UserRound, Volume2, X,
 } from 'lucide-react';
 import { applyRegexRules, buildMemoryInfo, normalizeMemory, normalizeRegexImport, normalizeRegexRule, regexRuleError } from './texttools.js';
@@ -761,20 +761,24 @@ function ChatSettingsPanel({ settings, providers, onUpdateSettings, onToast, onD
   const [providerId, setProviderId] = useState(settings.activeProviderId || '');
   const [temperature, setTemperature] = useState(settings.temperature ?? 0.7);
   const [maxTokens, setMaxTokens] = useState(settings.maxTokens ?? 2048);
+  const [contextBudget, setContextBudget] = useState(settings.contextTokenBudget ?? 0);
   const [error, setError] = useState('');
   // 与 save() 一致：空温度会按 0 保存
   const effectiveTemperature = String(temperature ?? '').trim() === '' ? 0 : temperature;
   const dirty = providerId !== (settings.activeProviderId || '')
     || !sameNumberText(effectiveTemperature, settings.temperature ?? 0.7)
-    || !sameNumberText(maxTokens, settings.maxTokens ?? 2048);
+    || !sameNumberText(maxTokens, settings.maxTokens ?? 2048)
+    || !sameNumberText(contextBudget, settings.contextTokenBudget ?? 0);
   useDirtyFlag(onDirtyChange, 'chat-settings', '模型设置', dirty);
 
   function save() {
     const temp = Number(temperature);
     const tokens = Number(maxTokens);
+    const budget = Number(contextBudget);
     if (Number.isNaN(temp) || temp < 0 || temp > 2) { setError('温度需要在 0 到 2 之间。'); return; }
     if (!Number.isFinite(tokens) || tokens < 64 || tokens > 200000) { setError('最大输出长度需要在 64 到 200000 之间。'); return; }
-    onUpdateSettings({ activeProviderId: providerId, temperature: temp, maxTokens: Math.round(tokens) });
+    if (!Number.isFinite(budget) || budget < 0 || budget > 2000000) { setError('上下文预算需要在 0 到 2000000 之间（0 表示不限制）。'); return; }
+    onUpdateSettings({ activeProviderId: providerId, temperature: temp, maxTokens: Math.round(tokens), contextTokenBudget: Math.round(budget) });
     setError('');
     onToast('模型设置已保存。');
   }
@@ -792,6 +796,10 @@ function ChatSettingsPanel({ settings, providers, onUpdateSettings, onToast, onD
         <label className="st-field">默认温度（0-2）<input type="number" step="0.1" min="0" max="2" value={temperature} onChange={(event) => setTemperature(event.target.value)} /></label>
         <label className="st-field">默认最大输出长度<input type="number" step="128" min="64" max="200000" value={maxTokens} onChange={(event) => setMaxTokens(event.target.value)} /></label>
       </div>
+      <label className="st-field">上下文预算（输入+输出，0 = 不限制）
+        <input type="number" min="0" max="2000000" step="512" value={contextBudget} onChange={(event) => setContextBudget(event.target.value)} />
+        <small>按约 1.6 字符 / token 粗略估算；超出预算时优先从最旧的历史消息裁剪，系统提示词、世界书、Post-History 和平台身份锁不会被裁掉。实际输入预算会扣除最大输出长度。</small>
+      </label>
       {error && <div className="form-error" style={{ marginTop: 0 }}>{error}</div>}
       <div className="st-actions"><button className="save-button" onClick={save}><Save size={15} />保存设置</button></div>
     </div>
@@ -1326,22 +1334,26 @@ function LongMemoryPanel({ settings, providers, onUpdateSettings, onToast, onDir
   const [shortCount, setShortCount] = useState(String(settings.shortMemoryCount ?? 50));
   const [interval, setIntervalValue] = useState(String(settings.memoryInterval ?? 20));
   const [providerId, setProviderId] = useState(settings.memoryProviderId || '');
+  const [memoryBudget, setMemoryBudget] = useState(String(settings.memoryTokenBudget ?? 0));
   const chatProviders = (providers || []).filter((item) => item.type === 'chat');
   // 与 save() 的归一化保持一致：输入越界或为空时按保存后的实际值判断是否 dirty
   const effectiveShort = Math.min(200, Math.max(4, Math.round(Number(shortCount) || 50)));
   const effectiveGap = Math.min(200, Math.max(0, Math.round(Number(interval) || 0)));
+  const effectiveBudget = Math.min(2000000, Math.max(0, Math.round(Number(memoryBudget) || 0)));
   const savedShort = Math.min(200, Math.max(4, Math.round(Number(settings.shortMemoryCount ?? 50) || 50)));
   const savedGap = Math.min(200, Math.max(0, Math.round(Number(settings.memoryInterval ?? 20) || 0)));
+  const savedBudget = Math.min(2000000, Math.max(0, Math.round(Number(settings.memoryTokenBudget ?? 0) || 0)));
   const dirty = enabled !== (settings.memoryEnabled !== false)
     || effectiveShort !== savedShort
     || effectiveGap !== savedGap
+    || effectiveBudget !== savedBudget
     || providerId !== (settings.memoryProviderId || '');
   useDirtyFlag(onDirtyChange, 'memory-long', '记忆设置', dirty);
 
   function save() {
     const short = Math.min(200, Math.max(4, Math.round(Number(shortCount) || 50)));
     const gap = Math.min(200, Math.max(0, Math.round(Number(interval) || 0)));
-    onUpdateSettings({ memoryEnabled: enabled, shortMemoryCount: short, memoryInterval: gap, memoryProviderId: providerId });
+    onUpdateSettings({ memoryEnabled: enabled, shortMemoryCount: short, memoryInterval: gap, memoryProviderId: providerId, memoryTokenBudget: effectiveBudget });
     onToast('记忆设置已保存。');
   }
 
@@ -1360,6 +1372,10 @@ function LongMemoryPanel({ settings, providers, onUpdateSettings, onToast, onDir
           <input type="number" min="0" max="200" step="1" value={interval} onChange={(event) => setIntervalValue(event.target.value)} />
         </label>
       </div>
+      <label className="st-field">全局记忆注入预算（tokens，0 = 不限制）
+        <input type="number" min="0" max="2000000" step="256" value={memoryBudget} onChange={(event) => setMemoryBudget(event.target.value)} />
+        <small>按约 1.6 字符 / token 估算；重要记忆始终保留，普通全局记忆按顺序填充到预算上限。会话级「重要事实」和摘要不受此单项预算裁剪。</small>
+      </label>
       <label className="st-field">长记忆 API（调用哪个接口来总结）
         <select value={providerId} onChange={(event) => setProviderId(event.target.value)}>
           <option value="">跟随当前会话的聊天接口</option>
@@ -1375,7 +1391,7 @@ function LongMemoryPanel({ settings, providers, onUpdateSettings, onToast, onDir
 function MemorySection({ memories, settings, providers, onChange, onUpdateSettings, onToast, onDirtyChange }) {
   const list = Array.isArray(memories) ? memories : [];
   const enabledCount = list.filter((item) => item.enabled !== false && String(item.content || '').trim()).length;
-  const preview = buildMemoryInfo(list);
+  const preview = buildMemoryInfo(list, { tokenBudget: Number(settings.memoryTokenBudget) || 0 });
 
   function add() { onChange([...list, normalizeMemory({ name: '新记忆', content: '', enabled: true })]); }
   async function clearAll() {
@@ -1398,9 +1414,11 @@ function MemorySection({ memories, settings, providers, onChange, onUpdateSettin
       {list.map((memory) => <div className={`st-memory ${memory.enabled === false ? 'off' : ''}`} key={memory.id}>
         <div className="st-memory-head">
           <input className="st-rule-name" value={memory.name} onChange={(event) => patch(memory.id, { name: event.target.value })} placeholder="记忆名称，例如：写作偏好" />
+          <button type="button" className={`icon-button small ${memory.pinned ? 'on' : ''}`} title={memory.pinned ? '重要记忆：始终优先注入，点击取消' : '设为重要记忆（优先注入、不受全局记忆预算裁剪）'} aria-pressed={memory.pinned === true} onClick={() => patch(memory.id, { pinned: !memory.pinned })}><Pin size={14} /></button>
           <button type="button" className={`toggle-switch ${memory.enabled !== false ? 'on' : ''}`} title={memory.enabled !== false ? '已启用（点击停用）' : '已停用（点击启用）'} aria-pressed={memory.enabled !== false} onClick={() => patch(memory.id, { enabled: memory.enabled === false })}><span /></button>
           <button className="icon-button small danger" title="删除记忆" onClick={() => remove(memory.id)}><Trash2 size={14} /></button>
         </div>
+        <input className="st-memory-category" value={memory.category || ''} onChange={(event) => patch(memory.id, { category: event.target.value })} placeholder="分类（可选，例如：人物关系 / 世界观 / 写作偏好）" />
         <textarea rows={3} value={memory.content} onChange={(event) => patch(memory.id, { content: event.target.value })} placeholder="例如：回答时尽量使用简体中文，代码示例优先用 TypeScript。" />
       </div>)}
       {!list.length && <div className="st-empty"><Brain size={16} /><span>还没有记忆条目。</span></div>}

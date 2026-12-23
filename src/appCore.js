@@ -29,9 +29,10 @@ export const defaults = {
     activeProviderId: '', activeImageProviderId: '', activeWorkflowId: '', defaultPresetId: DEFAULT_PRESET_ID,
     temperature: 0.7, maxTokens: 2048, ttsRate: 1, autoSpeak: false,
     zoom: 1.15, userName: '你', userColor: '#c8795b', defaultImageSize: '768x1360', chatImageCount: 'story',
-    memoryEnabled: true, shortMemoryCount: 50, memoryInterval: 20, memoryProviderId: '', theme: 'paper',
+    memoryEnabled: true, shortMemoryCount: 50, memoryInterval: 20, memoryProviderId: '', memoryTokenBudget: 0, theme: 'paper',
     quickPrompts: DEFAULT_QUICK_PROMPTS, imagePromptConfirm: false, imagePromptMode: 'moss', imageUpscaleEnabled: true,
     worldbookScanDepth: 6, worldbookRecursive: false, worldbookTokenBudget: 0,
+    contextTokenBudget: 0,
     imageStudioSize: '768x1360', imageStudioKeepSize: false, workflowLastUsed: {},
     recentImagePresets: [], recentPrompts: [], promptSnippets: [], lastImageSeed: 0,
   },
@@ -77,7 +78,7 @@ export function buildSession(personasList, targetPersonaId, greetingIndex = 0, u
   return {
     id: id(), title: '新对话', personaId: target?.id || '', providerId: '', model: '', presetId: defaultPresetId || DEFAULT_PRESET_ID, temperature: null, maxTokens: null,
     pinned: false, favorite: false, folder: '', tags: [],
-    memory: { summary: '', summarizedUntilId: '', summarizedAt: '', enabled: true },
+    memory: { summary: '', summarizedUntilId: '', summarizedAt: '', enabled: true, facts: [] },
     background: null,
     messages: greeting ? [{ ...greeting, ...personaAuthorFields(target) }] : [], createdAt: stamp(), updatedAt: stamp(),
   };
