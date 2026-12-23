@@ -73,6 +73,24 @@ const NAV_KEYWORDS = {
   plugins: '插件 卸载 运行 安装 权限 错误',
   general: '设置 用户身份 昵称 名字 头像 颜色 我 主题 外观 纸白 夜墨 青绿 暖砂 雾蓝 数据 目录 备份 恢复 导出 导入 反馈 报错 诊断 zip 关于 版本',
 };
+/** 设置搜索的字段级结果：切换 section/panel 后按 data-settings-anchor 滚动到具体字段并短暂高亮。 */
+const SEARCH_FIELDS = [
+  {
+    key: 'chat-image-count', label: '每轮生成图片数', badge: '生图设置', icon: ImageIcon,
+    section: 'image', panel: '', anchor: 'chat-image-count',
+    keywords: '图片数 每轮 每轮图片数 配图数量 数量 张数 配图 滑块 聊天配图 chatImageCount',
+  },
+  {
+    key: 'tts-settings', label: '语音设置', badge: '朗读', icon: Volume2,
+    section: 'models', panel: 'tts-settings', anchor: 'tts-settings',
+    keywords: '语音 语音服务 朗读 tts 试听 听 语速 自动朗读 声音 系统语音',
+  },
+  {
+    key: 'data-backup', label: '数据与备份', badge: '设置', icon: Database,
+    section: 'general', panel: '', anchor: 'data-backup',
+    keywords: '备份 数据目录 数据 目录 恢复 导出数据 导入恢复 自动备份 快照',
+  },
+];
 const PANEL_TITLES = {
   'chat-api': '聊天 API', 'chat-settings': '模型设置',
   'tts-api': '朗读引擎', 'tts-settings': '语音设置',
@@ -103,6 +121,9 @@ export function SettingsPage({ state, initialSection = 'models', initialPanel = 
   });
   const [panel, setPanel] = useState(initialPanel || '');
   const [navQuery, setNavQuery] = useState('');
+  // 字段级搜索命中后要滚动/高亮的目标（anchor 对应 DOM 上的 data-settings-anchor）。
+  const [searchFocus, setSearchFocus] = useState(null);
+  const settingsScrollRef = useRef(null);
   // 未保存修改登记表：key = 面板标识，value = 展示给用户的名称。
   // 子面板通过 onDirtyChange(key, label, dirty) 汇报，SettingsPage 统一拦截所有离开入口。
   const dirtyRef = useRef(new Map());
@@ -155,15 +176,27 @@ export function SettingsPage({ state, initialSection = 'models', initialPanel = 
     if (!(await confirmLeave())) return;
     setSection(item.key);
     setPanel('');
+    setSearchFocus(null);
   }
   async function openPanel(key) {
     if (!(await confirmLeave())) return;
-    if (key === 'image-api' || key === 'image-settings') { setSection('image'); setPanel(''); return; }
-    setSection('models'); setPanel(key);
+    if (key === 'image-api' || key === 'image-settings') { setSection('image'); setPanel(''); setSearchFocus(null); return; }
+    setSection('models'); setPanel(key); setSearchFocus(null);
   }
   async function goPanelHome() {
     if (!(await confirmLeave())) return;
     setPanel('');
+    setSearchFocus(null);
+  }
+  /** 字段级搜索结果：必要时切换 section/panel（先走未保存确认），再滚动到具体字段并高亮。 */
+  async function goField(field) {
+    const sameView = field.section === section && (field.panel || '') === panel;
+    if (!sameView) {
+      if (!(await confirmLeave())) return;
+      setSection(field.section);
+      setPanel(field.panel || '');
+    }
+    setSearchFocus({ anchor: field.anchor, at: Date.now() });
   }
   async function handleBack() {
     if (!(await confirmLeave())) return;
@@ -188,6 +221,23 @@ export function SettingsPage({ state, initialSection = 'models', initialPanel = 
     window.addEventListener('beforeunload', handleBeforeUnload);
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, []);
+
+  // 字段级搜索：等内容渲染完成后滚动到 data-settings-anchor，并短暂高亮该字段。
+  useEffect(() => {
+    if (!searchFocus) return undefined;
+    const root = settingsScrollRef.current;
+    if (!root) return undefined;
+    const target = root.querySelector(`[data-settings-anchor="${searchFocus.anchor}"]`);
+    if (!target) return undefined;
+    const reduceMotion = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    target.scrollIntoView({ block: 'center', behavior: reduceMotion ? 'auto' : 'smooth' });
+    target.classList.add('st-search-hit');
+    const timer = window.setTimeout(() => target.classList.remove('st-search-hit'), 2600);
+    return () => {
+      window.clearTimeout(timer);
+      target.classList.remove('st-search-hit');
+    };
+  }, [searchFocus, section, panel]);
 
   const title = section === 'models' ? (panel ? PANEL_TITLES[panel] || '模型与服务' : '模型与服务') : SECTION_TITLES[section] || '设置';
 
@@ -250,17 +300,21 @@ export function SettingsPage({ state, initialSection = 'models', initialPanel = 
       <nav className="settings-nav-list">
         {(() => {
           const q = navQuery.trim().toLowerCase();
-          const countHit = Boolean(q && /张数|数量|每轮|配图|滑块|图片数/.test(q));
-          const voiceHit = Boolean(q && /语音|朗读|tts|听/.test(q));
-          const matches = NAV_ITEMS.filter((item) => !q || `${item.label}\n${NAV_KEYWORDS[item.key] || ''}`.toLowerCase().includes(q));
-          if (!matches.length && !countHit && !voiceHit) return <div className="settings-nav-empty">没有匹配的设置项</div>;
+          const tokens = q.split(/\s+/).filter(Boolean);
+          // 多关键词按空格拆分，全部命中才算匹配（与整串包含相比更适合「生图 数量」这类输入）。
+          const matchesQuery = (haystack) => tokens.every((token) => haystack.toLowerCase().includes(token));
+          const fieldMatches = q
+            ? SEARCH_FIELDS.filter((item) => matchesQuery(`${item.label}\n${item.keywords}`))
+            : [];
+          const matches = NAV_ITEMS.filter((item) => !q || matchesQuery(`${item.label}\n${NAV_KEYWORDS[item.key] || ''}`));
+          if (!matches.length && !fieldMatches.length) return <div className="settings-nav-empty">没有匹配的设置项</div>;
           return <>
-            {countHit && <button type="button" className="settings-nav-item" onClick={() => openPanel('image-settings')}>
-              <ImageIcon size={15} /><span>生图设置</span><small>每轮图片数</small>
-            </button>}
-            {voiceHit && <button type="button" className="settings-nav-item" onClick={() => openPanel('tts-settings')}>
-              <Volume2 size={15} /><span>语音设置</span><small>朗读</small>
-            </button>}
+            {fieldMatches.map((item) => {
+              const Icon = item.icon;
+              return <button key={`field-${item.key}`} type="button" className="settings-nav-item st-search-field" title={`${item.label} · ${item.badge}`} onClick={() => goField(item)}>
+                <Icon size={15} /><span>{item.label}</span><small>{item.badge}</small>
+              </button>;
+            })}
             {matches.map((item) => {
               const Icon = item.icon;
               return <button key={item.key} className={`settings-nav-item ${section === item.key ? 'active' : ''}`} onClick={() => goSection(item)}>
@@ -277,7 +331,7 @@ export function SettingsPage({ state, initialSection = 'models', initialPanel = 
         {hideNav && <button className="back-link settings-drawer-back" onClick={handleBack}><ArrowLeft size={14} />返回</button>}
         <h1>{title}{dirtyLabels.length > 0 && <em className="st-unsaved" title={`未保存的修改：${dirtyLabels.join('、')}`}>未保存</em>}</h1>
       </header>
-      <div className={`settings-scroll ${isEmbed ? 'embed' : ''}`}>
+      <div className={`settings-scroll ${isEmbed ? 'embed' : ''}`} ref={settingsScrollRef}>
         <div className={`settings-column ${isEmbed ? 'embed' : ''}`}>
           {isEmbed ? <div className="settings-embed" data-section={section}>{embedded[section]}</div> : renderSection()}
         </div>
@@ -776,7 +830,7 @@ function TtsSettingsPanel({ settings, onUpdateSettings, onToast, onDirtyChange }
 
   return <>
     <p className="st-panel-desc">控制 AI 回复的朗读语速，以及生成完成后是否自动朗读。</p>
-    <div className="st-form">
+    <div className="st-form" data-settings-anchor="tts-settings">
       <div className="st-zoom-head"><span className="st-field" style={{ gap: 0 }}>朗读语速</span><b>{Number(rate).toFixed(2)}x</b></div>
       <input className="st-zoom-range" type="range" min="0.5" max="2" step="0.05" value={rate} onChange={(event) => setRate(Number(event.target.value))} />
       <div className="st-zoom-marks"><span>0.5x 慢</span><span>1.0x 正常</span><span>2.0x 快</span></div>
@@ -1044,7 +1098,7 @@ function ImageSettingsPanel({ settings, providers, workflows, onUpdateSettings, 
         </div>
       </details>}
       <div className="st-row2">
-        <label className="st-field">每轮生成图片数
+        <label className="st-field" data-settings-anchor="chat-image-count">每轮生成图片数
           <select value={countMode} onChange={(event) => setCountMode(event.target.value)}>
             <option value="story">仅剧情（推荐：普通问答/短回复不配图，剧情按篇幅自动）</option>
             <option value="auto">自动（按篇幅和剧情，最多 6 张）</option>
@@ -1535,7 +1589,7 @@ function GeneralSection({ state, onToast, onOpenFeedback, onUpdateSettings, onDi
       <ThemeSection settings={state.settings || {}} onUpdateSettings={onUpdateSettings} />
     </section>
     <div className="st-stat-grid">{stats.map(([label, value]) => <div className="st-stat" key={label}><b>{value}</b><span>{label}</span></div>)}</div>
-    <div className="st-form">
+    <div className="st-form" data-settings-anchor="data-backup">
       <div className="st-field">数据目录
         <div className="st-path"><span>{dir || '读取中…'}</span></div>
       </div>

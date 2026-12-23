@@ -1,0 +1,49 @@
+name: CI
+
+'on':
+  push:
+  pull_request:
+
+# 最小权限：只读取仓库内容，不能写入、发布 Release 或访问其他作用域。
+permissions:
+  contents: read
+
+# 同一分支/PR 的新提交会取消旧运行；push 到长期分支不取消，避免漏掉结果。
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Test and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      # 测试与构建都不启动 Electron，跳过 Electron 二进制下载以缩短 CI 时间。
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Run workflow tests
+        run: npm run test:workflows
+
+      - name: Build
+        run: npm run build

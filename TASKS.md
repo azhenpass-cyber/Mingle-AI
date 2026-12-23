@@ -32,9 +32,9 @@
 - **T7 图片工作室细节优化**：`src/ImageStudio.jsx`、`src/imageStudio.css`（顶部保留唯一主生成按钮；已完成/已取消任务折叠；批量全部取消确认；详见 `改动记录/2026-12-23 AppDialogs与图片工作室优化.md`）。
 - **T8 内联弹窗拆分 + useModalA11y**：`src/App.jsx`、`src/AppDialogs.jsx`（导出、角色选择、开场白、改写、反馈、划词工具栏迁出；弹窗接入 `useModalA11y` 焦点陷阱/恢复，Esc 仍由 App 全局分支处理；详见同一记录）。
 
-## 已分派给其他对话（T1–T5，其他智能体不要重复领取）
+## 已完成（T1–T5，其他对话完成，主 Agent 已合并）
 
-以下任务已由用户分派给其他对话；如果某个任务确认尚未开始，再由主 Agent 重新开放。完成后由主 Agent 统一验收、接入测试与更新索引。
+T1–T5 已由其他对话的智能体完成并报告，主 Agent 已验收、接入测试与更新索引；其他智能体不要重复领取。详见 `改动记录/2026-12-23 T1-T5并行任务报告.md` 与 `改动记录/2026-12-23 T1-T5集成与T7-T8完成.md`。
 
 ### T1. 设置搜索字段级定位（UX 优化）
 
@@ -94,12 +94,14 @@
 - **T6. 长会话性能**（可领取）：虚拟列表/分段加载、会话内搜索、流式重渲染优化。
 - **T7. 图片工作室后续**（已完成，见“已完成（第二批）”）：顶部/底部主生成按钮合并、已完成任务折叠、批量取消确认。
 - **T8. 剩余内联弹窗接入 `useModalA11y`**（已完成，见“已完成（第二批）”）：导出、开场白、角色选择、反馈、改写等。
-- **T9. 文档同步**（等 T1–T5 合并后）：README / AGENTS / 改动记录测试计数与架构说明（63 项 `npm test` + 1 项 workflows）。
+- **T9. 文档同步**（已完成，见“已完成（T1–T5）”）：README / AGENTS / 改动记录测试计数与架构说明已更新为 117 项 `npm test` + 1 项 workflows。
 - **T10. 会话列表细节**（可领取）：`改名` 文案改为 `编辑会话信息`、标签筛选、筛选标签细节。
+- **T11. 安全加固第一批**（高优先级，建议先出方案）：依据 `改动记录/2026-12-23 依赖与安全审计.md`，处理插件隔离、主窗口 `will-navigate`/`will-redirect` 拦截、IPC `event.sender` 校验、CSP、发布包签名/校验值。涉及 `main.cjs`、`preload.cjs`、`src/pluginRuntime.js`、`src/pluginPermissions.js`、`index.html`、`package.json`；风险高，需单独评审。
+- **T12. 主题可读性修复**（可领取）：依据 `改动记录/2026-12-23 主题可读性审查.md` 的 M1–M3（sand accent、角色封面文字 scrim、对话设置面板/任务重试按钮字号）；涉及 `themes.css`、`characters.css`、`tavo.css`、`imageStudio.css`。M4/M5 需实际渲染验证。
 
 ## 当前基线（供领取任务时参考）
 
-- `npm test`：63 项（聊天配图 11 + 模型 14 + 提示词 17 + 导入兼容 6 + app-core 15）
+- `npm test`：117 项（11 个测试脚本：chat-images 11、models 14、image-prompt 17、import-compat 6、app-core 15、session-model 9、chat-meta 10、image-presets 10、texttools 8、provider-url 5、workflows-extra 12）
 - `npm run test:workflows`：1 项
 - `npm run build`：通过
 - 便携包：`release-package/Mingle AI-0.1.0-win.zip`（本地构建，不入库）
