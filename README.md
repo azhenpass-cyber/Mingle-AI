@@ -103,3 +103,10 @@ npm run release:checksum  # 生成 release-package/SHA256SUMS.txt（ZIP 与 exe 
 ```
 
 发布到 GitHub Releases 时，请附上 `SHA256SUMS.txt` 中的校验值，并只上传自己从可信提交构建的包。
+
+## 下一步目标
+
+- **T30 开放工作流导入 + 提示词节点手动映射**（优先）：任意 ComfyUI API 工作流照收、未知节点原样透传；不预检、不做节点/模型/LoRA 适配；自动识别不到提示词加载器时，手动选择正向/负向节点，支持自定义输入字段与大工作流搜索。
+- **T31 便携数据目录 + 首次启动 ComfyUI 检测**：打包版数据默认放在解压目录 `data/`（不可写则回退 AppData），首次启动迁移旧数据并探测本机 ComfyUI 服务；不扫描磁盘、不自动启动 ComfyUI。
+
+详细规格与写入范围见 `改动记录/2026-12-23 T30-T31-下一步目标.md`，领取状态见 `TASKS.md`。

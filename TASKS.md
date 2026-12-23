@@ -27,6 +27,22 @@
 - **T11 安全加固**：第一批低风险项已完成（导航拦截、IPC sender 校验、最小 CSP、ZIP 解压上限、移除 `plugin:install-file`、安全测试 14 项、发布 SHA-256/`--publish never`、权限知情提示）；剩余：插件隔离/密钥降敏、完整 CSP 折中、代码签名、`image:save` 主进程 fetch 收紧、`will-frame-navigate` 子 frame 导航。方案见 `改动记录/2026-12-23 安全加固方案.md`。
 - **T1–T5 已由其他对话完成并合并**，其他智能体不要重复领取。
 
+## 下一步目标（按顺序领取）
+
+> 详细规格：`改动记录/2026-12-23 T30-T31-下一步目标.md`。T30、T31 都会改 `main.cjs` 和 `src/App.jsx`，**必须串行，不要同时领取**。
+
+1. **T30 开放工作流导入 + 提示词节点手动映射**（优先，当前可领取）
+   - 写入范围：`src/workflows.js`、`src/workflows.jsx`、`main.cjs`、`src/App.jsx`（仅工作流校验接线）、`scripts/test-workflow-open.mjs`、`package.json`（测试接线）、文档。
+   - 目标：任意 API 格式工作流照收、未知节点原样透传；不做节点/模型/LoRA 适配、不预检；自动识别不到提示词加载器时，让用户手动选择正向/负向节点（支持搜索；负向必须明确选择，或显式确认无负向节点）；去掉 `main.cjs` 对 `CLIPTextEncode` 的强制依赖；支持自定义提示词字段。
+   - 不要改：`src/characters.js`、`src/imageRule.js`、`src/imageAppearance.js`、`src/imageRealism.js`、`src/ImageStudio.jsx`、`src/settings.jsx`、`src/library.js`、世界书/角色数据。
+   - 详见 `改动记录/2026-12-23 T30-T31-下一步目标.md` 的 T30 部分。
+
+2. **T31 便携数据目录 + 首次启动 ComfyUI 检测**（T30 合并后再领取）
+   - 写入范围：`main.cjs`、`preload.cjs`、`src/App.jsx`、`src/settings.jsx`、新增首次启动组件/数据目录纯模块、测试、`package.json`、文档。
+   - 目标：打包版默认把数据放在解压目录的 `data/`（不可写则回退 AppData）；首次启动识别/迁移旧数据、分类目录；设置页显示实际数据路径；首次启动探测本机 ComfyUI（`127.0.0.1:8188/system_stats`），不扫描磁盘、不自动启动、不覆盖已有接口。
+   - 不要改：`src/workflows.js`、`src/workflows.jsx`、`src/characters.js`、`src/imageRule.js`、`src/imageAppearance.js`、`src/imageRealism.js`、`src/ImageStudio.jsx`、`src/library.js`。
+   - 详见 `改动记录/2026-12-23 T30-T31-下一步目标.md` 的 T31 部分。
+
 ## 已完成（第二批）
 
 - **T7 图片工作室细节优化**：`src/ImageStudio.jsx`、`src/imageStudio.css`（顶部保留唯一主生成按钮；已完成/已取消任务折叠；批量全部取消确认；详见 `改动记录/2026-12-23 T1-T5集成与T7-T8完成.md`）。
@@ -106,6 +122,8 @@ T1–T5 已由其他对话的智能体完成并报告，主 Agent 已验收、�
 - **T25. 结构化长期记忆（已完成，本会话）**：会话重要事实、全局记忆重要/分类、记忆注入预算；确定性注入，尚未实现向量检索。记录同上。
 - **QA 双智能体测试与全量修复（已完成，本会话）**：修复思考过程 OOC、仅思考停止、清空记忆文案、超预算可见提示、重试快照、ComfyUI 取消/竞态、2× 放大元数据、固定 seed 批量重复、state.json EPERM 重试；实现记录见 `改动记录/2026-12-23 QA测试与全量修复.md`。
 - **T29. 全局 AI 出图规则（可配置，已完成，本会话）**：聊天配图/补图的 AI img 提示词规则全局可配置（词数、堆叠、风格一致、固定外貌、可选字段、补充规则），设置页折叠区支持预览/恢复默认；默认规则与旧输出逐字节一致。实现见 `改动记录/2026-12-23 T29-全局出图规则.md`，测试 `scripts/test-image-rule.mjs` 已接入 `npm test`。
+- **T30. 开放工作流导入 + 提示词节点手动映射（下一步目标，待领取）**：任意 API 工作流照收、未知节点原样透传；识别不到提示词加载器时手动选择正/负向节点；不做节点/模型适配、不预检。详见 `改动记录/2026-12-23 T30-T31-下一步目标.md`。
+- **T31. 便携数据目录 + 首次启动 ComfyUI 检测（下一步目标，T30 后领取）**：数据默认放解压目录 `data/`、旧数据迁移、ComfyUI 服务探测；不扫描磁盘、不自动启动。详见同一记录。
 - **T27. 多角色群聊与发言控制（后续低优先，暂不执行）**：群成员轮换、点名、排除上轮发言者、轮次/费用上限、停止；保留每角色及平台级身份锁。当前仅登记。
 - **T28. Provider 体验（后续低优先，暂不执行）**：provider 能力标志、多 Key 轮换/冷却、命名连接配置；密钥继续使用现有加密存储，不引入云同步。当前仅登记。
 
