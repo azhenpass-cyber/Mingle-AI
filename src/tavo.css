@@ -17,6 +17,11 @@ body{min-width:0}
 .tavo-side-actions .icon-button{width:30px;height:30px;border-radius:8px}
 .tavo-side-actions .icon-button:last-child{background:var(--t-accent,#111);color:var(--t-accent-ink,#fff)}
 .tavo-side-actions .icon-button:last-child:hover{background:var(--t-accent,#111);color:var(--t-accent-ink,#fff);opacity:.86;border-color:transparent}
+/* 主题下的通用 .icon-button 选择器带 html[data-theme] 前缀、优先级更高，会把蓝底新建按钮的图标压成深色；
+   这里用同等/更高优先级重新保证实底按钮的图标为反色，避免“蓝底深色加号”看不清。 */
+html[data-theme]:not([data-theme="classic"]) .tavo-side-actions .icon-button:last-child{background:var(--t-accent,#111);color:var(--t-accent-ink,#fff);border-color:transparent}
+html[data-theme]:not([data-theme="classic"]) .tavo-side-actions .icon-button:last-child:hover{background:var(--t-accent,#111);color:var(--t-accent-ink,#fff);border-color:transparent;opacity:.86}
+.tavo-side-actions .icon-button:last-child>svg{color:currentColor;stroke:currentColor}
 /* 用当前角色直接新建对话 */
 .tavo-new-current{display:flex;align-items:center;gap:7px;width:calc(100% - 4px);min-width:0;height:34px;margin:0 2px 8px;padding:0 9px;border:1px solid var(--t-line,#e1e7e4);border-radius:8px;background:var(--t-surface,#fff);color:var(--t-ink-2,#4b4b4b);font-size:12px;font-weight:600;text-align:left;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
 .tavo-new-current:hover{background:var(--t-accent-soft,#e6f1ed);border-color:var(--t-accent,#337f74);color:var(--t-ink,#141414)}
