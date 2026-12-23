@@ -17,7 +17,8 @@
 
 ```powershell
 npm install                 # 首次安装
-npm test                    # 210 项（20 个脚本：chat-images / models / image-prompt / import-compat / app-core / session-model / chat-meta / image-presets / texttools / provider-url / workflows-extra / workflow-open / security / role-guard / content-pack / worldinfo-extra / prompt-slots / prompt-budget / structured-memory / image-rule）
+npm test                    # 225 项（21 个脚本：chat-images / models / image-prompt / import-compat / app-core / session-model / chat-meta / image-presets / texttools / provider-url / workflows-extra / workflow-open / security / role-guard / content-pack / worldinfo-extra / prompt-slots / prompt-budget / structured-memory / image-rule / data-root）
+npm run test:data-root      # 15 项数据目录/迁移/ComfyUI 探测纯逻辑测试（无 Electron）
 npm run test:workflows      # 1 项 ComfyUI 工作流测试
 npm run build               # Vite 生产构建到 dist/
 npm start                   # 启动 Electron（默认不要运行，见“隔离测试”）
@@ -73,6 +74,8 @@ $env:MINGLE_USER_DATA_DIR = "E:\codex\不重要\_agent-test-<task>\userdata"
 npm start
 ```
 
+   `MINGLE_USER_DATA_DIR` 优先级最高，会覆盖便携目录与 AppData；设置页「设置 → 设置 → 数据目录」会显示实际目录与模式。便携版默认使用 exe 所在目录的 `data/`（不可写或位于系统/安装目录时回退 AppData）；首次启动可能弹出旧数据迁移确认。T31 新增的无界面测试为 `npm run test:data-root`，不会启动 Electron。
+
 3. 测试结束停止 Electron，并清理临时目录。
 4. 能用无界面验证（单元测试、构建、静态检查、mock HTTP）就不要开 GUI。
 5. 不要把测试截图、日志、临时目录提交进仓库。
@@ -113,9 +116,10 @@ npm start
 截至 2026-12-23：
 
 - 仓库已初始化并推送；`main` 包含 UX 优化、双栏布局、生图高级参数收纳、导入兼容测试与工作流脱敏。
-- 测试：`npm test` 210 项 + `npm run test:workflows` 1 项，全部通过。
+- 测试：`npm test` 225 项（21 个脚本）+ `npm run test:workflows` 1 项，全部通过。
 - 第二批参考项目任务：T21 防出戏、T22 提示词槽位、T23 上下文预算、T24 世界书高级语义、T25 结构化长期记忆、T26 内容包核心已完成并验收；T27/T28 低优先登记。
-- T30 开放工作流导入 + 提示词节点手动映射已完成并验收：任意 API 格式工作流照收、未知节点原样透传、提示词节点可手动映射与搜索、主进程去掉强制 `CLIPTextEncode` 依赖；实现见 `改动记录/2026-12-23 T30-开放工作流导入.md`，测试见 `scripts/test-workflow-open.mjs`。T31 尚未开始。
+- T30 开放工作流导入 + 提示词节点手动映射已完成并验收：任意 API 格式工作流照收、未知节点原样透传、提示词节点可手动映射与搜索、主进程去掉强制 `CLIPTextEncode` 依赖；实现见 `改动记录/2026-12-23 T30-开放工作流导入.md`，测试见 `scripts/test-workflow-open.mjs`。
+- T31 便携数据目录 + 首次启动 ComfyUI 检测已完成并验收：数据根解析/回退、旧数据迁移计划与确认、首次启动卡片、本机 ComfyUI 短超时探测；实现见 `改动记录/2026-12-23 T31-便携数据目录与首次启动.md`，测试见 `scripts/test-data-root.mjs`（15 项）。T30 的 `workflowPrompt.cjs`、`src/workflows.js`、`src/workflows.jsx` 未被 T31 修改。
 - 便携包：`release-package/Mingle AI-0.1.0-win.zip`（本地构建，不入库）。
 - 可继续优化的方向见 `改动记录/2026-12-23 UX体验优化记录.md` 与 `2026-12-23 第二轮界面与导入优化.md` 的“未完成/后续”：
   - 设置搜索字段级定位

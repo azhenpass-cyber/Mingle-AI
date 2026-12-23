@@ -33,6 +33,7 @@ const ImagePromptDialog = lazy(() => import('./ImagePromptDialog.jsx').then((mod
 const RequestPreviewDialog = lazy(() => import('./RequestPreviewDialog.jsx').then((module) => ({ default: module.RequestPreviewDialog })));
 const QuickPromptEditor = lazy(() => import('./QuickPromptEditor.jsx').then((module) => ({ default: module.QuickPromptEditor })));
 import { EmotionPortrait } from './EmotionPortrait.jsx';
+import { FirstRunSetup } from './FirstRunSetup.jsx';
 import {
   IMAGE_SIZE_LABELS, activeWorkflowLoras, chatImageParamsOf, defaultWorkflowLoras,
   findCachedImage, imageCacheKeyOf, imageSrc, isCloudStandardImageSize, nearestStandardImageSize, normalizeDenoiseValue,
@@ -72,6 +73,7 @@ function measureImageDataUrl(dataUrl) {
 export default function App() {
   const [state, setState] = useState(defaults);
   const [ready, setReady] = useState(false);
+  const [firstRunOpen, setFirstRunOpen] = useState(false);
   const [sessionId, setSessionId] = useState('');
   const [personaId, setPersonaId] = useState('');
   const [query, setQuery] = useState('');
@@ -212,6 +214,7 @@ export default function App() {
   const selectionMenuOpenRef = useRef(false);
   const memoryAutoTriedRef = useRef(new Set());
   const lastPluginErrorRef = useRef('');
+  const firstRunComfyIdRef = useRef('');
 
   const current = state.sessions.find((item) => item.id === sessionId) || null;
   currentRef.current = current;
@@ -361,6 +364,8 @@ export default function App() {
         : DEFAULT_QUICK_PROMPTS.slice();
       next.settings.imagePromptConfirm = next.settings.imagePromptConfirm === true;
       next.settings.imagePromptMode = normalizeImagePromptMode(next.settings.imagePromptMode);
+      // 首次启动向导：没有可用接口且尚未完成时展示；点「稍后设置」也会写入 true
+      next.settings.firstRunDone = next.settings.firstRunDone === true;
       next.settings.imageRule = normalizeImageRule(next.settings.imageRule);
       next.settings.imageUpscaleEnabled = next.settings.imageUpscaleEnabled !== false;
       next.settings.worldbookScanDepth = Math.min(50, Math.max(1, Math.round(Number(next.settings.worldbookScanDepth) || 6)));
@@ -485,7 +490,9 @@ export default function App() {
       const hasPersonas = (next.personas || []).length > 0;
       const startupSession = hasPersonas ? (lastSavedSession || newestSession) : null;
       next.lastSessionId = startupSession?.id || '';
+      const needsFirstRun = next.settings.firstRunDone !== true && !(next.providers || []).length;
       setState(next);
+      setFirstRunOpen(needsFirstRun);
       setSessionId(startupSession?.id || '');
       setPersonaId(startupSession ? (startupSession.personaId || next.personas[0]?.id || '') : '');
       setDimensions(next.settings.defaultImageSize || '768x1360');
@@ -3243,6 +3250,70 @@ export default function App() {
     });
   }
 
+  /* ---------- 首次启动：ComfyUI 检测与数据目录 ---------- */
+  /** 只在本机检测成功且当前没有 ComfyUI 接口时创建；绝不覆盖用户已有接口。 */
+  function ensureFirstRunComfyProvider(rawUrl) {
+    const normalized = normalizeProviderBaseUrl(rawUrl, 'comfyui') || rawUrl;
+    if (!normalized) return false;
+    if (stateRef.current.providers.some((item) => item.type === 'image' && item.kind === 'comfyui')) return false;
+    if (!firstRunComfyIdRef.current) firstRunComfyIdRef.current = id();
+    const providerId = firstRunComfyIdRef.current;
+    setState((old) => {
+      if (old.providers.some((item) => item.type === 'image' && item.kind === 'comfyui')) return old;
+      const provider = {
+        id: providerId, type: 'image', kind: 'comfyui', name: 'ComfyUI 本地',
+        baseUrl: normalized, model: '', generatePath: '/prompt', historyPath: '/history', viewPath: '/view',
+      };
+      return {
+        ...old,
+        providers: [...old.providers, provider],
+        settings: { ...old.settings, activeImageProviderId: provider.id },
+      };
+    });
+    return true;
+  }
+
+  function handleFirstRunComfyDetected(result) {
+    if (!result?.reachable || !result?.url) return;
+    const url = normalizeProviderBaseUrl(result.url, 'comfyui') || result.url;
+    const created = ensureFirstRunComfyProvider(url);
+    setToast(created
+      ? `已检测到本机 ComfyUI（${url}），并创建「ComfyUI 本地」接口。`
+      : `已检测到本机 ComfyUI（${url}）。已有 ComfyUI 接口保持不变。`, 'info');
+  }
+
+  function handleFirstRunCustomUrl(url) {
+    const normalized = normalizeProviderBaseUrl(url, 'comfyui') || url;
+    if (!normalized) return false;
+    // 本次首次启动自动创建的本地接口可以随用户填写的地址更新；
+    // 用户在其它地方已配置的 ComfyUI 接口绝不覆盖。
+    const autoId = firstRunComfyIdRef.current;
+    if (autoId && stateRef.current.providers.some((item) => item.id === autoId && item.type === 'image' && item.kind === 'comfyui')) {
+      setState((old) => ({
+        ...old,
+        providers: old.providers.map((item) => (item.id === autoId && item.kind === 'comfyui' ? { ...item, baseUrl: normalized } : item)),
+      }));
+      setToast(`已更新「ComfyUI 本地」地址为 ${normalized}。`, 'info');
+      return true;
+    }
+    const existing = stateRef.current.providers.some((item) => item.type === 'image' && item.kind === 'comfyui');
+    if (existing) {
+      setToast(`已保存自定义 ComfyUI 地址（${normalized}）。已有 ComfyUI 接口保持不变。`, 'info');
+      return true;
+    }
+    const created = ensureFirstRunComfyProvider(normalized);
+    setToast(created
+      ? `已使用自定义 ComfyUI 地址（${normalized}）并创建「ComfyUI 本地」接口。`
+      : `已保存自定义 ComfyUI 地址（${normalized}）。已有 ComfyUI 接口保持不变。`, 'info');
+    return true;
+  }
+
+  function finishFirstRun(reason = '') {
+    setFirstRunOpen(false);
+    setState((old) => ({ ...old, settings: { ...old.settings, firstRunDone: true } }));
+    if (reason === 'later') setToast('已跳过首次设置，可随时在「设置 → 设置」中检测 ComfyUI 或填写自定义地址。', 'info');
+  }
+
   /* ---------- 生图任务队列 ---------- */
   function updateTask(taskId, patch) {
     setState((old) => ({ ...old, imageTasks: old.imageTasks.map((task) => (task.id === taskId ? { ...task, ...patch } : task)) }));
@@ -5281,6 +5352,14 @@ export default function App() {
       onIncludeScreenshotChange={setFeedbackIncludeScreenshot}
       onClose={() => setFeedbackOpen(false)}
       onExport={exportFeedbackZip}
+    />}
+    {firstRunOpen && !settingsTarget.open && <FirstRunSetup
+      onDetected={handleFirstRunComfyDetected}
+      onCustomUrl={handleFirstRunCustomUrl}
+      onFinish={finishFirstRun}
+      onFinishLater={() => finishFirstRun('later')}
+      onOpenWorkflows={() => { finishFirstRun('workflow'); openSettings('workflows'); }}
+      onOpenImageSettings={() => { finishFirstRun('image'); openSettings('image'); }}
     />}
     {toast && <div className={`toast toast-${toast.type || 'success'}`} role={toast.type === 'error' || toast.type === 'warning' ? 'alert' : 'status'}>
       {toast.type === 'error' || toast.type === 'warning' ? <CircleAlert size={15} /> : toast.type === 'info' ? <Info size={15} /> : <Check size={15} />}

@@ -75,7 +75,7 @@ const NAV_KEYWORDS = {
   regex: '正则 规则 替换 匹配 过滤 显示',
   memory: '记忆 长记忆 总结 全局记忆 前情提要 摘要',
   plugins: '插件 卸载 运行 安装 权限 错误',
-  general: '设置 用户身份 昵称 名字 头像 颜色 我 主题 外观 纸白 夜墨 青绿 暖砂 雾蓝 数据 目录 备份 恢复 导出 导入 反馈 报错 诊断 zip 关于 版本',
+  general: '设置 用户身份 昵称 名字 头像 颜色 我 主题 外观 纸白 夜墨 青绿 暖砂 雾蓝 数据 目录 备份 恢复 导出 导入 反馈 报错 诊断 zip 关于 版本 便携 迁移 comfyui 检测',
 };
 /** 设置搜索的字段级结果：切换 section/panel 后按 data-settings-anchor 滚动到具体字段并短暂高亮。 */
 const SEARCH_FIELDS = [
@@ -97,7 +97,7 @@ const SEARCH_FIELDS = [
   {
     key: 'data-backup', label: '数据与备份', badge: '设置', icon: Database,
     section: 'general', panel: '', anchor: 'data-backup',
-    keywords: '备份 数据目录 数据 目录 恢复 导出数据 导入恢复 自动备份 快照',
+    keywords: '备份 数据目录 数据 目录 恢复 导出数据 导入恢复 自动备份 快照 便携 迁移 comfyui 检测',
   },
 ];
 const PANEL_TITLES = {
@@ -292,7 +292,7 @@ export function SettingsPage({ state, initialSection = 'models', initialPanel = 
     if (section === 'regex') return <RegexSection rules={state.regexRules || []} onChange={onSetRegexRules} onToast={onToast} />;
     if (section === 'memory') return <MemorySection memories={state.memories || []} settings={state.settings || {}} providers={state.providers || []} onChange={onSetMemories} onUpdateSettings={onUpdateSettings} onToast={onToast} onDirtyChange={reportDirty} />;
     if (section === 'plugins') return <PluginsPanel plugins={plugins} onPluginsChange={onPluginsChange} onToast={onToast} onDirtyChange={reportDirty} />;
-    if (section === 'general') return <GeneralSection state={state} onToast={onToast} onOpenFeedback={onOpenFeedback} onUpdateSettings={onUpdateSettings} onDirtyChange={reportDirty} />;
+    if (section === 'general') return <GeneralSection state={state} onToast={onToast} onOpenFeedback={onOpenFeedback} onSaveProvider={onSaveProvider} onOpenImageSettings={() => { void goSection({ key: 'image' }); }} onUpdateSettings={onUpdateSettings} onDirtyChange={reportDirty} />;
     return null;
   }
 
@@ -1551,13 +1551,39 @@ function autoBackupSizeLabel(bytes) {
   return `${(size / 1024 / 1024 / 1024).toFixed(2)} GB`;
 }
 
-function GeneralSection({ state, onToast, onOpenFeedback, onUpdateSettings, onDirtyChange }) {
+function GeneralSection({ state, onToast, onOpenFeedback, onSaveProvider, onOpenImageSettings, onUpdateSettings, onDirtyChange }) {
   const [dir, setDir] = useState('');
+  const [dirInfo, setDirInfo] = useState(null);
+  const [dirInfoLoading, setDirInfoLoading] = useState(true);
+  const [legacyBusy, setLegacyBusy] = useState(false);
+  const [comfyBusy, setComfyBusy] = useState(false);
+  const [comfyResult, setComfyResult] = useState(null);
   const [autoBackups, setAutoBackups] = useState([]);
   const [autoBackupsLoading, setAutoBackupsLoading] = useState(true);
   const [autoBackupBusy, setAutoBackupBusy] = useState('');
-  useEffect(() => { window.mingle.dataDirectory?.().then(setDir).catch(() => setDir('')); }, []);
+  useEffect(() => { loadDirInfo(); }, []);
   useEffect(() => { loadAutoBackups(); }, []);
+
+  async function loadDirInfo() {
+    setDirInfoLoading(true);
+    try {
+      const api = window.mingle;
+      let info = null;
+      if (typeof api?.dataDirectoryInfo === 'function') info = await api.dataDirectoryInfo();
+      else if (typeof api?.dataDirectory === 'function') {
+        const value = await api.dataDirectory();
+        info = value ? { dir: value, mode: 'appdata', modeLabel: '系统用户目录（AppData）' } : null;
+      }
+      setDir(info?.dir || '');
+      setDirInfo(info || null);
+    } catch (error) {
+      setDir('');
+      setDirInfo(null);
+      onToast?.(`读取数据目录失败：${error.message}`, 'error');
+    } finally {
+      setDirInfoLoading(false);
+    }
+  }
 
   async function copyDir() {
     if (!dir) return;
@@ -1565,6 +1591,69 @@ function GeneralSection({ state, onToast, onOpenFeedback, onUpdateSettings, onDi
   }
   async function openDir() {
     try { await window.mingle.openDataDirectory?.(); } catch (error) { onToast(`打开失败：${error.message}`, 'error'); }
+  }
+
+  async function migrateLegacy() {
+    const legacy = dirInfo?.legacy;
+    if (legacyBusy || !legacy?.available) return;
+    const confirmed = await confirmDialog({
+      title: '迁移旧数据',
+      message: `检测到旧版本数据：\n${legacy.sourceDir}\n\n将复制到当前便携目录：\n${legacy.targetDir}\n\n只复制存在的项目；旧目录会保留，不会删除。API Key 由 Windows 用户/机器绑定加密，跨电脑或跨用户可能无法解密，需要重新填写。\n\n确定迁移吗？`,
+      confirmLabel: '迁移旧数据',
+      danger: false,
+    });
+    if (!confirmed) return;
+    setLegacyBusy(true);
+    try {
+      const result = await window.mingle.migrateLegacyData?.();
+      if (!result?.ok) { onToast?.(`迁移失败：${result?.error || '未知错误。'}`, 'error'); return; }
+      try {
+        const count = Array.isArray(result.copied) ? result.copied.length : 0;
+        sessionStorage.setItem('mingle:reload-toast', `旧数据已迁移（${count} 项），旧目录保持不变。即将重新加载数据。`);
+        sessionStorage.setItem('mingle:skip-unload-save', '1');
+        sessionStorage.setItem('mingle:skip-settings-unload', '1');
+      } catch { /* ignore */ }
+      window.location.reload();
+    } catch (error) {
+      onToast?.(`迁移失败：${error.message}`, 'error');
+    } finally {
+      setLegacyBusy(false);
+    }
+  }
+
+  async function detectComfy() {
+    if (comfyBusy) return;
+    const detect = window.mingle?.detectComfyUI;
+    if (typeof detect !== 'function') {
+      onToast?.('当前版本不支持 ComfyUI 自动检测，请在「模型与服务」中手动添加接口。', 'error');
+      return;
+    }
+    setComfyBusy(true);
+    setComfyResult(null);
+    try {
+      const result = await detect();
+      setComfyResult(result || null);
+      if (!result?.reachable) {
+        onToast?.(result?.error || '未检测到 ComfyUI，请先启动 ComfyUI 后重试，或填写自定义地址。', 'warning');
+        return;
+      }
+      const existing = (state.providers || []).find((item) => item.type === 'image' && item.kind === 'comfyui');
+      if (existing) {
+        onToast?.(`已检测到 ComfyUI（${result.url}）；已有接口「${existing.name || 'ComfyUI'}」保持不变。`, 'info');
+        return;
+      }
+      const provider = {
+        id: crypto.randomUUID(), type: 'image', kind: 'comfyui', name: 'ComfyUI 本地',
+        baseUrl: normalizeProviderBaseUrl(result.url, 'comfyui'), model: '',
+        generatePath: '/prompt', historyPath: '/history', viewPath: '/view',
+      };
+      onSaveProvider?.(provider);
+      onToast?.(`已检测到 ComfyUI（${result.url}），并创建「ComfyUI 本地」接口。`, 'info');
+    } catch (error) {
+      onToast?.(`检测 ComfyUI 失败：${error.message}`, 'error');
+    } finally {
+      setComfyBusy(false);
+    }
   }
   async function exportBackup() {
     try {
@@ -1690,6 +1779,8 @@ function GeneralSection({ state, onToast, onOpenFeedback, onUpdateSettings, onDi
     ['正则', (state.regexRules || []).length],
   ];
   const visibleAutoBackups = autoBackups.slice(0, 10);
+  const modeLabel = dirInfo?.modeLabel || (dirInfo?.mode === 'portable' ? '便携目录（解压目录下）' : dirInfo?.mode === 'env' ? '环境变量目录（MINGLE_USER_DATA_DIR）' : '系统用户目录（AppData）');
+  const comfyProviders = (state.providers || []).filter((item) => item.type === 'image' && item.kind === 'comfyui');
 
   return <>
     <section className="st-group">
@@ -1704,12 +1795,42 @@ function GeneralSection({ state, onToast, onOpenFeedback, onUpdateSettings, onDi
     <div className="st-form" data-settings-anchor="data-backup">
       <div className="st-field">数据目录
         <div className="st-path"><span>{dir || '读取中…'}</span></div>
+        <div className="st-data-meta">
+          <span className={`st-data-mode ${dirInfo?.mode || ''}`}>{dirInfoLoading ? '读取中…' : modeLabel}</span>
+          {dirInfo?.envOverride && <span className="st-data-note">由 MINGLE_USER_DATA_DIR 指定</span>}
+          {dirInfo?.sessionDataApplied && <span className="st-data-note">缓存目录：{dirInfo.sessionDataDir}</span>}
+        </div>
+        {dirInfo?.fallbackReason && <div className="st-data-warn"><Info size={13} /><span>{dirInfo.fallbackReason}</span></div>}
+        {dirInfo?.mode === 'appdata' && !dirInfo?.fallbackReason && <small className="field-hint">开发模式默认使用系统用户目录；打包版解压到普通可写目录运行时会优先使用解压目录下的 data/，不可写或位于系统/安装目录时回退到 AppData。</small>}
+        {dirInfo?.mode === 'env' && <small className="field-hint">当前目录由环境变量指定（测试/高级用途）。</small>}
+        {dirInfo?.mode === 'portable' && <small className="field-hint">解压目录下的 data/ 会随文件夹一起移动；聊天、图片、插件与备份都在其中。</small>}
+        {dirInfo?.legacy?.legacyHasState && <small className="field-hint">检测到旧版本数据：{dirInfo.legacy.sourceDir}{dirInfo.legacy.available ? '，可迁移到当前便携目录（旧目录保留）。' : '；当前目录已有 state.json，不会自动覆盖。'}</small>}
+        {dirInfo?.legacy?.declined && <small className="field-hint">此前已选择使用新的便携数据；旧数据仍保留在上面的位置。</small>}
       </div>
       <div className="st-actions" style={{ justifyContent: 'flex-start' }}>
         <button className="test-button" onClick={copyDir}><Copy size={14} />复制路径</button>
         <button className="test-button" onClick={openDir}><FolderOpen size={14} />打开文件夹</button>
+        <button className="test-button" onClick={loadDirInfo} disabled={dirInfoLoading}><RefreshCw size={14} className={dirInfoLoading ? 'spin' : ''} />重新读取</button>
+        {dirInfo?.legacy?.available && <button className="test-button" onClick={migrateLegacy} disabled={legacyBusy}><Database size={14} />{legacyBusy ? '迁移中…' : '迁移旧数据'}</button>}
         <button className="test-button" onClick={exportBackup}><Download size={14} />导出数据备份</button>
         <button className="test-button" onClick={importBackup}><Upload size={14} />导入恢复备份</button>
+      </div>
+    </div>
+    <div className="st-form" data-settings-anchor="comfy-detect">
+      <div className="st-field">本机 ComfyUI 检测
+        <small className="field-hint">只探测本机 127.0.0.1 的 8188 / 8189 / 8190 端口的 /system_stats；不扫描磁盘、不自动启动 ComfyUI、不预检节点/模型。检测失败不影响聊天和其他功能。</small>
+        {comfyProviders.length
+          ? <div className="st-comfy-list">{comfyProviders.map((item) => <div className="st-comfy-row" key={item.id}><b>{item.name || 'ComfyUI'}</b><span>{item.baseUrl || '未填写地址'}</span></div>)}</div>
+          : <div className="st-comfy-empty">还没有 ComfyUI 接口；检测成功后会自动创建「ComfyUI 本地」。</div>}
+        {comfyResult && <div className={`st-comfy-result ${comfyResult.reachable ? 'ok' : 'bad'}`}>
+          {comfyResult.reachable ? `已检测到 ComfyUI：${comfyResult.url}（已尝试 ${comfyResult.attempts?.length || 1} 个地址）` : (comfyResult.error || '未检测到 ComfyUI，请先启动 ComfyUI 后重试，或填写自定义地址。')}
+        </div>}
+      </div>
+      <div className="st-actions" style={{ justifyContent: 'flex-start' }}>
+        <button className="test-button" onClick={detectComfy} disabled={comfyBusy}>
+          {comfyBusy ? <LoaderCircle className="spin" size={14} /> : <RefreshCw size={14} />}{comfyBusy ? '检测中…' : '检测本机 ComfyUI'}
+        </button>
+        <button className="test-button" onClick={() => onOpenImageSettings?.()}><Settings2 size={14} />配置自定义地址</button>
       </div>
     </div>
     <div className="st-form st-auto-backup">

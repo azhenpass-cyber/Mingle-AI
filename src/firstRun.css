@@ -1,0 +1,40 @@
+/* 首次启动轻量卡片：固定右下角，不拦截主界面；点「稍后设置」即可进入应用。 */
+.first-run-card{position:fixed;right:22px;bottom:18px;z-index:35;width:min(420px,calc(100vw - 32px));max-height:calc(100vh - 36px);overflow:auto;display:flex;flex-direction:column;gap:14px;padding:18px;border:1px solid var(--t-line,#e1e8e5);border-radius:16px;background:var(--t-surface,#fff);color:var(--t-ink,#27343a);box-shadow:0 18px 60px rgba(20,35,32,.22),0 2px 8px rgba(20,35,32,.08);animation:firstRunIn .18s ease-out}
+@keyframes firstRunIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+.first-run-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.first-run-head h2{margin:3px 0 4px;font-size:17px;line-height:1.35;font-weight:600;color:var(--t-ink,#27343a)}
+.first-run-head p{margin:0;font-size:12px;line-height:1.65;color:var(--t-muted,#5f6b66);font-weight:400}
+.first-run-eyebrow{font-size:11px;font-weight:700;letter-spacing:.08em;color:var(--t-accent,#337f74)}
+.first-run-section{display:flex;flex-direction:column;gap:9px;padding:12px;border:1px solid var(--t-line,#e6eae8);border-radius:12px;background:var(--t-surface-2,#fafafa)}
+.first-run-section-title{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;color:var(--t-ink-2,#4b4b4b)}
+.first-run-section-title svg{color:var(--t-accent,#337f74);flex:0 0 auto}
+.first-run-section-title b{font-size:12.5px;font-weight:600}
+.first-run-section-title em{margin-left:auto;font-style:normal;font-size:11px;line-height:1.4;color:var(--t-muted,#666);font-weight:500;text-align:right;max-width:100%}
+.first-run-path{display:flex;padding:8px 10px;border:1px solid var(--t-line,#e3e3df);border-radius:8px;background:var(--t-input,#fff);font:11.5px/1.55 Consolas,"Cascadia Mono",monospace;color:var(--t-ink-2,#4a5a56);word-break:break-all}
+.first-run-path span{flex:1;min-width:0}
+.first-run-hint{margin:0;font-size:11.5px;line-height:1.6;color:var(--t-muted,#666);font-weight:400}
+.first-run-warning{display:flex;align-items:flex-start;gap:6px;padding:7px 9px;border-radius:8px;background:var(--t-danger-soft,rgba(181,72,63,.09));color:var(--t-danger,#b5483d);font-size:11.5px;line-height:1.55}
+.first-run-warning svg{flex:0 0 auto;margin-top:2px}
+.first-run-inline-actions{display:flex;flex-wrap:wrap;gap:7px}
+.first-run-card .test-button,.first-run-card .save-button{height:32px;padding:0 10px;border-radius:8px;font-size:12px;gap:5px;white-space:nowrap}
+.first-run-card .save-button{min-width:80px}
+.first-run-status{display:flex;align-items:flex-start;gap:7px;padding:8px 10px;border-radius:8px;font-size:12px;line-height:1.55}
+.first-run-status svg{flex:0 0 auto;margin-top:2px}
+.first-run-status.checking{background:var(--t-surface-3,#efefee);color:var(--t-ink-2,#4b4b4b)}
+.first-run-status.found{background:var(--t-accent-soft,#e3efeb);color:var(--t-accent,#23695e)}
+.first-run-status.missing{background:var(--t-danger-soft,rgba(181,72,63,.09));color:var(--t-danger,#b5483d)}
+.first-run-custom{display:flex;flex-direction:column;gap:8px;padding-top:4px}
+.first-run-custom label{display:flex;flex-direction:column;gap:5px;font-size:12px;font-weight:600;color:var(--t-ink-2,#4b4b4b)}
+.first-run-custom input{width:100%;min-width:0;min-height:34px;padding:7px 9px;border:1px solid var(--t-line-strong,#c8c8c5);border-radius:8px;background:var(--t-input,#fff);color:var(--t-ink,#27343a);font-size:12.5px;font-weight:400;outline:0}
+.first-run-custom input:focus{border-color:var(--t-accent,#337f74)}
+.first-run-custom-actions{display:flex;gap:7px;flex-wrap:wrap}
+.first-run-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.first-run-links{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.first-run-card .link-button{padding:0;border:0;background:transparent;color:var(--t-accent,#337f74);font-size:11.5px;line-height:1.5;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+.first-run-card .link-button:hover{color:var(--t-ink,#27343a)}
+
+@media (max-width:720px){
+  .first-run-card{right:12px;bottom:12px;width:calc(100vw - 24px);max-height:calc(100vh - 24px);padding:15px;gap:12px}
+  .first-run-section{padding:11px}
+  .first-run-section-title em{margin-left:0;text-align:left;flex-basis:100%}
+}

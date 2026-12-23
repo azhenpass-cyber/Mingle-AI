@@ -4,16 +4,102 @@ const fsSync = require('node:fs');
 const path = require('node:path');
 const { isAllowedAppUrl, isTrustedIpcSender, readZipEntries, safeZipRelPath, MAX_ZIP_FILE_BYTES } = require('./security.cjs');
 const { applyPromptMapping } = require('./workflowPrompt.cjs');
+const dataPaths = require('./dataPaths.cjs');
 const APP_INDEX_PATH = path.join(__dirname, 'dist', 'index.html');
 const crypto = require('node:crypto');
 const zlib = require('node:zlib');
 const os = require('node:os');
 
 // 本地图片与插件资源协议：渲染进程直接读取本地文件，不用把图片 base64 塞进状态里
-// 可在测试/便携场景下用环境变量指定独立的数据目录
-if (process.env.MINGLE_USER_DATA_DIR) {
-  try { app.setPath('userData', path.resolve(process.env.MINGLE_USER_DATA_DIR)); } catch { /* ignore */ }
+// 数据根目录必须在 app ready 之前、任何 userData 使用之前完成解析与 setPath：
+// MINGLE_USER_DATA_DIR > 打包版 exeDir/data（可写且非系统目录）> Electron 默认 userData（AppData）。
+function bootDataRoot() {
+  const envDir = String(process.env.MINGLE_USER_DATA_DIR || '').trim();
+  // Electron 默认 userData = appData + app.getName()；这里不调用 app.getPath('userData')，
+  // 以免在设置便携目录之前就读取到旧的 userData 路径。
+  let defaultUserDataDir = '';
+  try { defaultUserDataDir = path.join(app.getPath('appData'), app.getName()); } catch { /* ignore */ }
+  if (!defaultUserDataDir) {
+    // 极端情况下 appData 不可用：按平台默认目录推导，仍不提前调用 app.getPath('userData')
+    try {
+      const home = os.homedir();
+      if (process.platform === 'win32') defaultUserDataDir = path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), app.getName());
+      else if (process.platform === 'darwin') defaultUserDataDir = path.join(home, 'Library', 'Application Support', app.getName());
+      else defaultUserDataDir = path.join(process.env.XDG_CONFIG_HOME || path.join(home, '.config'), app.getName());
+    } catch { /* ignore */ }
+  }
+  const plan = dataPaths.planDataRoot({
+    envDir,
+    isPackaged: app.isPackaged,
+    execPath: process.execPath,
+    platform: process.platform,
+    defaultUserDataDir,
+  });
+  let root = plan.root;
+  let mode = plan.mode;
+  let fallbackCode = plan.fallbackCode || '';
+  let fallbackReason = plan.fallbackReason || '';
+
+  try {
+    dataPaths.ensureDataLayoutSync(root);
+  } catch (error) {
+    const message = error?.message || String(error);
+    if (root !== defaultUserDataDir) {
+      root = defaultUserDataDir;
+      mode = 'appdata';
+      fallbackCode = 'layout-failed';
+      fallbackReason = `数据目录写入失败（${message}），已回退到系统用户目录。`;
+      try { dataPaths.ensureDataLayoutSync(root); } catch { /* 回退目录也无法创建时仍继续启动 */ }
+    } else {
+      fallbackCode = fallbackCode || 'layout-failed';
+      fallbackReason = fallbackReason || `数据目录写入失败（${message}）。`;
+    }
+  }
+
+  let sessionDataDir = '';
+  let sessionDataApplied = false;
+  try {
+    app.setPath('userData', root);
+    // 只在非默认 userData（便携/环境变量）时把 Chromium 会话缓存放到 data/cache；
+    // AppData 回退保持 Electron 默认 sessionData，避免已有用户的 localStorage 草稿/偏好丢失。
+    if (root !== defaultUserDataDir) {
+      sessionDataDir = path.join(root, 'cache');
+      try { app.setPath('sessionData', sessionDataDir); sessionDataApplied = true; } catch { /* 不支持 sessionData 时跳过 */ }
+    }
+  } catch (error) {
+    const message = error?.message || String(error);
+    if (root !== defaultUserDataDir) {
+      root = defaultUserDataDir;
+      mode = 'appdata';
+      fallbackCode = 'set-path-failed';
+      fallbackReason = `设置数据目录失败（${message}），已回退到系统用户目录。`;
+      try { app.setPath('userData', root); } catch { /* ignore */ }
+      try { app.setPath('sessionData', root); } catch { /* ignore */ }
+      sessionDataDir = '';
+      sessionDataApplied = false;
+    } else {
+      fallbackCode = fallbackCode || 'set-path-failed';
+      fallbackReason = fallbackReason || `设置数据目录失败（${message}）。`;
+    }
+  }
+
+  return {
+    dir: root,
+    mode,
+    modeLabel: dataPaths.DATA_MODE_LABELS[mode] || dataPaths.DATA_MODE_LABELS.appdata,
+    fallbackCode,
+    fallbackReason,
+    envOverride: Boolean(envDir) && mode === 'env',
+    isPackaged: app.isPackaged,
+    portableDir: plan.portableDir || '',
+    defaultUserDataDir,
+    sessionDataDir,
+    sessionDataApplied,
+  };
 }
+
+let dataRootInfo = bootDataRoot();
+if (dataRootInfo.fallbackReason) console.warn(`[data-root] ${dataRootInfo.fallbackReason}`);
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'mingle-image', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
@@ -2654,8 +2740,136 @@ app.on('second-instance', () => {
   }
 });
 
+/* ---------------- 便携数据目录：旧数据迁移 ---------------- */
+function legacyMigrationPlan() {
+  if (!dataRootInfo) return null;
+  const sourceDir = dataRootInfo.defaultUserDataDir;
+  const targetDir = dataRootInfo.dir;
+  if (!sourceDir || !targetDir || path.resolve(sourceDir) === path.resolve(targetDir)) return null;
+  return dataPaths.buildMigrationPlan({
+    sourceDir,
+    targetDir,
+    exists: (file) => fsSync.existsSync(file),
+  });
+}
+
+/** 供设置页展示：旧数据位置、是否可迁移、是否已拒绝/已迁移。 */
+function legacyMigrationStatus() {
+  const plan = legacyMigrationPlan();
+  const marker = dataPaths.readMigrationMarker(dataRootInfo.dir);
+  const base = {
+    sourceDir: dataRootInfo.defaultUserDataDir,
+    targetDir: dataRootInfo.dir,
+    legacyHasState: false,
+    targetHasState: false,
+    available: false,
+    declined: Boolean(marker && marker.declinedAt),
+    migrated: Boolean(marker && marker.migratedAt),
+    items: [],
+    reason: 'unavailable',
+  };
+  if (!plan) return base;
+  return {
+    ...base,
+    sourceDir: plan.sourceDir,
+    targetDir: plan.targetDir,
+    legacyHasState: plan.sourceHasState,
+    targetHasState: plan.targetHasState,
+    // available 取决于目标是否还没有 state.json；拒绝标记只决定首次启动是否再次询问。
+    available: dataRootInfo.mode === 'portable' && plan.shouldPrompt,
+    items: plan.items.map((item) => item.name),
+    reason: plan.reason,
+  };
+}
+
+function fallbackAfterMigrationFailure(error) {
+  const message = error?.message || String(error);
+  console.error(`[data-root] 旧数据迁移失败，回退到系统用户目录：${message}`);
+  try {
+    app.setPath('userData', dataRootInfo.defaultUserDataDir);
+    try { app.setPath('sessionData', dataRootInfo.defaultUserDataDir); } catch { /* ignore */ }
+    dataRootInfo = {
+      ...dataRootInfo,
+      dir: dataRootInfo.defaultUserDataDir,
+      mode: 'appdata',
+      modeLabel: dataPaths.DATA_MODE_LABELS.appdata,
+      fallbackCode: 'migration-failed',
+      fallbackReason: `旧数据迁移失败（${message}），已回退到系统用户目录，旧数据保持不变。`,
+      sessionDataDir: '',
+      sessionDataApplied: false,
+    };
+    try { dataPaths.ensureDataLayoutSync(dataRootInfo.dir); } catch { /* ignore */ }
+  } catch { /* 回退设置失败时继续启动，设置页会显示原因 */ }
+  try {
+    dialog.showMessageBoxSync({
+      type: 'error',
+      title: '旧数据迁移失败',
+      message: '旧数据迁移失败，本次已回退到系统用户目录。',
+      detail: `${message}\n\n旧数据目录保持不变，可稍后在设置页重试迁移。`,
+      buttons: ['知道了'],
+      noLink: true,
+    });
+  } catch { /* ignore */ }
+}
+
+/** 首次以便携目录启动时，如目标没有 state.json 而旧 AppData 有，则询问是否复制旧数据。 */
+async function maybeOfferLegacyMigration() {
+  if (!dataRootInfo || dataRootInfo.mode !== 'portable') return;
+  const plan = legacyMigrationPlan();
+  if (!plan || !plan.shouldPrompt) return;
+  let marker = null;
+  try { marker = dataPaths.readMigrationMarker(dataRootInfo.dir); } catch { /* ignore */ }
+  if (marker && marker.declinedAt) return;
+  let choice = 1;
+  try {
+    choice = dialog.showMessageBoxSync({
+      type: 'question',
+      title: '迁移旧数据',
+      message: '检测到旧版本的用户数据',
+      detail: [
+        `旧数据位置：${plan.sourceDir}`,
+        `便携数据目录：${plan.targetDir}`,
+        '',
+        '将复制 state.json、images、avatars、backups、plugins、plugin-data、plugins-registry.json、plugin-vars.json、window-state.json（仅复制存在的项目）。',
+        '旧数据目录会保留，不会删除。',
+        '',
+        '注意：API Key 由 Windows 用户/机器绑定加密，换电脑或换用户可能无法解密，需要重新填写。',
+        '',
+        '是否把旧数据迁移到便携目录？',
+      ].join('\n'),
+      buttons: ['迁移旧数据', '使用新的便携数据'],
+      defaultId: 0,
+      cancelId: 1,
+      noLink: true,
+    });
+  } catch {
+    choice = 1;
+  }
+  if (choice !== 0) {
+    try {
+      dataPaths.writeMigrationMarker(dataRootInfo.dir, { declinedAt: new Date().toISOString(), sourceDir: plan.sourceDir });
+    } catch { /* 标记写入失败只影响下次是否再次询问，不影响启动 */ }
+    return;
+  }
+  try {
+    const result = await dataPaths.runMigrationPlan(plan);
+    try {
+      dataPaths.writeMigrationMarker(dataRootInfo.dir, {
+        migratedAt: new Date().toISOString(),
+        sourceDir: plan.sourceDir,
+        items: result.copied,
+      });
+    } catch { /* ignore */ }
+    console.log(`[data-root] 已迁移旧数据：${result.copied.join(', ')}`);
+  } catch (error) {
+    fallbackAfterMigrationFailure(error);
+  }
+}
+
 app.whenReady().then(async () => {
   if (!gotSingleInstanceLock) return;
+  // 便携目录首次启动：在读取任何 state.json 之前询问是否迁移旧 AppData 数据
+  try { await maybeOfferLegacyMigration(); } catch { /* ignore */ }
   // 启动时清理上次异常退出遗留的临时状态文件；失败不影响启动
   try { await cleanupStaleStateTemps(); } catch { /* ignore */ }
   Menu.setApplicationMenu(null);
@@ -2960,12 +3174,52 @@ app.whenReady().then(async () => {
     return removed;
   });
   trustedHandle('app:data-dir', () => app.getPath('userData'));
+  trustedHandle('app:data-root-info', () => ({
+    ...dataRootInfo,
+    dir: app.getPath('userData'),
+    legacy: legacyMigrationStatus(),
+  }));
   trustedHandle('app:open-data-dir', async () => {
     const dir = app.getPath('userData');
     await fs.mkdir(dir, { recursive: true });
     const error = await shell.openPath(dir);
     if (error) throw new Error(error);
     return dir;
+  });
+  trustedHandle('app:comfy-detect', async () => {
+    try {
+      return await dataPaths.detectComfyUI({ fetchImpl: globalThis.fetch, timeoutMs: 1800 });
+    } catch (error) {
+      return {
+        reachable: false,
+        url: '',
+        stats: null,
+        attempts: [],
+        error: `检测 ComfyUI 失败：${error?.message || error}。请稍后重试，或填写自定义地址。`,
+      };
+    }
+  });
+  trustedHandle('app:migrate-legacy-data', async () => {
+    if (dataRootInfo.mode !== 'portable') {
+      return { ok: false, error: '当前不是便携数据目录，无需迁移旧数据。' };
+    }
+    const plan = legacyMigrationPlan();
+    if (!plan || !plan.shouldPrompt) {
+      return { ok: false, error: '没有可迁移的旧数据，或当前数据目录已有 state.json。' };
+    }
+    try {
+      const result = await dataPaths.runMigrationPlan(plan);
+      try {
+        dataPaths.writeMigrationMarker(dataRootInfo.dir, {
+          migratedAt: new Date().toISOString(),
+          sourceDir: plan.sourceDir,
+          items: result.copied,
+        });
+      } catch { /* ignore */ }
+      return { ok: true, ...result };
+    } catch (error) {
+      return { ok: false, error: error?.message || String(error) };
+    }
   });
   trustedOn('app:generating', (event, active) => {
     if (mainWindow && event.sender === mainWindow.webContents) activeGeneration = Boolean(active);

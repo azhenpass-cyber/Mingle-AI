@@ -30,7 +30,7 @@ Windows x64 桌面 AI 聊天与图片创作工具。当前版本只连接 AI 服
   - 正则：只作用于聊天中 AI 回复的显示，不修改原文、不发送给模型；支持启用/停用开关、标志位、错误提示、实时效果预览、导入 / 导出 JSON（兼容 SillyTavern `regex_scripts` 的 `findRegex` / `replaceString` / `disabled`，导入时严格遵循文件里的默认开关状态）。
   - 导入规则：导入预设、世界书、正则时严格遵循文件里的默认开关状态（支持 `enabled` / `disable` / `disabled`），不会强制全部打开或全部关闭；SillyTavern 世界书对象格式与角色卡内置世界书均按条目原状态导入。
   - 记忆：会话长记忆（AI 总结）+ 全局长期记忆。会话长记忆可设置短记忆长度（最近 N 条原文发给模型，默认 50）、自动总结间隔（每 N 条可总结消息自动总结一次，0 = 仅手动）、长记忆 API（跟随会话或指定聊天接口），记忆策略为滚动摘要；全局记忆条目带独立开关，随每次对话注入系统提示词。
-  - 插件与设置：Tavo 插件管理（安装 .tpg/.zip、启用/停用、按 manifest 自动渲染设置表单、卸载、更新）；数据目录（复制/打开文件夹）、数据统计、导出全部数据备份（含图片与头像文件、不含接口密钥）和导入恢复备份（会保留本机已有接口密钥）。反馈/报错 ZIP 默认只包含版本、日志、接口名称/地址/模型/路径和最近报错，不包含当前对话文本与界面截图；需要时在反馈弹窗中手动勾选。
+  - 插件与设置：Tavo 插件管理（安装 .tpg/.zip、启用/停用、按 manifest 自动渲染设置表单、卸载、更新）；数据目录（显示便携/系统用户目录模式、复制/打开文件夹、回退原因）、数据统计、导出全部数据备份（含图片与头像文件、不含接口密钥）和导入恢复备份（会保留本机已有接口密钥）。反馈/报错 ZIP 默认只包含版本、日志、接口名称/地址/模型/路径和最近报错，不包含当前对话文本与界面截图；需要时在反馈弹窗中手动勾选。
 - **会话记忆（聊天页右下角）**：聊天页右下角有悬浮记忆按钮（有未总结消息时显示数字角标），点开为右侧记忆抽屉：可开关当前会话的长期记忆、查看统计（消息总数 / 短记忆条数 / 待总结）、查看并手动编辑长期记忆、点击「AI 总结」调用 AI 把早期对话整理成前情提要、保存修改，以及跳转记忆设置。长期记忆按会话保存，作为「长期记忆 · 前情提要」拼进系统提示词（角色/世界书之后、全局记忆之前）；只发送最近 N 条原文对话，更早的内容由摘要提供。
 - **会话扩展菜单**：会话行右键或「⋯」按钮弹出菜单：置顶 / 取消置顶、改名、开始新聊天（沿用该会话的角色/模型/预设）、复制聊天、导出（Markdown / TXT / JSON）、删除。
 - **工作流中心**：导入 ComfyUI API 格式工作流 JSON、分类管理、设为当前、自动识别正向/负向提示词、宽高、步数、CFG、采样器与 LoRA 节点（支持 rgthree Power Lora Loader 的多个 LoRA），支持手动修正映射与 LoRA 权重，并保留手动映射（重新打开/保存不会被自动识别覆盖）；支持 SDXL 的 `text_g` / `text_l` 提示词字段、KSamplerAdvanced 的 `noise_seed`、带自定义请求头的 ComfyUI 取图与进度查询。T30 起任意 API 格式工作流照收，未知节点/自定义加载器/模型/LoRA 原样保存与提交，不做 `/object_info` 预检或适配；自动识别不到提示词节点时可手动选择正/负向节点（全部节点支持按 ID/class_type/title 搜索），负向必须选择或显式勾选「此工作流没有负向节点」；正/负向输入字段可分别指定（`text` / `prompt` / `text_g` / `text_l` / `positive` / `negative` 等），高级映射折叠且非必填。
@@ -41,6 +41,7 @@ Windows x64 桌面 AI 聊天与图片创作工具。当前版本只连接 AI 服
 - **聊天接口**：OpenAI 兼容接口、Anthropic、Google Gemini、Ollama。Ollama 会传递最大输出长度（`num_predict`）；Anthropic 会自动合并连续同角色消息并处理开场白导致的 assistant 开头。
 - **插件（Tavo 兼容）**：设置 → 插件可安装 `.tpg` / `.zip` 插件包（根目录或单一嵌套目录带 `manifest.json`，兼容 specVersion 1/2），支持启用/停用、卸载、按 `contributes.settings.schema` 自动渲染设置表单（switch/select/slider/text/textarea/info/divider/break/list）、读取插件多语言资源与封面。运行时为每个插件提供作用域内的 `tavo` 门面（entry.js 与 HTML 片段共享）：`plugin.config`、`plugin.i18n`、`plugin.on/onInputAction/onSidebarAction/onLastMessageAction`、`chat.current/update`、`message.find/get/count/current/append/update/delete/variant.*`、`input.*`、`generate`、`image.generate`、`tts.*`、`memory.*`、`character/persona/preset/lorebook/regex` 读写、`file.save/load/delete/exists/url/list/import/export`（按插件隔离的 chat/global 沙盒）、`variable.*` 与 `tavo.get/set/update/unset`（global/chat/character/message 作用域）、`utils.toast/openUrl/select/ask/preview/export`、`app.version`、`vector.collection`（空实现降级）。支持 HTML 片段挂载点 `/chat/head/*`、`/chat/body/start|end`、`/messages/*`，输入框插件动作菜单、侧栏插件动作、最后一条消息动作，以及 `chat:opened/closed/updated`、`message:added/updated/deleted/changed`、`input:beforeSend/afterSend`、`generation:prepare/success/error/cancelled` 钩子；消息正文容器带 `.tav-bubble-content-body` 等 Tavo 兼容类。已实测可加载 iFruit OS 2.10.0、Saber Phone 5.6.5、ComfyUI Connector 7.1.33、Tavo 对话增强 1.0.0、文档解析器 1.0.2（text/markdown/csv/json/pdf/docx/xlsx/pptx 文件处理器可作为附件解析来源，启用对应开关后生效）。
 - **本地优先**：API 密钥由 Windows Electron safeStorage 加密后保存在本机；聊天记录、角色、工作流和图片历史保存在本机用户数据目录。仅允许运行一个应用实例；生成过程中会定时保存当前进度；状态文件损坏时会先备份为 `state.json.corrupt-*.bak` 再提示，不会直接覆盖。导出反馈/报错 ZIP 时默认不附带当前对话文本与界面截图，需要时由用户手动勾选。
+- **便携数据目录与首次启动**：数据根目录优先级为 `MINGLE_USER_DATA_DIR` > 打包版 `Mingle AI.exe` 所在目录的 `data/`（仅可写且非 Program Files / Windows / AppData\Local\Programs 等系统/安装目录）> Electron 默认 AppData 用户目录；开发模式默认 AppData。启动时自动创建 `images/`、`avatars/`、`backups/`、`plugins/`、`plugin-data/`、`logs/`、`cache/`（`state.json` 在首次保存时创建）。便携/环境变量目录会把 Chromium 会话缓存放到 `data/cache/`；回退 AppData 时保持 Electron 默认会话数据位置，避免已有用户的 localStorage 草稿/偏好丢失。写入失败会回退 AppData 并在「设置 → 设置 → 数据目录」显示原因。便携目录首次启动且目标没有 `state.json`、旧 `%APPDATA%/mingle-ai-desktop` 有数据时，会弹窗询问是否复制旧数据（`state.json`、`images/`、`avatars/`、`backups/`、`plugins/`、`plugin-data/`、`plugins-registry.json`、`plugin-vars.json`、`window-state.json`，存在才复制；旧目录保留）。首次启动没有接口时会显示轻量卡片：当前数据目录、ComfyUI 检测状态（探测 `http://127.0.0.1:8188/8189/8190` 的 `/system_stats`，短超时）、「重新检测」「使用自定义地址」「稍后设置」；检测成功且没有 ComfyUI 接口时自动创建「ComfyUI 本地」接口，不扫描磁盘、不自动启动 ComfyUI、不预检节点/模型、不覆盖已有接口。点「稍后设置」可正常进入应用并写入 `settings.firstRunDone=true`。safeStorage 密钥绑定 Windows 用户/机器，换电脑或换用户后可能需要重新填写 API Key。
 
 首次使用
 --------
@@ -77,12 +78,13 @@ AI 协作
 
 > 注意：项目必须放在普通可写目录（例如 `E:\codex\chat-app`）。不要放在带沙箱 ACL（低完整性级别 + 拒绝写入）的目录，否则 Electron 程序会一启动就退出。
 
-开发或测试时可以用环境变量 `MINGLE_USER_DATA_DIR` 指定独立的数据目录（插件、状态、图片都会写到该目录），避免影响正式数据。
+开发或测试时可以用环境变量 `MINGLE_USER_DATA_DIR` 指定独立的数据目录（插件、状态、图片都会写到该目录），避免影响正式数据。该变量的优先级高于便携目录与 AppData；设置页会显示实际使用的目录与模式。
 
 ### 测试与主要模块
 
 ```powershell
-npm test                 # 210 项（20 个脚本）：聊天配图、模型、提示词、导入兼容、appCore、sessionModel、chatMeta、imagePresets、texttools、providerUrl、workflows-extra、workflow-open、security、role-guard、content-pack、worldinfo-extra、prompt-slots、prompt-budget、structured-memory、image-rule
+npm test                 # 225 项（21 个脚本）：聊天配图、模型、提示词、导入兼容、appCore、sessionModel、chatMeta、imagePresets、texttools、providerUrl、workflows-extra、workflow-open、security、role-guard、content-pack、worldinfo-extra、prompt-slots、prompt-budget、structured-memory、image-rule、data-root
+npm run test:data-root   # 15 项数据目录/迁移/ComfyUI 探测纯逻辑测试（无 Electron）
 npm run test:workflows   # 1 项 ComfyUI 工作流解析测试
 npm run build            # 生产构建
 ```
@@ -107,6 +109,6 @@ npm run release:checksum  # 生成 release-package/SHA256SUMS.txt（ZIP 与 exe 
 ## 下一步目标
 
 - **T30 开放工作流导入 + 提示词节点手动映射**（已完成，待主 Agent 验收合并）：任意 ComfyUI API 工作流照收、未知节点原样透传；不预检、不做节点/模型/LoRA 适配；自动识别不到提示词加载器时，手动选择正向/负向节点，支持自定义输入字段与大工作流搜索。实现见 `改动记录/2026-12-23 T30-开放工作流导入.md`。
-- **T31 便携数据目录 + 首次启动 ComfyUI 检测**（下一步，T30 合并后领取）：打包版数据默认放在解压目录 `data/`（不可写则回退 AppData），首次启动迁移旧数据并探测本机 ComfyUI 服务；不扫描磁盘、不自动启动 ComfyUI。
+- **T31 便携数据目录 + 首次启动 ComfyUI 检测**（已实现，等待主 Agent 验收合并）：打包版数据默认放在解压目录 `data/`（不可写或位于系统/安装目录则回退 AppData）；首次启动可迁移旧数据并探测本机 ComfyUI 服务；不扫描磁盘、不自动启动 ComfyUI。实现见 `改动记录/2026-12-23 T31-便携数据目录与首次启动.md`。
 
 详细规格与写入范围见 `改动记录/2026-12-23 T30-T31-下一步目标.md`，领取状态见 `TASKS.md`。

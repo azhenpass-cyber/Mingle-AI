@@ -38,9 +38,10 @@
    - 不要改：`src/characters.js`、`src/imageRule.js`、`src/imageAppearance.js`、`src/imageRealism.js`、`src/ImageStudio.jsx`、`src/settings.jsx`、`src/library.js`、世界书/角色数据。
    - 详见 `改动记录/2026-12-23 T30-T31-下一步目标.md` 的 T30 部分。
 
-2. **T31 便携数据目录 + 首次启动 ComfyUI 检测**（T30 已验收合并，可领取）
+2. **T31 便携数据目录 + 首次启动 ComfyUI 检测**（已完成，主 Agent 已验收合并）
    - 写入范围：`main.cjs`、`preload.cjs`、`src/App.jsx`、`src/settings.jsx`、新增首次启动组件/数据目录纯模块、测试、`package.json`、文档。
    - 目标：打包版默认把数据放在解压目录的 `data/`（不可写则回退 AppData）；首次启动识别/迁移旧数据、分类目录；设置页显示实际数据路径；首次启动探测本机 ComfyUI（`127.0.0.1:8188/system_stats`），不扫描磁盘、不自动启动、不覆盖已有接口。
+   - 结果：已新增 `dataPaths.cjs`（根目录解析、分类目录、迁移计划/执行、ComfyUI 探测纯逻辑）、`src/FirstRunSetup.jsx` + `src/firstRun.css`、`scripts/test-data-root.mjs`（15 项）；`main.cjs` 在 app ready 前解析并 `app.setPath('userData')`，支持便携/环境变量/回退与旧数据迁移确认；`preload.cjs` 新增 `dataDirectoryInfo` / `detectComfyUI` / `migrateLegacyData`；设置页显示实际目录、模式与回退原因，并支持 ComfyUI 检测；首次启动卡片支持重新检测/自定义地址/稍后设置。实现记录：`改动记录/2026-12-23 T31-便携数据目录与首次启动.md`。
    - 不要改：`src/workflows.js`、`src/workflows.jsx`、`src/characters.js`、`src/imageRule.js`、`src/imageAppearance.js`、`src/imageRealism.js`、`src/ImageStudio.jsx`、`src/library.js`。
    - 详见 `改动记录/2026-12-23 T30-T31-下一步目标.md` 的 T31 部分。
 
@@ -123,8 +124,8 @@ T1–T5 已由其他对话的智能体完成并报告，主 Agent 已验收、�
 - **T25. 结构化长期记忆（已完成，本会话）**：会话重要事实、全局记忆重要/分类、记忆注入预算；确定性注入，尚未实现向量检索。记录同上。
 - **QA 双智能体测试与全量修复（已完成，本会话）**：修复思考过程 OOC、仅思考停止、清空记忆文案、超预算可见提示、重试快照、ComfyUI 取消/竞态、2× 放大元数据、固定 seed 批量重复、state.json EPERM 重试；实现记录见 `改动记录/2026-12-23 QA测试与全量修复.md`。
 - **T29. 全局 AI 出图规则（可配置，已完成，本会话）**：聊天配图/补图的 AI img 提示词规则全局可配置（词数、堆叠、风格一致、固定外貌、可选字段、补充规则），设置页折叠区支持预览/恢复默认；默认规则与旧输出逐字节一致。实现见 `改动记录/2026-12-23 T29-全局出图规则.md`，测试 `scripts/test-image-rule.mjs` 已接入 `npm test`。
-- **T30. 开放工作流导入 + 提示词节点手动映射（本会话已实现，待主 Agent 验收合并）**：任意 API 工作流照收、未知节点原样透传；识别不到提示词加载器时工作流中心手动选择正/负向节点（可搜索、支持显式无负向与自定义字段）；`main.cjs` 已去掉强制 `CLIPTextEncode` 依赖；不做节点/模型适配、不预检。详见 `改动记录/2026-12-23 T30-开放工作流导入.md` 与 `改动记录/2026-12-23 T30-T31-下一步目标.md`。
-- **T31. 便携数据目录 + 首次启动 ComfyUI 检测（下一步目标，T30 后领取）**：数据默认放解压目录 `data/`、旧数据迁移、ComfyUI 服务探测；不扫描磁盘、不自动启动。详见同一记录。
+- **T30. 开放工作流导入 + 提示词节点手动映射（已完成，主 Agent 已验收合并）**：任意 API 工作流照收、未知节点原样透传；识别不到提示词加载器时工作流中心手动选择正/负向节点（可搜索、支持显式无负向与自定义字段）；`main.cjs` 已去掉强制 `CLIPTextEncode` 依赖；不做节点/模型适配、不预检。详见 `改动记录/2026-12-23 T30-开放工作流导入.md` 与 `改动记录/2026-12-23 T30-T31-下一步目标.md`。
+- **T31. 便携数据目录 + 首次启动 ComfyUI 检测（已完成，主 Agent 已验收合并）**：数据默认放解压目录 `data/`、旧数据迁移、ComfyUI 服务探测；不扫描磁盘、不自动启动。实现见 `改动记录/2026-12-23 T31-便携数据目录与首次启动.md`，测试见 `scripts/test-data-root.mjs`。
 - **T27. 多角色群聊与发言控制（后续低优先，暂不执行）**：群成员轮换、点名、排除上轮发言者、轮次/费用上限、停止；保留每角色及平台级身份锁。当前仅登记。
 - **T28. Provider 体验（后续低优先，暂不执行）**：provider 能力标志、多 Key 轮换/冷却、命名连接配置；密钥继续使用现有加密存储，不引入云同步。当前仅登记。
 
@@ -149,7 +150,7 @@ T1–T5 已由其他对话的智能体完成并报告，主 Agent 已验收、�
 
 ## 当前基线（供领取任务时参考）
 
-- `npm test`：210 项（20 个测试脚本：chat-images 11、models 14、image-prompt 17、import-compat 6、app-core 15、session-model 9、chat-meta 10、image-presets 10、texttools 9、provider-url 5、workflows-extra 12、workflow-open 14、security 14、role-guard 8、content-pack 13、worldinfo-extra 16、prompt-slots 5、prompt-budget 6、structured-memory 3、image-rule 13）
+- `npm test`：225 项（21 个测试脚本：chat-images 11、models 14、image-prompt 17、import-compat 6、app-core 15、session-model 9、chat-meta 10、image-presets 10、texttools 9、provider-url 5、workflows-extra 12、workflow-open 14、security 14、role-guard 8、content-pack 13、worldinfo-extra 16、prompt-slots 5、prompt-budget 6、structured-memory 3、image-rule 13、data-root 15）
 - `npm run test:workflows`：1 项
 - `npm run build`：通过
 - 便携包：`release-package/Mingle AI-0.1.0-win.zip`（本地构建，不入库）

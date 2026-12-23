@@ -212,6 +212,23 @@ html[data-theme="ink"] .st-unsaved-bar-dot{background:#e8c08a}
 /* 插件与通用 */
 .st-path{display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:9px;background:#fff;border:1px solid #e3e3df;font:12px/1.55 Consolas,"Cascadia Mono",monospace;color:var(--t-ink-2,#4a5a56);word-break:break-all}
 .st-path span{flex:1;min-width:0}
+/* 数据目录模式、回退原因与本机 ComfyUI 检测 */
+.st-data-meta{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;min-width:0}
+.st-data-mode{display:inline-flex;align-items:center;min-height:22px;padding:2px 8px;border-radius:999px;background:var(--t-accent-soft,#e3efeb);color:var(--t-accent,#23695e);font-size:11.5px;font-weight:600;line-height:1.45;white-space:nowrap}
+.st-data-mode.appdata{background:var(--t-surface-3,#f0f0ee);color:var(--t-ink-2,#4a5552)}
+.st-data-mode.env{background:#eef2fb;color:#3d5c99}
+html[data-theme="ink"] .st-data-mode.env{background:#263247;color:#a9c4f0}
+.st-data-note{font-size:11.5px;line-height:1.5;color:var(--st-muted);word-break:break-word}
+.st-data-warn{display:flex;align-items:flex-start;gap:6px;padding:8px 10px;border-radius:8px;background:var(--t-danger-soft,#fbeeec);color:var(--t-danger,#b5483d);font-size:11.5px;font-weight:400;line-height:1.6}
+.st-data-warn svg{flex:0 0 auto;margin-top:2px}
+.st-comfy-list{display:flex;flex-direction:column;gap:4px}
+.st-comfy-row{display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:11.5px;line-height:1.5;color:var(--st-muted);font-weight:400}
+.st-comfy-row b{font-size:12px;font-weight:600;color:var(--t-ink-2,#4a5552)}
+.st-comfy-row span{word-break:break-all}
+.st-comfy-empty{font-size:11.5px;line-height:1.6;color:var(--st-muted);font-weight:400}
+.st-comfy-result{padding:8px 10px;border-radius:8px;font-size:11.5px;font-weight:400;line-height:1.6;word-break:break-word}
+.st-comfy-result.ok{background:var(--t-accent-soft,#e3efeb);color:var(--t-accent,#23695e)}
+.st-comfy-result.bad{background:var(--t-danger-soft,#fbeeec);color:var(--t-danger,#b5483d)}
 .st-stat-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
 .st-stat{padding:12px 14px;border-radius:11px;background:#f0f0ee;display:flex;flex-direction:column;gap:3px}
 .st-stat b{font-size:18px;font-weight:600;color:var(--t-ink,#2f3d41);line-height:1.2}
