@@ -432,3 +432,8 @@ html[data-theme="ink"] .toast.toast-warning>svg{color:#ffd08a}
 .tavo-chat .chat-settings-toggle{position:absolute!important;width:auto;flex:0 0 auto;left:auto;align-self:flex-start}
 .composer-workflow-note{max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--t-muted,#7a8782);font-size:11px}
 @media (max-width:1040px){.composer-workflow-note{display:none}}
+
+/* 长会话分段加载：显示更早消息按钮 */
+.load-earlier-wrap{display:flex;justify-content:center;margin:0 0 18px}
+.load-earlier-btn{height:30px;padding:0 14px;border:1px solid var(--t-line,#dfe7e2);border-radius:999px;background:var(--t-surface,#fff);color:var(--t-accent,#337f74);font-size:12px;font-weight:600;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.04)}
+.load-earlier-btn:hover{background:var(--t-accent-soft,#eaf4f1);border-color:var(--t-accent,#337f74)}

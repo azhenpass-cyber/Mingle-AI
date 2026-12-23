@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Activity, ArrowUpRight, BookOpen, Bot, Brain, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleHelp, Copy, Download, FileText, GitBranch, Image as ImageIcon, Info, ListChecks, LoaderCircle, MessageSquareText, MessageSquarePlus, MoreHorizontal, Paperclip, Palette, Pencil, Pin, Play, Plus, Puzzle, RefreshCw, Regex, Save, ScrollText, Search, Send, Settings, Settings2, SlidersHorizontal, Sparkles, Square, SquarePen, Star, Trash2, UserRound, Volume2, VolumeX, WandSparkles, X } from 'lucide-react';
 import { SessionSettingsModal, ImageDetailModal, ModelPicker, PersonaPicker } from './dialogs.jsx';
 const CharacterCenter = lazy(() => import('./characters.jsx').then((module) => ({ default: module.CharacterCenter })));
@@ -51,12 +51,15 @@ import {
   resolvePersona, stamp, timeLabel, worldbookOptionsOf,
 } from './appCore.js';
 
+const DEFAULT_MESSAGE_WINDOW = 120;
+
 export default function App() {
   const [state, setState] = useState(defaults);
   const [ready, setReady] = useState(false);
   const [sessionId, setSessionId] = useState('');
   const [personaId, setPersonaId] = useState('');
   const [query, setQuery] = useState('');
+  const [messageLimit, setMessageLimit] = useState(DEFAULT_MESSAGE_WINDOW);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [streamingMessageId, setStreamingMessageId] = useState('');
@@ -149,6 +152,7 @@ export default function App() {
 
   const endRef = useRef(null);
   const chatBodyRef = useRef(null);
+  const pendingPrependRef = useRef(null);
   const chatScrollMemoryRef = useRef(new Map());
   const draftsRef = useRef(null);
   if (draftsRef.current === null) draftsRef.current = loadStoredDrafts();
@@ -209,6 +213,11 @@ export default function App() {
     }
     return '';
   }, [current]);
+  // 长会话分段渲染：默认只渲染最近 N 条可见消息，可手动加载更早消息，避免一次挂载全部历史 DOM。
+  const allVisibleMessages = useMemo(() => (current?.messages || []).filter((message) => !message.hidden || message.streaming), [current]);
+  const displayedMessages = useMemo(() => allVisibleMessages.slice(-messageLimit), [allVisibleMessages, messageLimit]);
+  const hiddenMessageCount = Math.max(0, allVisibleMessages.length - displayedMessages.length);
+  const displayedStartIndex = allVisibleMessages.length - displayedMessages.length;
   const chatBackgroundSrc = (() => {
     const background = current?.background;
     if (!background) return '';
@@ -664,6 +673,20 @@ export default function App() {
     restoreChatScroll(sessionId);
   }, [sessionId]);
 
+  // 切换会话时恢复默认消息窗口；加载更早消息时保持当前阅读位置不跳动。
+  useEffect(() => {
+    setMessageLimit(DEFAULT_MESSAGE_WINDOW);
+  }, [sessionId]);
+
+  useLayoutEffect(() => {
+    const pending = pendingPrependRef.current;
+    if (!pending) return;
+    pendingPrependRef.current = null;
+    const el = chatBodyRef.current;
+    if (!el) return;
+    el.scrollTop = pending.top + (el.scrollHeight - pending.height);
+  }, [messageLimit]);
+
   function persistDraftsToStorage() {
     try {
       const data = {};
@@ -737,6 +760,11 @@ export default function App() {
     el.scrollTop = el.scrollHeight;
     const sid = sessionIdRef.current;
     if (sid) chatScrollMemoryRef.current.set(sid, { scrollTop: el.scrollTop, stick: true });
+  }
+  function loadEarlierMessages() {
+    const el = chatBodyRef.current;
+    if (el) pendingPrependRef.current = { top: el.scrollTop, height: el.scrollHeight };
+    setMessageLimit((cur) => cur + DEFAULT_MESSAGE_WINDOW);
   }
   useEffect(() => { if (state.settings.defaultImageSize) setDimensions(state.settings.defaultImageSize); }, [state.settings.defaultImageSize]);
   // 美术工作室：启动时从上次尺寸 / 当前工作流的上次参数恢复；外部切换工作流时自动应用其默认/上次参数
@@ -4661,8 +4689,8 @@ export default function App() {
             onManage={() => openSettings('characters')}
             hasChatProvider={Boolean(activeProvider)}
             onConfigureApi={openChatApiSettings}
-          /> : current.messages.length ? <div className="messages">{current.messages.filter((message) => !message.hidden || message.streaming).map((message, messageIndex, visibleMessages) => <article className={`message ${message.role} tav-message ${message.role === 'user' ? 'tav-msg-user tav-user-message' : message.role === 'assistant' ? 'tav-msg-character' : ''} ${messageIndex === visibleMessages.length - 1 ? 'tav-message-last' : ''}`} key={message.id} id={`msg-${message.id}`} data-role={message.role} data-message-key={message.id} data-message-id={tavoMessageId(message.id)}>
-            <PluginFragmentMount mount="/messages/start" message={message} isFirst={messageIndex === 0} isLast={messageIndex === visibleMessages.length - 1} />
+          /> : current.messages.length ? <>{hiddenMessageCount > 0 && <div className="load-earlier-wrap"><button type="button" className="load-earlier-btn" onClick={loadEarlierMessages}>显示更早的 {Math.min(DEFAULT_MESSAGE_WINDOW, hiddenMessageCount)} 条消息（还有 {hiddenMessageCount} 条）</button></div>}<div className="messages">{displayedMessages.map((message, messageIndex) => <article className={`message ${message.role} tav-message ${message.role === 'user' ? 'tav-msg-user tav-user-message' : message.role === 'assistant' ? 'tav-msg-character' : ''} ${messageIndex === displayedMessages.length - 1 ? 'tav-message-last' : ''}`} key={message.id} id={`msg-${message.id}`} data-role={message.role} data-message-key={message.id} data-message-id={tavoMessageId(message.id)}>
+            <PluginFragmentMount mount="/messages/start" message={message} isFirst={displayedStartIndex + messageIndex === 0} isLast={messageIndex === displayedMessages.length - 1} />
             {message.role === 'assistant' ? (() => {
               const avatarForMessage = message.personaAvatar || persona?.avatar || '';
               return <div className="message-avatar">{avatarForMessage ? <img src={avatarForMessage} alt={message.personaName || persona?.name || ''} /> : <Sparkles size={15} />}</div>;
@@ -4694,7 +4722,7 @@ export default function App() {
                 {message.role === 'user' && <button title="编辑并重发" onClick={() => beginEditMessage(message)}><Pencil size={14} /></button>}
                 {message.role !== 'error' && !message.greeting && <button title="从此消息分支新对话" onClick={() => branchFromMessage(message)}><GitBranch size={14} /></button>}
                 {!message.greeting && <button title="删除这条消息" onClick={() => deleteMessage(message)}><Trash2 size={14} /></button>}
-                {messageIndex === visibleMessages.length - 1 && pluginLastMessageActions.filter((action) => {
+                {messageIndex === displayedMessages.length - 1 && pluginLastMessageActions.filter((action) => {
                   const shownRole = message.role === 'user' ? 'user' : 'character';
                   return !action.role || action.role === 'any' || action.role === shownRole;
                 }).map((action) => <button key={`${action.pluginId}:${action.id}`} title={action.label} onClick={() => pluginHost.dispatchAction('lastMessageActions', action.id, {
@@ -4705,8 +4733,8 @@ export default function App() {
                 })}>{action.icon ? <img src={action.icon} alt="" /> : <WandSparkles size={14} />}</button>)}
               </div>}
             </div>
-            <PluginFragmentMount mount="/messages/end" message={message} isFirst={messageIndex === 0} isLast={messageIndex === visibleMessages.length - 1} />
-          </article>)}</div> : <div className="welcome">
+            <PluginFragmentMount mount="/messages/end" message={message} isFirst={displayedStartIndex + messageIndex === 0} isLast={messageIndex === displayedMessages.length - 1} />
+          </article>)}</div></> : <div className="welcome">
             <div className="welcome-icon"><Sparkles size={21} /></div>
             <span className="eyebrow">A QUIETER KIND OF INTELLIGENCE</span>
             <h2>想从哪里开始？</h2>
