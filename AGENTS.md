@@ -120,6 +120,7 @@ npm start
 - 第二批参考项目任务：T21 防出戏、T22 提示词槽位、T23 上下文预算、T24 世界书高级语义、T25 结构化长期记忆、T26 内容包核心已完成并验收；T27/T28 低优先登记。
 - T30 开放工作流导入 + 提示词节点手动映射已完成并验收：任意 API 格式工作流照收、未知节点原样透传、提示词节点可手动映射与搜索、主进程去掉强制 `CLIPTextEncode` 依赖；实现见 `改动记录/2026-12-23 T30-开放工作流导入.md`，测试见 `scripts/test-workflow-open.mjs`。
 - T31 便携数据目录 + 首次启动 ComfyUI 检测已完成并验收：数据根解析/回退、旧数据迁移计划与确认、首次启动卡片、本机 ComfyUI 短超时探测；实现见 `改动记录/2026-12-23 T31-便携数据目录与首次启动.md`，测试见 `scripts/test-data-root.mjs`（15 项）。T30 的 `workflowPrompt.cjs`、`src/workflows.js`、`src/workflows.jsx` 未被 T31 修改。
+- 首次打开免责声明弹窗已完成（待用户确认是否更新推送）：首次打开/旧数据未确认时弹出，必须勾选“我已阅读并知悉以上内容”后“同意并继续”；确认后写入 `settings.disclaimerAccepted=true`，之后不弹；文案说明不提供 AI 服务、仅供学习交流、源码地址、花钱购买即为被骗。实现见 `改动记录/2026-12-23 首次打开免责声明.md`。
 - T32 标签化出图与用户身份已完成（待主 Agent 验收合并）：移除 Moss 自然语言出图模式，统一英文逗号标签（`imagePromptMode` 恒为 `tags`，旧 `appearanceMoss` 仅作 tags 为空时的兼容 fallback）；新增 `settings.userDescription`（聊天最高优先级固定注入，位于角色锁之后、角色卡之前）与 `settings.userAppearanceTags`（生图 synthetic user，放在角色列表最前，`characters` 含用户并按顺序拼 tags 前缀）。实现见 `改动记录/2026-12-23 T32-标签化出图与用户身份.md`，测试见 `scripts/test-user-identity.mjs`（9 项）；T29 的 `minWords`/`maxWords` 字段名保留，语义改为标签数，默认输出哈希已按 tags 重新生成 16 组基线。
 - 流式配图提前启动与截断消息保留已完成：完整 img 块流式出现即入队生图，截断/空回复/流错误保留已输出正文、思考过程与已开始图片；详见 `改动记录/2026-12-23 流式配图提前启动与截断消息保留.md`。
 - 便携包：`release-package/Mingle AI-0.1.0-win.zip`（本地构建，不入库）。

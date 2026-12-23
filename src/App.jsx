@@ -34,6 +34,8 @@ const RequestPreviewDialog = lazy(() => import('./RequestPreviewDialog.jsx').the
 const QuickPromptEditor = lazy(() => import('./QuickPromptEditor.jsx').then((module) => ({ default: module.QuickPromptEditor })));
 import { EmotionPortrait } from './EmotionPortrait.jsx';
 import { FirstRunSetup } from './FirstRunSetup.jsx';
+import { DisclaimerDialog } from './DisclaimerDialog.jsx';
+import './disclaimer.css';
 import {
   IMAGE_SIZE_LABELS, activeWorkflowLoras, chatImageParamsOf, defaultWorkflowLoras,
   findCachedImage, imageCacheKeyOf, imageSrc, isCloudStandardImageSize, nearestStandardImageSize, normalizeDenoiseValue,
@@ -362,6 +364,7 @@ export default function App() {
       next.settings.quickPrompts = Array.isArray(next.settings.quickPrompts)
         ? next.settings.quickPrompts.map((item) => String(item ?? '').trim()).filter(Boolean).slice(0, 20)
         : DEFAULT_QUICK_PROMPTS.slice();
+      next.settings.disclaimerAccepted = next.settings.disclaimerAccepted === true;
       next.settings.imagePromptConfirm = next.settings.imagePromptConfirm === true;
       next.settings.imagePromptMode = normalizeImagePromptMode(next.settings.imagePromptMode);
       next.settings.userDescription = String(next.settings.userDescription ?? '').trim();
@@ -644,8 +647,8 @@ export default function App() {
   }, [filterMenuOpen]);
 
   /** 保存当前状态：已落盘的图片 / 头像只传文件名，保存后把新资源的文件名回填到内存。 */
-  function persistSnapshot() {
-    const snapshot = stateRef.current;
+  function persistSnapshot(snapshotOverride) {
+    const snapshot = snapshotOverride || stateRef.current;
     const stripImages = snapshot.images.some((img) => img.file && img.dataUrl);
     const stripAvatars = snapshot.personas.some((p) => p.avatarFile && p.avatar);
     const payload = stripImages || stripAvatars
@@ -3343,6 +3346,17 @@ export default function App() {
     if (reason === 'later') setToast('已跳过首次设置，可随时在「设置 → 设置」中检测 ComfyUI 或填写自定义地址。', 'info');
   }
 
+  function acceptDisclaimer() {
+    const next = {
+      ...stateRef.current,
+      settings: { ...(stateRef.current.settings || {}), disclaimerAccepted: true },
+    };
+    stateRef.current = next;
+    setState(next);
+    // 点完立即保存一次，避免用户刚确认就关闭窗口导致下次又弹。
+    persistSnapshot(next);
+  }
+
   /* ---------- 生图任务队列 ---------- */
   function updateTask(taskId, patch) {
     setState((old) => ({ ...old, imageTasks: old.imageTasks.map((task) => (task.id === taskId ? { ...task, ...patch } : task)) }));
@@ -5390,6 +5404,7 @@ export default function App() {
       onOpenWorkflows={() => { finishFirstRun('workflow'); openSettings('workflows'); }}
       onOpenImageSettings={() => { finishFirstRun('image'); openSettings('image'); }}
     />}
+    {ready && state.settings?.disclaimerAccepted !== true && <DisclaimerDialog onAccept={acceptDisclaimer} />}
     {toast && <div className={`toast toast-${toast.type || 'success'}`} role={toast.type === 'error' || toast.type === 'warning' ? 'alert' : 'status'}>
       {toast.type === 'error' || toast.type === 'warning' ? <CircleAlert size={15} /> : toast.type === 'info' ? <Info size={15} /> : <Check size={15} />}
       <span className="toast-msg">{toast.message}</span>

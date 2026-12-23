@@ -45,6 +45,16 @@
    - 不要改：`src/workflows.js`、`src/workflows.jsx`、`src/characters.js`、`src/imageRule.js`、`src/imageAppearance.js`、`src/imageRealism.js`、`src/ImageStudio.jsx`、`src/library.js`。
    - 详见 `改动记录/2026-12-23 T30-T31-下一步目标.md` 的 T31 部分。
 
+## 已完成（免责声明弹窗，本会话）
+
+- **首次打开免责声明**（已完成，待用户确认是否更新推送）
+  - 文案：标题「免责声明」；正文说明不提供任何 AI 服务、不内置/不代售账号模型额度、仅供学习与交流、源码地址 `https://github.com/azhenpass-cyber/Mingle-AI`、免费开源且花钱购买即为被骗；复选框「我已阅读并知悉以上内容」，按钮「同意并继续」。
+  - 行为：首次打开（`settings.disclaimerAccepted !== true`）弹出；未勾选按钮禁用；背景点击/Esc 不关闭；确认后立即写入 `settings.disclaimerAccepted=true` 并保存，之后不再弹；弹窗层级高于首次启动卡片。
+  - 修改：`src/appCore.js`、`src/App.jsx`、新增 `src/DisclaimerDialog.jsx` + `src/disclaimer.css`、`scripts/test-app-core.mjs`、文档。
+  - 验证：隔离 Electron 首次弹窗/禁用/居中层级/勾选后保存/重载不再弹通过；`npm test` 237 项、`test:workflows` 1 项、`build`、`git diff --check` 通过。
+  - 记录：`改动记录/2026-12-23 首次打开免责声明.md`。
+  - 未提交、未推送、未重新打包；未做焦点陷阱。
+
 ## 已完成（T32，本会话）
 
 - **T32 标签化出图与用户身份**（已完成并合并，commit `1e007a7`；数据与发布已落地，见记录「数据与发布」）
