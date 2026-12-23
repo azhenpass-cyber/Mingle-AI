@@ -80,7 +80,7 @@ AI 协作
 ### 测试与主要模块
 
 ```powershell
-npm test                 # 117 项：聊天配图、模型、提示词、导入兼容、appCore、sessionModel、chatMeta、imagePresets、texttools、providerUrl、workflows
+npm test                 # 131 项：聊天配图、模型、提示词、导入兼容、appCore、sessionModel、chatMeta、imagePresets、texttools、providerUrl、workflows、security
 npm run test:workflows   # 1 项 ComfyUI 工作流解析测试
 npm run build            # 生产构建
 ```

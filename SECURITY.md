@@ -19,6 +19,18 @@
 
 > 说明：`改动记录/` 下的分析文档可能提到开发时的本机路径（如 `E:\codex\...`），但不包含 API 密钥、聊天记录或用户数据。若公开仓库不希望出现这些路径，可在推送前清理或将其加入本地忽略。
 
+### 已实施的安全加固（2026-12-23 第一批）
+
+- 主窗口只允许停留在应用自己的 `dist/index.html`：增加 `will-navigate` / `will-redirect` 拦截与全局 `web-contents-created` 兜底，并禁止挂载 `<webview>`。
+- 全部 IPC 注册统一走 `trustedHandle` / `trustedOn`（`main.cjs` + `security.cjs`）：只接受当前主窗口主 frame、且 URL 为应用页面的调用。
+- 最小 CSP（`index.html`）：`object-src 'none'; base-uri 'none'; form-action 'none'`；未限制 `script-src`，避免阻断插件 `new Function`。
+- 插件 ZIP 解析迁到 `security.cjs`，增加文件 64MB / 单条目 32MB / 总量 256MB / 压缩比 500 倍上限，并使用 `maxOutputLength` 兜底。
+- 移除 `plugin:install-file` 任意路径读取通道；`preload.cjs` 不再暴露 `pluginInstallFile`。
+- 新增 `scripts/test-security.mjs` 14 项无 GUI 测试，`npm test` 现为 131 项。
+- 仍待处理：插件与宿主同主世界（`window.mingle` 对插件可见）、完整 CSP、代码签名、发布 SHA-256/`--publish never`、权限知情提示、`image:save` 主进程 fetch 收紧；详见 `改动记录/2026-12-23 安全加固方案.md`。
+
+> 重要：上述导航/IPC/CSP 属于纵深防御，**不是插件隔离**。插件代码仍与宿主页面同权限运行，请只安装可信来源的插件。
+
 ### 关于成人内容与 GitHub 政策
 
 GitHub 的 [Sexually Obscene Content](https://docs.github.com/en/site-policy/acceptable-use-policies/github-sexually-obscene-content) 政策禁止色情内容，以及包括文字、图片、动画、计算机生成图像在内的露骨性行为描写；私人仓库同样受 GitHub 服务条款与可接受使用政策约束。艺术、教育、历史、新闻等语境可能有例外，但露骨的性描写本身风险很高，可能被移除内容或限制账号。

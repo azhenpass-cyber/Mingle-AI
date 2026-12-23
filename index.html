@@ -2,6 +2,8 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
+    <!-- 最小 CSP（阶段 1）：只禁 object/embed、base 劫持与表单外发；不限制 script-src，避免阻断插件 new Function。 -->
+    <meta http-equiv="Content-Security-Policy" content="object-src 'none'; base-uri 'none'; form-action 'none'" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#f2f4f7" />
     <title>Mingle AI</title>

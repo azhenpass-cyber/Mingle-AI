@@ -23,8 +23,8 @@
 
 ## 本会话进行中（其他智能体不要领取）
 
-- **T11 安全加固**：方案已完成，见 `改动记录/2026-12-23 安全加固方案.md`；第一批低风险项待实施（导航拦截、IPC sender 校验、最小 CSP、ZIP 解压上限、移除 `plugin:install-file`、发布 SHA-256/`--publish never`、权限知情提示）。实施涉及 `main.cjs` 单写入，其他智能体暂不要领取。
 - **T6 长会话性能**：可领取，但涉及 `App.jsx`，同一时间只允许一个智能体；领取前先看 `git status`。
+- **T11 安全加固**：第一批低风险项已完成（导航拦截、IPC sender 校验、最小 CSP、ZIP 解压上限、移除 `plugin:install-file`、安全测试 14 项）；剩余：插件隔离/密钥降敏、完整 CSP 折中、代码签名、发布 SHA-256/`--publish never`、权限知情提示、`image:save` 主进程 fetch 收紧。方案见 `改动记录/2026-12-23 安全加固方案.md`。
 - **T1–T5 已由其他对话完成并合并**，其他智能体不要重复领取。
 
 ## 已完成（第二批）
@@ -98,12 +98,12 @@ T1–T5 已由其他对话的智能体完成并报告，主 Agent 已验收、�
 - **T8. 剩余内联弹窗接入 `useModalA11y`**（已完成，见“已完成（第二批）”）：导出、开场白、角色选择、反馈、改写等。
 - **T9. 文档同步**（已完成，见“已完成（T1–T5）”）：README / AGENTS / 改动记录测试计数与架构说明已更新为 117 项 `npm test` + 1 项 workflows。
 - **T10. 会话列表细节**（已完成，见“已完成（第二批）”）：`改名` 文案改为 `编辑会话信息`、标签筛选、筛选标签细节。
-- **T11. 安全加固第一批**（方案已完成，实施中）：依据 `改动记录/2026-12-23 安全加固方案.md`，先做低风险项：最小 CSP、导航拦截、IPC sender 校验、ZIP 解压上限、移除 `plugin:install-file`、发布 SHA-256/`--publish never`、权限知情提示；插件隔离与密钥不落渲染进程单独立项。涉及 `main.cjs`、`preload.cjs`、`src/pluginRuntime.js`、`src/pluginPermissions.js`、`index.html`、`package.json`；风险高，需单独评审。
+- **T11. 安全加固第一批**（第一批已完成，见 `改动记录/2026-12-23 T11-a安全加固第一批.md`）：已做最小 CSP、导航拦截、IPC sender 校验、ZIP 解压上限、移除 `plugin:install-file`、安全测试 14 项；剩余插件隔离/密钥降敏、完整 CSP 折中、代码签名、发布 SHA-256/`--publish never`、权限知情提示、`image:save` 主进程 fetch 收紧。
 - **T12. 主题可读性修复**（已完成，见“已完成（第二批）”）：M1–M3 已修；M4/M5 仍需实际渲染验证。
 
 ## 当前基线（供领取任务时参考）
 
-- `npm test`：117 项（11 个测试脚本：chat-images 11、models 14、image-prompt 17、import-compat 6、app-core 15、session-model 9、chat-meta 10、image-presets 10、texttools 8、provider-url 5、workflows-extra 12）
+- `npm test`：131 项（12 个测试脚本：chat-images 11、models 14、image-prompt 17、import-compat 6、app-core 15、session-model 9、chat-meta 10、image-presets 10、texttools 8、provider-url 5、workflows-extra 12、security 14）
 - `npm run test:workflows`：1 项
 - `npm run build`：通过
 - 便携包：`release-package/Mingle AI-0.1.0-win.zip`（本地构建，不入库）

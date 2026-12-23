@@ -38,7 +38,6 @@ contextBridge.exposeInMainWorld('mingle', Object.freeze({
   openPluginDirectory: () => ipcRenderer.invoke('plugin:open'),
   pluginList: () => ipcRenderer.invoke('plugin:list'),
   pluginInstall: () => ipcRenderer.invoke('plugin:install'),
-  pluginInstallFile: (filePath) => ipcRenderer.invoke('plugin:install-file', filePath),
   pluginUninstall: (pluginId) => ipcRenderer.invoke('plugin:uninstall', pluginId),
   pluginSetEnabled: (pluginId, enabled) => ipcRenderer.invoke('plugin:set-enabled', pluginId, enabled),
   pluginSetConfig: (pluginId, config) => ipcRenderer.invoke('plugin:set-config', pluginId, config),

@@ -2,6 +2,8 @@ const { app, BrowserWindow, ipcMain, safeStorage, shell, dialog, clipboard, Menu
 const fs = require('node:fs/promises');
 const fsSync = require('node:fs');
 const path = require('node:path');
+const { isAllowedAppUrl, isTrustedIpcSender, readZipEntries, safeZipRelPath, MAX_ZIP_FILE_BYTES } = require('./security.cjs');
+const APP_INDEX_PATH = path.join(__dirname, 'dist', 'index.html');
 const crypto = require('node:crypto');
 const zlib = require('node:zlib');
 const os = require('node:os');
@@ -29,6 +31,38 @@ function pushConsoleLog(entry) {
   consoleLogs.push(entry);
   if (consoleLogs.length > 300) consoleLogs.splice(0, consoleLogs.length - 300);
 }
+
+/* ---------------- 安全加固：IPC 来源校验与导航拦截 ---------------- */
+// 所有 IPC 注册统一走 trustedHandle / trustedOn：只接受当前主窗口主 frame（URL 必须是应用自己的 dist/index.html）。
+function trustedHandle(channel, handler) {
+  ipcMain.handle(channel, (event, ...args) => {
+    if (!isTrustedIpcSender(event, mainWindow, APP_INDEX_PATH)) {
+      throw new Error('IPC 来源不受信任。');
+    }
+    return handler(event, ...args);
+  });
+}
+function trustedOn(channel, handler) {
+  ipcMain.on(channel, (event, ...args) => {
+    if (!isTrustedIpcSender(event, mainWindow, APP_INDEX_PATH)) {
+      console.warn(`[security] dropped untrusted IPC: ${channel}`);
+      return;
+    }
+    handler(event, ...args);
+  });
+}
+
+// 全局兜底：覆盖未来新增的窗口/WebContents；禁止挂载 webview，并拦截主 frame 离开应用页面的导航与重定向。
+app.on('web-contents-created', (_event, contents) => {
+  if (!contents || typeof contents.on !== 'function') return;
+  contents.on('will-attach-webview', (event) => { event.preventDefault(); });
+  contents.on('will-navigate', (event, url) => {
+    if (!isAllowedAppUrl(url, APP_INDEX_PATH)) event.preventDefault();
+  });
+  contents.on('will-redirect', (event, url) => {
+    if (!isAllowedAppUrl(url, APP_INDEX_PATH)) event.preventDefault();
+  });
+});
 
 /* ---------------- 反馈 ZIP 导出（无第三方依赖） ---------------- */
 const CRC32_TABLE = (() => {
@@ -115,59 +149,11 @@ function pluginRegistryFile() { return path.join(app.getPath('userData'), 'plugi
 function backupsDir() { return path.join(app.getPath('userData'), 'backups'); }
 function windowStateFile() { return path.join(app.getPath('userData'), 'window-state.json'); }
 
-/* ---------------- 通用 ZIP 读取（插件安装） ---------------- */
-function readZipEntries(buffer, { maxEntries = 20000, maxBytes = 256 * 1024 * 1024 } = {}) {
-  let eocd = -1;
-  const minPos = Math.max(0, buffer.length - 65557);
-  for (let i = buffer.length - 22; i >= minPos; i -= 1) {
-    if (buffer.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
-  }
-  if (eocd < 0) throw new Error('不是有效的 ZIP 压缩包。');
-  const count = buffer.readUInt16LE(eocd + 10);
-  const cdOffset = buffer.readUInt32LE(eocd + 16);
-  if (count > maxEntries) throw new Error('压缩包内文件数量过多。');
-  const entries = [];
-  let offset = cdOffset;
-  let total = 0;
-  for (let n = 0; n < count; n += 1) {
-    if (offset + 46 > buffer.length || buffer.readUInt32LE(offset) !== 0x02014b50) throw new Error('压缩包目录损坏。');
-    const flags = buffer.readUInt16LE(offset + 8);
-    const method = buffer.readUInt16LE(offset + 10);
-    const compSize = buffer.readUInt32LE(offset + 20);
-    const nameLen = buffer.readUInt16LE(offset + 28);
-    const extraLen = buffer.readUInt16LE(offset + 30);
-    const commentLen = buffer.readUInt16LE(offset + 32);
-    const localOffset = buffer.readUInt32LE(offset + 42);
-    const name = buffer.toString('utf8', offset + 46, offset + 46 + nameLen).replace(/\\/g, '/');
-    offset += 46 + nameLen + extraLen + commentLen;
-    if (flags & 0x1) throw new Error('不支持加密的 ZIP 压缩包。');
-    if (!name || name.endsWith('/')) continue;
-    if (localOffset + 30 > buffer.length || buffer.readUInt32LE(localOffset) !== 0x04034b50) throw new Error('压缩包条目损坏。');
-    const localNameLen = buffer.readUInt16LE(localOffset + 26);
-    const localExtraLen = buffer.readUInt16LE(localOffset + 28);
-    const dataStart = localOffset + 30 + localNameLen + localExtraLen;
-    if (dataStart + compSize > buffer.length) throw new Error('压缩包条目超出文件范围。');
-    const raw = buffer.subarray(dataStart, dataStart + compSize);
-    let data;
-    if (method === 0) data = Buffer.from(raw);
-    else if (method === 8) data = zlib.inflateRawSync(raw);
-    else throw new Error(`不支持的 ZIP 压缩方式：${method}`);
-    total += data.length;
-    if (total > maxBytes) throw new Error('压缩包解压后体积过大。');
-    entries.push({ name: name.replace(/^\.?\//, ''), data });
-  }
-  return entries;
-}
-
 /* ---------------- 插件管理 ---------------- */
+// readZipEntries / safeZipRelPath 已迁至 security.cjs（便于无 GUI 单测），见文件顶部 require。
 function validPluginId(value) {
   const id = String(value || '').trim();
   return /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id) ? id : '';
-}
-function safeZipRelPath(value) {
-  const rel = String(value || '').replace(/\\/g, '/').replace(/^\.?\//, '');
-  if (!rel || rel.startsWith('/') || /^[A-Za-z]:/.test(rel) || rel.includes('\0') || rel.split('/').some((part) => part === '..' || part === '')) return '';
-  return rel;
 }
 function normalizeManifest(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('manifest.json 格式不正确。');
@@ -286,7 +272,13 @@ async function pluginInstallFromDialog() {
     filters: [{ name: 'Tavo 插件包', extensions: ['tpg', 'zip'] }],
   });
   if (result.canceled || !result.filePaths?.[0]) return null;
-  return pluginInstallFromBuffer(await fs.readFile(result.filePaths[0]));
+  const filePath = result.filePaths[0];
+  // 读取前先看文件大小，避免把超大文件整个读进内存；读取后再核对一次，防止 stat 与 read 之间文件被替换。
+  const stat = await fs.stat(filePath);
+  if (stat.size > MAX_ZIP_FILE_BYTES) throw new Error('插件包文件过大。');
+  const buffer = await fs.readFile(filePath);
+  if (buffer.length > MAX_ZIP_FILE_BYTES) throw new Error('插件包文件过大。');
+  return pluginInstallFromBuffer(buffer);
 }
 async function pluginInstallFromBuffer(buffer) {
   const entries = readZipEntries(buffer);
@@ -2579,6 +2571,19 @@ function createWindow() {
     if (mainWindow === window) mainWindow = null;
   });
   window.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:\/\//i.test(url)) shell.openExternal(url); return { action: 'deny' }; });
+  // 只允许主窗口停留在应用自己的 dist/index.html；外链仍由 window.open → setWindowOpenHandler → 系统浏览器处理。
+  window.webContents.on('will-navigate', (event, url) => {
+    if (!isAllowedAppUrl(url, APP_INDEX_PATH)) {
+      event.preventDefault();
+      console.warn(`[security] blocked main-frame navigation: ${String(url).slice(0, 200)}`);
+    }
+  });
+  window.webContents.on('will-redirect', (event, url) => {
+    if (!isAllowedAppUrl(url, APP_INDEX_PATH)) {
+      event.preventDefault();
+      console.warn(`[security] blocked redirect: ${String(url).slice(0, 200)}`);
+    }
+  });
   window.webContents.on('console-message', (...args) => {
     try {
       let level; let message; let line = 0; let source = '';
@@ -2606,7 +2611,7 @@ function createWindow() {
     });
     if (choice === 0) event.preventDefault();
   });
-  window.loadFile(path.join(__dirname, 'dist', 'index.html'));
+  window.loadFile(APP_INDEX_PATH);
   try { window.webContents.setZoomFactor(1.15); } catch { /* ignore */ }
   if (restored.isMaximized) { try { window.maximize(); } catch { /* ignore */ } }
 }
@@ -2681,8 +2686,8 @@ app.whenReady().then(async () => {
       return new Response('Not found', { status: 404 });
     }
   });
-  ipcMain.handle('state:load', loadState);
-  ipcMain.handle('state:save', (_event, state) => {
+  trustedHandle('state:load', loadState);
+  trustedHandle('state:save', (_event, state) => {
     // 串行化并原子写入：先写临时文件再替换，避免读到写了一半的 JSON
     saveChain = saveChain.catch(() => {}).then(async () => {
       await fs.mkdir(path.dirname(stateFile()), { recursive: true });
@@ -2707,12 +2712,12 @@ app.whenReady().then(async () => {
     });
     return saveChain;
   });
-  ipcMain.handle('provider:test', (_event, provider, mode) => testProvider(provider, mode));
-  ipcMain.handle('provider:models', (_event, provider) => listModels(provider));
+  trustedHandle('provider:test', (_event, provider, mode) => testProvider(provider, mode));
+  trustedHandle('provider:models', (_event, provider) => listModels(provider));
 
   // chat:event 兼容原有协议：delta 事件仍带字符串 delta（纯推理增量时为 ''），并可能附带 reasoningDelta；
   // done 事件保留 content，并新增 reasoning 与 finishReason（服务商未返回时为 null）。
-  ipcMain.handle('chat:start', async (event, requestId, provider, messages, options) => {
+  trustedHandle('chat:start', async (event, requestId, provider, messages, options) => {
     const controller = new AbortController();
     jobs.set(requestId, controller);
     const sender = event.sender;
@@ -2732,9 +2737,9 @@ app.whenReady().then(async () => {
       return { ok: false, error: message };
     } finally { jobs.delete(requestId); }
   });
-  ipcMain.on('chat:cancel', (_event, requestId) => { const controller = jobs.get(requestId); if (controller) controller.abort(); });
+  trustedOn('chat:cancel', (_event, requestId) => { const controller = jobs.get(requestId); if (controller) controller.abort(); });
 
-  ipcMain.handle('chat:complete', async (_event, provider, messages, options) => {
+  trustedHandle('chat:complete', async (_event, provider, messages, options) => {
     try {
       const result = await streamChatWithRetry(provider, messages, options || {}, () => {});
       return { ok: true, content: result.content || '', reasoning: result.reasoning || '', finishReason: result.finishReason || null };
@@ -2742,7 +2747,7 @@ app.whenReady().then(async () => {
       return { ok: false, error: formatChatError(error) };
     }
   });
-  ipcMain.handle('image:start', async (event, requestId, provider, input) => {
+  trustedHandle('image:start', async (event, requestId, provider, input) => {
     const controller = new AbortController();
     jobs.set(requestId, controller);
     const sender = event.sender;
@@ -2755,9 +2760,9 @@ app.whenReady().then(async () => {
       return { ok: false, error: error?.message || String(error) };
     } finally { jobs.delete(requestId); }
   });
-  ipcMain.on('image:cancel', (_event, requestId) => { const controller = jobs.get(requestId); if (controller) controller.abort(); });
+  trustedOn('image:cancel', (_event, requestId) => { const controller = jobs.get(requestId); if (controller) controller.abort(); });
 
-  ipcMain.handle('image:save', async (_event, image, suggestedName) => {
+  trustedHandle('image:save', async (_event, image, suggestedName) => {
     let bytes = null;
     let ext = 'png';
     if (typeof image === 'string' && image.startsWith('data:image/')) {
@@ -2786,7 +2791,7 @@ app.whenReady().then(async () => {
     return true;
   });
 
-  ipcMain.handle('conversation:export', async (_event, payload) => {
+  trustedHandle('conversation:export', async (_event, payload) => {
     const { filename, content } = payload || {};
     if (typeof content !== 'string') throw new Error('导出内容无效。');
     const result = await dialog.showSaveDialog({ defaultPath: filename || 'conversation.md', filters: [{ name: 'Markdown', extensions: ['md'] }, { name: '纯文本', extensions: ['txt'] }, { name: 'JSON', extensions: ['json'] }, { name: '全部文件', extensions: ['*'] }] });
@@ -2795,7 +2800,7 @@ app.whenReady().then(async () => {
     return true;
   });
 
-  ipcMain.handle('file:import', async (_event, options = {}) => {
+  trustedHandle('file:import', async (_event, options = {}) => {
     const textExts = ['txt', 'md', 'markdown', 'json', 'csv', 'log', 'yaml', 'yml'];
     const extraExts = Array.isArray(options?.extensions) ? options.extensions.map((ext) => String(ext).replace(/^\./, '').toLowerCase()).filter(Boolean) : [];
     const allExts = [...new Set([...textExts, ...extraExts])];
@@ -2813,35 +2818,31 @@ app.whenReady().then(async () => {
     return { name, size: stat.size, mime, base64: (await fs.readFile(filePath)).toString('base64') };
   });
 
-  ipcMain.handle('plugin:directory', () => pluginsDir());
-  ipcMain.handle('plugin:open', async () => {
+  trustedHandle('plugin:directory', () => pluginsDir());
+  trustedHandle('plugin:open', async () => {
     const dir = pluginsDir();
     await fs.mkdir(dir, { recursive: true });
     const error = await shell.openPath(dir);
     if (error) throw new Error(error);
     return dir;
   });
-  ipcMain.handle('plugin:list', () => pluginList());
-  ipcMain.handle('plugin:install', () => pluginInstallFromDialog());
-  ipcMain.handle('plugin:install-file', async (_event, filePath) => {
-    if (!filePath || typeof filePath !== 'string') throw new Error('插件文件路径无效。');
-    return pluginInstallFromBuffer(await fs.readFile(filePath));
-  });
-  ipcMain.handle('plugin:uninstall', (_event, pluginId) => pluginUninstall(pluginId));
-  ipcMain.handle('plugin:set-enabled', (_event, pluginId, enabled) => pluginSetEnabled(pluginId, enabled));
-  ipcMain.handle('plugin:set-config', (_event, pluginId, config) => pluginSetConfig(pluginId, config));
-  ipcMain.handle('plugin:reset-config', (_event, pluginId) => pluginResetConfig(pluginId));
-  ipcMain.handle('plugin:read', (_event, pluginId, relPath, encoding) => pluginReadFile(pluginId, relPath, encoding));
-  ipcMain.handle('plugin:file', (_event, pluginId, payload) => pluginFileOp(pluginId, payload));
-  ipcMain.handle('plugin:vars-load', () => pluginVarsLoad());
-  ipcMain.handle('plugin:vars-save', (_event, vars) => pluginVarsSave(vars));
-  ipcMain.handle('backup:export', (_event, state) => backupExport(state));
-  ipcMain.handle('backup:import', () => backupImport());
-  ipcMain.handle('backup:auto-list', () => listAutoBackups());
-  ipcMain.handle('backup:auto-create', () => createAutoBackup('manual'));
-  ipcMain.handle('backup:auto-restore', (_event, id) => restoreAutoBackup(id));
-  ipcMain.handle('backup:auto-delete', (_event, id) => deleteAutoBackup(id));
-  ipcMain.handle('feedback:export', async (event, payload = {}) => {
+  trustedHandle('plugin:list', () => pluginList());
+  trustedHandle('plugin:install', () => pluginInstallFromDialog());
+  trustedHandle('plugin:uninstall', (_event, pluginId) => pluginUninstall(pluginId));
+  trustedHandle('plugin:set-enabled', (_event, pluginId, enabled) => pluginSetEnabled(pluginId, enabled));
+  trustedHandle('plugin:set-config', (_event, pluginId, config) => pluginSetConfig(pluginId, config));
+  trustedHandle('plugin:reset-config', (_event, pluginId) => pluginResetConfig(pluginId));
+  trustedHandle('plugin:read', (_event, pluginId, relPath, encoding) => pluginReadFile(pluginId, relPath, encoding));
+  trustedHandle('plugin:file', (_event, pluginId, payload) => pluginFileOp(pluginId, payload));
+  trustedHandle('plugin:vars-load', () => pluginVarsLoad());
+  trustedHandle('plugin:vars-save', (_event, vars) => pluginVarsSave(vars));
+  trustedHandle('backup:export', (_event, state) => backupExport(state));
+  trustedHandle('backup:import', () => backupImport());
+  trustedHandle('backup:auto-list', () => listAutoBackups());
+  trustedHandle('backup:auto-create', () => createAutoBackup('manual'));
+  trustedHandle('backup:auto-restore', (_event, id) => restoreAutoBackup(id));
+  trustedHandle('backup:auto-delete', (_event, id) => deleteAutoBackup(id));
+  trustedHandle('feedback:export', async (event, payload = {}) => {
     const win = BrowserWindow.fromWebContents(event.sender) || mainWindow;
     const now = new Date();
     const stampText = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}-${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}${String(now.getSeconds()).padStart(2, '0')}`;
@@ -2892,12 +2893,12 @@ app.whenReady().then(async () => {
       throw new Error(`写入反馈包失败：${error?.message || error}`);
     }
   });
-  ipcMain.handle('image:delete-file', async (_event, name) => {
+  trustedHandle('image:delete-file', async (_event, name) => {
     const safe = path.basename(String(name || ''));
     if (!safe || safe === '.' || safe === '..') return false;
     try { await fs.unlink(path.join(imagesDir(), safe)); return true; } catch { return false; }
   });
-  ipcMain.handle('image:read-data', async (_event, target) => {
+  trustedHandle('image:read-data', async (_event, target) => {
     const raw = typeof target === 'string' ? target : (target && typeof target === 'object' ? target.file : '');
     const safe = path.basename(String(raw || ''));
     if (!safe || safe === '.' || safe === '..') return '';
@@ -2908,7 +2909,7 @@ app.whenReady().then(async () => {
       return `data:${mime};base64,${bytes.toString('base64')}`;
     } catch { return ''; }
   });
-  ipcMain.handle('image:cleanup', async (_event, keepFiles) => {
+  trustedHandle('image:cleanup', async (_event, keepFiles) => {
     const keep = new Set((Array.isArray(keepFiles) ? keepFiles : []).map((name) => path.basename(String(name))));
     let dirents = [];
     try { dirents = await fs.readdir(imagesDir(), { withFileTypes: true }); } catch { dirents = []; }
@@ -2919,32 +2920,32 @@ app.whenReady().then(async () => {
     }
     return removed;
   });
-  ipcMain.handle('app:data-dir', () => app.getPath('userData'));
-  ipcMain.handle('app:open-data-dir', async () => {
+  trustedHandle('app:data-dir', () => app.getPath('userData'));
+  trustedHandle('app:open-data-dir', async () => {
     const dir = app.getPath('userData');
     await fs.mkdir(dir, { recursive: true });
     const error = await shell.openPath(dir);
     if (error) throw new Error(error);
     return dir;
   });
-  ipcMain.on('app:generating', (event, active) => {
+  trustedOn('app:generating', (event, active) => {
     if (mainWindow && event.sender === mainWindow.webContents) activeGeneration = Boolean(active);
   });
-  ipcMain.handle('window:set-zoom', (event, zoom) => {
+  trustedHandle('window:set-zoom', (event, zoom) => {
     const value = Math.min(1.6, Math.max(0.8, Number(zoom) || 1));
     const win = BrowserWindow.fromWebContents(event.sender);
     if (win) { try { win.webContents.setZoomFactor(value); } catch { /* ignore */ } }
     return value;
   });
-  ipcMain.handle('window:set-fullscreen', (event, flag) => {
+  trustedHandle('window:set-fullscreen', (event, flag) => {
     const win = BrowserWindow.fromWebContents(event.sender);
     if (!win) return false;
     try { win.setFullScreen(Boolean(flag)); return win.isFullScreen(); }
     catch { return false; }
   });
-  ipcMain.handle('clipboard:write', (_event, text) => { clipboard.writeText(String(text ?? '')); return true; });
+  trustedHandle('clipboard:write', (_event, text) => { clipboard.writeText(String(text ?? '')); return true; });
 
-  ipcMain.handle('character:export', async (_event, persona) => {
+  trustedHandle('character:export', async (_event, persona) => {
     if (!persona || typeof persona !== 'object') throw new Error('角色数据无效。');
     const safeName = String(persona.name || 'character').replace(/[\\/:*?"<>|]/g, '_').slice(0, 60) || 'character';
     const result = await dialog.showSaveDialog({ defaultPath: `${safeName}.character.json`, filters: [{ name: '角色卡 JSON', extensions: ['json'] }] });
@@ -2967,7 +2968,7 @@ app.whenReady().then(async () => {
     await fs.writeFile(result.filePath, JSON.stringify(card, null, 2), 'utf8');
     return true;
   });
-  ipcMain.handle('character:pick-file', async () => {
+  trustedHandle('character:pick-file', async () => {
     const result = await dialog.showOpenDialog(mainWindow || undefined, {
       properties: ['openFile'],
       filters: [{ name: '角色卡（PNG / JSON）', extensions: ['png', 'json'] }],
@@ -2977,7 +2978,7 @@ app.whenReady().then(async () => {
     const data = await fs.readFile(filePath);
     return { name: path.basename(filePath), base64: data.toString('base64') };
   });
-  ipcMain.handle('character:import', async () => {
+  trustedHandle('character:import', async () => {
     const result = await dialog.showOpenDialog({ properties: ['openFile'], filters: [{ name: '角色卡 JSON', extensions: ['json'] }] });
     if (result.canceled || !result.filePaths?.[0]) return null;
     let data;
