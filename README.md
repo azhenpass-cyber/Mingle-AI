@@ -1,0 +1,85 @@
+Mingle AI
+========
+
+Windows x64 桌面 AI 聊天与图片创作工具。当前版本只连接 AI 服务，不提供真人通讯。
+
+功能
+----
+
+- **会话**：多会话、全文搜索（标题/消息/标签）、置顶、收藏、文件夹、标签、重命名、批量删除、自动标题（取首条用户消息）；列表标题与筛选标签会显示当前生效的收藏/角色/文件夹/搜索条件；删除会话后可在提示条中撤销。
+- **消息**：Markdown 渲染与代码高亮（可复制代码块）、流式输出、停止生成、重新生成并保留多个回答版本可切换、编辑用户消息后重发、删除单条消息、从任意消息分支新对话、复制、朗读（系统 TTS，语速可调）。
+- **模型控制**：每个会话可单独选择接口/模型/温度/最大输出长度；输入框下方的模型名是按钮，点开可按接口分组选择全部可用模型（支持搜索、跨接口切换、恢复默认）；接口支持一键拉取模型列表；聊天接口编辑页支持「保存并测试」，测试通过后才保存，失败会保留表单并显示原因。
+- **导出**：当前对话导出为 Markdown / TXT / JSON。
+- **附件**：选择或直接拖入文本文件（txt/md/json/csv/yaml/log，≤512KB）随消息发送给模型。
+- **角色中心**（设置 → 角色）：Tavo 风格封面卡片网格页面，顶部搜索/分类筛选与「新建」「导入角色卡」按钮，点击卡片打开角色详情弹窗（用这个角色聊天、编辑、导出、删除及设定/开场白/示例对话/扩展设置展示）。不再内置任何角色卡，只保留用户自己导入/新建的角色（所有角色都可以删除）；角色卡（头像、分类、简介、性格标签、系统提示词、开场白、示例对话、语音/生图扩展设置）支持 JSON 导入导出，也支持直接导入带 `chara` / `ccv3` 数据的 PNG 角色卡（SillyTavern / Character Card V2、V3），以及 SillyTavern 导出的 V2/V3 角色卡 JSON：自动把角色卡自带的 `character_book` 转成世界书并启用，PNG 原图作为头像；`{{char}}` / `{{user}}` / `<BOT>` / `<USER>` 宏在开场白、示例对话、系统提示词和世界书中都会按当前用户名动态替换；新对话自动带上开场白，角色有多条开场白时会弹出选择；示例对话作为 few-shot 随请求发送。
+- **预设与世界书**（设置 → 预设 / 世界书）：Tavo 风格居中单列列表页（搜索框 + 「新建」「导入」胶囊按钮 + 列表行与「编辑/导出/删除」菜单，点击行进入编辑视图，顶部「返回列表」）。不再内置预设，只保留用户导入 / 新建的预设；预设由多条可开关的条目组成（仿 Tavo 条目卡片：展开编辑、上移下移、复制、删除、开关单独启用 / 停用，只拼接启用条目），可新建、编辑、导入导出 JSON，在「模型与参数」里按会话绑定；支持导入 SillyTavern 聊天补全预设 JSON（自动把每条启用的系统提示词转成可开关条目，读取温度与最大输出长度，并解析 `{{user}}` / `{{char}}` / `{{random::…}}` 等常用宏）。世界书支持多本、条目级关键词触发 / 常驻、优先级与开关，聊天时自动扫描最近 6 条消息并把命中的设定注入系统提示词。正则规则同样带独立开关，只作用于 AI 回复的显示效果。
+- **导入兼容清单**：
+  - **角色卡**：Mingle 导出 JSON；SillyTavern / Character Card V1/V2/V3 的 JSON 与 PNG（`chara` / `ccv3`，含可选 V3 `assets`）；Character Card V3 `.charx`（ZIP 内 `card.json` + `assets/*`）；RisuAI / TavernAI 平铺字段（`char_name` / `char_persona` / `world_scenario` / `char_greeting` / `example_dialogue` 等）；角色卡内置 `character_book` 自动转世界书；角色卡 `extensions.regex_scripts` 自动导入正则（按文件默认开关）。
+  - **预设**：Mingle / 条目式 JSON；SillyTavern 聊天补全预设（`prompts` + `prompt_order`，保留条目默认开关、温度与最大输出长度）；SillyTavern 文本补全预设字段（`system_prompt` / `new_chat_prompt` / `jailbreak_prompt` / `nsfw_prompt` / `impersonation_prompt` / `assistant_prefill` / `instructions`）。
+  - **世界书**：Mingle 世界书；SillyTavern `entries` 数组/对象格式；角色卡 `character_book` 包装；裸条目数组/条目映射；支持 `keys` / `key` / `comment` / `content` / `constant` / `disable` / `disabled` / `selective` / `keysecondary` 等字段；导入后条目按列表顺序从上到下发送。
+  - **正则**：Mingle 导出 JSON；SillyTavern `regex_scripts` / `regexScripts`（`findRegex` / `replaceString` / `disabled` 等）；角色卡 `extensions.regex_scripts`；数组或 `rules` / `scripts` 包装；按文件默认开关状态导入，可随时手动调整。
+  - 说明：SillyTavern 世界书的 `selectiveLogic` 多条件逻辑、分组/概率、`position` / `depth` 注入位置等高级语义不会完整模拟；预设中 `user` / `assistant` 示例条目不会注入系统提示词；`.charx` 不支持 ZIP64 或加密包。
+- **示例素材**：`samples/characters/`（林深、苏晚、顾青崖 3 张角色卡）、`samples/presets/`（学术严谨、沉浸角色扮演）、`samples/worldbooks/`（云栖魔法学院、雾港赛博城），均可在界面里用「导入」按钮直接加载。
+- **界面主题与缩放**：默认「极简 · 纸白」风格（白底黑字、细线分隔、扁平极简按钮），在「设置 → 主题」可切换 5 套风格：极简纸白 / 极简雾蓝 / 极简暖砂 / 极简夜墨（深色）/ 经典青绿；选择即时生效并持久化。窗口默认 1.15 倍缩放，可在同一页用滑块调整（85%–150%）。
+- **Tavo 风格主界面**：主界面为三栏布局——左侧会话列表（品牌栏、搜索、批量管理、新建对话、用当前角色新建、全部聊天/收藏/角色/文件夹筛选、会话行与角色头像、本地数据状态），中间聊天区（无顶栏、消息流与底部输入框），右侧功能面板（当前角色与对话、生图设置、聊天 API、角色、图片创作、工作流、预设、世界书、正则、长记忆、插件、设置入口）。「反馈 / 报错」入口保留在侧栏底部与设置页，右侧面板不再重复显示。点击右侧入口进入全屏设置页，左侧导航切换生图设置、模型与服务、角色、图片创作、工作流中心、预设、世界书、正则、记忆、插件、设置（含用户身份、主题、数据与备份）；设置页顶部居中标题、左上角「返回」，有未保存修改时底部显示提示条。角色页为 3:4 封面卡片网格 + 详情弹窗；预设/世界书、插件为居中单列列表页（搜索 + 胶囊按钮 + 列表行/折叠详情）；设置与模型服务为分组卡片行。应用内快捷键保持精简；输入框 Enter 发送 / Shift+Enter 换行；模型选择、角色选择、会话设置、图片详情、快捷指令、配图确认、请求预览等弹窗支持 Esc 关闭、Tab 焦点循环与关闭后焦点恢复；反馈、改写、导出、开场白等弹窗支持 Esc 关闭。
+- **启动与新建对话**：默认打开并恢复上一次会话（记住 `lastSessionId`）；没有任何会话时不会自动创建默认会话，而是显示角色选择起始页。首次启动没有角色卡时停在起始页，提供「新建角色卡 / 导入角色卡 / 管理角色卡」，并提示先配置聊天接口，不再一启动就弹出系统文件选择框。新建对话必须选择角色卡；没有角色卡时会自动跳到「设置 → 角色」并唤起导入角色卡文件选择；侧栏顶部提供「用当前角色新建对话」快捷入口；选择角色后如有多个开场白会弹出开场白选择。删除最后一个会话后会回到角色选择起始页。
+- **聊天滚动**：AI 吐字时可以自由上下滑动，不会被强制拉回底部；滑回底部后恢复自动跟随，不在底部时右下角显示「回到底部」按钮。
+  - 模型与服务：聊天 API、模型设置、语音服务（朗读引擎 / 语音设置）；生图接口与参数在独立的「生图设置」页。
+  - 用户身份：显示名称与头像颜色，用于聊天气泡署名、侧栏头像和对话导出。
+  - 正则：只作用于聊天中 AI 回复的显示，不修改原文、不发送给模型；支持启用/停用开关、标志位、错误提示、实时效果预览、导入 / 导出 JSON（兼容 SillyTavern `regex_scripts` 的 `findRegex` / `replaceString` / `disabled`，导入时严格遵循文件里的默认开关状态）。
+  - 导入规则：导入预设、世界书、正则时严格遵循文件里的默认开关状态（支持 `enabled` / `disable` / `disabled`），不会强制全部打开或全部关闭；SillyTavern 世界书对象格式与角色卡内置世界书均按条目原状态导入。
+  - 记忆：会话长记忆（AI 总结）+ 全局长期记忆。会话长记忆可设置短记忆长度（最近 N 条原文发给模型，默认 50）、自动总结间隔（每 N 条可总结消息自动总结一次，0 = 仅手动）、长记忆 API（跟随会话或指定聊天接口），记忆策略为滚动摘要；全局记忆条目带独立开关，随每次对话注入系统提示词。
+  - 插件与设置：Tavo 插件管理（安装 .tpg/.zip、启用/停用、按 manifest 自动渲染设置表单、卸载、更新）；数据目录（复制/打开文件夹）、数据统计、导出全部数据备份（含图片与头像文件、不含接口密钥）和导入恢复备份（会保留本机已有接口密钥）。反馈/报错 ZIP 默认只包含版本、日志、接口名称/地址/模型/路径和最近报错，不包含当前对话文本与界面截图；需要时在反馈弹窗中手动勾选。
+- **会话记忆（聊天页右下角）**：聊天页右下角有悬浮记忆按钮（有未总结消息时显示数字角标），点开为右侧记忆抽屉：可开关当前会话的长期记忆、查看统计（消息总数 / 短记忆条数 / 待总结）、查看并手动编辑长期记忆、点击「AI 总结」调用 AI 把早期对话整理成前情提要、保存修改，以及跳转记忆设置。长期记忆按会话保存，作为「长期记忆 · 前情提要」拼进系统提示词（角色/世界书之后、全局记忆之前）；只发送最近 N 条原文对话，更早的内容由摘要提供。
+- **会话扩展菜单**：会话行右键或「⋯」按钮弹出菜单：置顶 / 取消置顶、改名、开始新聊天（沿用该会话的角色/模型/预设）、复制聊天、导出（Markdown / TXT / JSON）、删除。
+- **工作流中心**：导入 ComfyUI API 格式工作流 JSON、分类管理、设为当前、自动识别正向/负向提示词、宽高、步数、CFG、采样器与 LoRA 节点（支持 rgthree Power Lora Loader 的多个 LoRA），支持手动修正映射与 LoRA 权重，并保留手动映射（重新打开/保存不会被自动识别覆盖）；支持 SDXL 的 `text_g` / `text_l` 提示词字段、KSamplerAdvanced 的 `noise_seed`、带自定义请求头的 ComfyUI 取图与进度查询。
+- **聊天内配图**：配置好生图接口后，AI 会在正文需要配图的段落之间插入一个 ` ```img ` 代码块（内容为 `{"title":"…","prompt":"…"}`），应用按块所在位置把图片卡片插入正文并自动生成（支持查看大图、保存、重画、失败重试、取消）。在「设置 → 模型与服务 → 生图设置 → 聊天每轮配图数量」可选择自动（按篇幅和剧情，最多 6 张）/ 指定张数（1–12 张）/ 关闭；用户也可在消息里直接指定张数。旧版 `<image>…</image>` 格式仅用于兼容历史消息。每次生成随机 seed，重新生成时按版本分别保存各自的图片。**图片缓存**：已生成的图片按「提示词 + 负向词 + 尺寸 + 接口/工作流版本/模型 + 步数/CFG/采样器/LoRA」缓存并落盘，相同请求（包括重启后对账、失败重试）直接复用缓存不再调用生图服务；上次退出时未完成的聊天配图在启动时自动恢复排队，已完成的直接显示缓存；聊天里点「重画」或图片工作室点「重画（忽略缓存）」才会强制生成新图。清空图片历史会清理磁盘文件，并把聊天中引用的图片标为可重试。
+- **图片工作室 / 生图接口**：支持 OpenAI 兼容生图、中转站 `/v1/images/generations`（返回 b64 或图片 URL 均可）、Gemini 原生生图（`/v1beta/models/{模型}:generateContent`，自动换算宽高比并在不支持 imageConfig 时降级重试）、NovelAI / NAI（`/ai/generate-image`，Bearer 密钥，自动解析返回的 zip 压缩包，支持 NAI Diffusion 4.5 / 4 / 3 等模型与 v4 提示词结构）、ComfyUI、SD WebUI、自定义 HTTP 接口；生图任务队列（排队/生成中/完成/失败/取消）、进度提示、失败重试、任务历史、图片详情页（提示词、尺寸、接口、模型、工作流等参数回溯）；图片工作室提供「重画（忽略缓存）」按钮。缓存键包含提示词、负向词、尺寸、接口、工作流版本、模型、步数/CFG/采样器/LoRA 等参数；清空图片历史时会同步清理磁盘图片并把聊天中引用到的图片标为可重试，不再卡在排队。图片文件保存在用户数据目录 `images/` 下，`state.json` 只记录文件名。
+- **语音**：朗读 AI 回复（Windows 系统语音，语速可调，可开启自动朗读）。当前版本不包含语音输入/语音识别功能。
+- **聊天接口**：OpenAI 兼容接口、Anthropic、Google Gemini、Ollama。Ollama 会传递最大输出长度（`num_predict`）；Anthropic 会自动合并连续同角色消息并处理开场白导致的 assistant 开头。
+- **插件（Tavo 兼容）**：设置 → 插件可安装 `.tpg` / `.zip` 插件包（根目录或单一嵌套目录带 `manifest.json`，兼容 specVersion 1/2），支持启用/停用、卸载、按 `contributes.settings.schema` 自动渲染设置表单（switch/select/slider/text/textarea/info/divider/break/list）、读取插件多语言资源与封面。运行时为每个插件提供作用域内的 `tavo` 门面（entry.js 与 HTML 片段共享）：`plugin.config`、`plugin.i18n`、`plugin.on/onInputAction/onSidebarAction/onLastMessageAction`、`chat.current/update`、`message.find/get/count/current/append/update/delete/variant.*`、`input.*`、`generate`、`image.generate`、`tts.*`、`memory.*`、`character/persona/preset/lorebook/regex` 读写、`file.save/load/delete/exists/url/list/import/export`（按插件隔离的 chat/global 沙盒）、`variable.*` 与 `tavo.get/set/update/unset`（global/chat/character/message 作用域）、`utils.toast/openUrl/select/ask/preview/export`、`app.version`、`vector.collection`（空实现降级）。支持 HTML 片段挂载点 `/chat/head/*`、`/chat/body/start|end`、`/messages/*`，输入框插件动作菜单、侧栏插件动作、最后一条消息动作，以及 `chat:opened/closed/updated`、`message:added/updated/deleted/changed`、`input:beforeSend/afterSend`、`generation:prepare/success/error/cancelled` 钩子；消息正文容器带 `.tav-bubble-content-body` 等 Tavo 兼容类。已实测可加载 iFruit OS 2.10.0、Saber Phone 5.6.5、ComfyUI Connector 7.1.33、Tavo 对话增强 1.0.0、文档解析器 1.0.2（text/markdown/csv/json/pdf/docx/xlsx/pptx 文件处理器可作为附件解析来源，启用对应开关后生效）。
+- **本地优先**：API 密钥由 Windows Electron safeStorage 加密后保存在本机；聊天记录、角色、工作流和图片历史保存在本机用户数据目录。仅允许运行一个应用实例；生成过程中会定时保存当前进度；状态文件损坏时会先备份为 `state.json.corrupt-*.bak` 再提示，不会直接覆盖。导出反馈/报错 ZIP 时默认不附带当前对话文本与界面截图，需要时由用户手动勾选。
+
+首次使用
+--------
+
+1. 首次启动如果没有角色卡，会停在聊天起始页；可以点击「新建角色卡」直接创建，或导入 PNG / JSON 角色卡，也可以进入「管理角色卡」查看和编辑已有角色。
+2. 选中角色卡后即可开始对话（默认恢复上一次会话；不会自动创建空白会话）。如果还没有配置聊天接口，起始页与聊天页都会显示「配置聊天接口」引导；到右侧「聊天 API」或「模型与服务」添加聊天服务商并填写 API 地址、模型和密钥（可点“获取模型列表”），推荐使用「保存并测试」，测试通过后自动保存。Ollama 需要先在本机运行服务。
+3. 图片创作需要另行添加生图接口；ComfyUI 先在「工作流中心」导入工作流并设为当前，再在图片工作室生成。
+4. 朗读使用 Windows 系统语音，可在「模型与服务 → 语音服务」调整语速和自动朗读；当前版本不提供语音输入。
+
+Windows 版本
+------------
+
+- 目标平台：Windows 10/11 x64。
+- 当前可用便携包：`release-package/Mingle AI-0.1.0-win.zip`。解压后运行 `Mingle AI.exe`。
+- ZIP 中的程序未配置代码签名，Windows 可能显示发布者未知提示。
+- 插件在「设置 → 插件」中安装和管理，支持 Tavo 的 `.tpg` / `.zip` 插件包；插件文件保存在用户数据目录的 `plugins/` 下，插件沙盒文件保存在 `plugin-data/` 下。插件代码与宿主页面同权限运行，请只安装可信来源的插件。
+
+安全与发布
+----------
+
+- 仓库只跟踪源码、文档、示例素材和测试脚本；`release-package/`、`dist/`、安装包、`node_modules/`、用户数据、API 密钥和含成人内容的本地工作流已由 `.gitignore` 排除。
+- 不要把别人提供的 EXE / ZIP 合并进仓库或转存为 Release；发布包只从本仓库可信提交/标签自行构建，并在 GitHub Releases 中提供。
+- 当前程序未做代码签名，Windows 可能提示发布者未知；详细的安全边界、协作建议和漏洞反馈方式见 [SECURITY.md](SECURITY.md)。
+
+开发运行
+--------
+
+需要 Node.js 22.12 或更新版本。
+
+> 注意：项目必须放在普通可写目录（例如 `E:\codex\chat-app`）。不要放在带沙箱 ACL（低完整性级别 + 拒绝写入）的目录，否则 Electron 程序会一启动就退出。
+
+开发或测试时可以用环境变量 `MINGLE_USER_DATA_DIR` 指定独立的数据目录（插件、状态、图片都会写到该目录），避免影响正式数据。
+
+```powershell
+npm install
+npm run build
+npm start
+```
+
+生成 Windows x64 便携 ZIP：
+
+```powershell
+npx electron-builder --win zip --config.directories.output=release-package
+```

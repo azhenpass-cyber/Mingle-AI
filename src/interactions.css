@@ -1,0 +1,89 @@
+/* ============ 全局按钮交互：方案 C 磁吸光晕 ============ */
+html {
+  --mg-glow-on-accent: rgba(255, 255, 255, .36);
+  --mg-glow-on-surface: color-mix(in srgb, var(--t-accent, #337f74) 18%, transparent);
+  --mg-ring: color-mix(in srgb, var(--t-accent, #337f74) 30%, transparent);
+}
+html[data-theme="ink"] {
+  --mg-glow-on-accent: color-mix(in srgb, #000 40%, transparent);
+  --mg-glow-on-surface: rgba(255, 255, 255, .20);
+  --mg-ring: color-mix(in srgb, #fff 26%, transparent);
+}
+
+button.mg-fx {
+  --mg-tx: 0px;
+  --mg-ty: 0px;
+  --mg-gx: 50%;
+  --mg-gy: 50%;
+  --mg-glow: var(--mg-glow-on-surface);
+  isolation: isolate;
+  overflow: hidden;
+  translate: var(--mg-tx) var(--mg-ty);
+  will-change: translate;
+  transition:
+    translate .2s cubic-bezier(.2, .8, .2, 1),
+    scale .12s ease,
+    box-shadow .2s ease,
+    background-color .16s ease,
+    border-color .16s ease,
+    color .16s ease,
+    opacity .16s ease;
+}
+button.mg-fx::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(120px circle at var(--mg-gx) var(--mg-gy), var(--mg-glow), transparent 68%);
+  opacity: 0;
+  transition: opacity .2s ease;
+}
+button.mg-fx:hover:not(:disabled)::before { opacity: 1; }
+button.mg-fx:hover:not(:disabled) { box-shadow: 0 6px 18px rgba(0, 0, 0, .10), 0 0 0 1px color-mix(in srgb, var(--t-accent, #337f74) 22%, transparent); }
+button.mg-fx.mg-pos { position: relative; }
+button.mg-fx.mg-pressing,
+button.mg-fx:active:not(:disabled) { scale: .955; }
+button.mg-fx.mg-flash { animation: mgGlowFlash .52s ease-out; }
+button.mg-fx:disabled::before { display: none; }
+button.mg-fx:disabled { translate: 0 0; }
+button.mg-fx:focus-visible { box-shadow: 0 0 0 2px var(--t-surface, #fff), 0 0 0 4px var(--mg-ring); }
+
+/* 深色实底主按钮：光斑使用反色，避免在白/浅色主按钮上看似无反馈 */
+button.mg-fx.save-button,
+button.mg-fx.generate-button,
+button.mg-fx.send-button,
+button.mg-fx.new-chat-button,
+button.mg-fx.primary,
+button.mg-fx.cc-btn.primary,
+button.mg-fx.tavo-plugin-pill-primary,
+button.mg-fx.tavo-plugin-btn-primary,
+button.mg-fx.app-confirm-ok,
+.tavo-side-actions button.icon-button:last-child.mg-fx {
+  --mg-glow: var(--mg-glow-on-accent);
+}
+
+/* 危险操作：柔和红光 */
+button.mg-fx.cc-danger,
+button.mg-fx.icon-button.danger,
+button.mg-fx.session-delete,
+button.mg-fx.app-confirm-ok.danger {
+  --mg-glow: color-mix(in srgb, var(--t-danger, #b5483f) 28%, transparent);
+}
+
+/* 透明/浅色按钮在 hover 时保留各自阴影优先级较高的样式；这里只补最新主题的描边反馈 */
+html[data-theme="ink"] button.mg-fx:hover:not(:disabled) {
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .35), 0 0 0 1px color-mix(in srgb, #fff 22%, transparent);
+}
+
+@keyframes mgGlowFlash {
+  0% { box-shadow: 0 0 0 0 var(--mg-ring), 0 6px 18px rgba(0, 0, 0, .10); }
+  100% { box-shadow: 0 0 0 12px transparent, 0 6px 18px rgba(0, 0, 0, .10); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button.mg-fx { transition: background-color .16s, border-color .16s, color .16s, box-shadow .16s; translate: 0 0 !important; }
+  button.mg-fx::before { transition: none; }
+  button.mg-fx.mg-flash { animation: none; }
+}

@@ -1,0 +1,720 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="paper">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Mingle AI · 按钮交互方案预览</title>
+<style>
+  :root {
+    --bg: #f4f4f3;
+    --surface: #ffffff;
+    --surface-2: #fafafa;
+    --surface-3: #efefee;
+    --ink: #141414;
+    --ink-2: #4b4b4b;
+    --muted: #8b8b8b;
+    --line: #e6e6e4;
+    --line-strong: #c8c8c5;
+    --accent: #111111;
+    --accent-ink: #ffffff;
+    --accent-soft: #ececeb;
+    --danger: #b5483f;
+    --danger-soft: rgba(181, 72, 63, .09);
+    --shadow: 0 14px 36px rgba(0, 0, 0, .08);
+  }
+  html[data-theme="classic"] {
+    --bg: #f1f3f2;
+    --surface: #ffffff;
+    --surface-2: #f8faf9;
+    --surface-3: #eef3f1;
+    --ink: #27343a;
+    --ink-2: #4c5c5a;
+    --muted: #879298;
+    --line: #e1e8e4;
+    --line-strong: #b9cfc8;
+    --accent: #337f74;
+    --accent-ink: #ffffff;
+    --accent-soft: #e6f1ed;
+    --danger: #bd5749;
+    --danger-soft: rgba(189, 87, 73, .10);
+    --shadow: 0 14px 36px rgba(31, 45, 42, .10);
+  }
+  html[data-theme="ink"] {
+    color-scheme: dark;
+    --bg: #121315;
+    --surface: #191a1c;
+    --surface-2: #1f2023;
+    --surface-3: #26282c;
+    --ink: #ececeb;
+    --ink-2: #b7b9bd;
+    --muted: #80848a;
+    --line: #2b2d31;
+    --line-strong: #3d4046;
+    --accent: #e8e8e6;
+    --accent-ink: #141414;
+    --accent-soft: #26282c;
+    --danger: #e07b70;
+    --danger-soft: rgba(224, 123, 112, .12);
+    --shadow: 0 16px 40px rgba(0, 0, 0, .5);
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "DM Sans", "Noto Sans SC", system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    transition: background .2s ease, color .2s ease;
+  }
+  button { font: inherit; color: inherit; }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 11px 22px;
+    background: color-mix(in srgb, var(--surface) 88%, transparent);
+    border-bottom: 1px solid var(--line);
+    backdrop-filter: blur(14px);
+  }
+  .topbar-title { min-width: 0; flex: 1; font-size: 12px; font-weight: 600; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .topbar-status {
+    flex: 0 0 auto;
+    max-width: 320px;
+    padding: 5px 10px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--surface-2);
+    color: var(--muted);
+    font-size: 11px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .topbar-status.chosen { border-color: var(--accent); background: var(--accent-soft); color: var(--ink); font-weight: 600; }
+  .copy-btn {
+    flex: 0 0 auto;
+    height: 30px;
+    padding: 0 11px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--ink-2);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background .16s, border-color .16s, transform .14s;
+  }
+  .copy-btn:hover { background: var(--surface-3); border-color: var(--line-strong); color: var(--ink); }
+  .copy-btn:active { transform: scale(.96); }
+
+  .page { width: min(1060px, 100%); margin: 0 auto; padding: 28px 22px 90px; }
+  .hero { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; flex-wrap: wrap; margin-bottom: 18px; }
+  .eyebrow { display: block; margin-bottom: 7px; color: var(--muted); font-size: 10px; font-weight: 700; letter-spacing: .13em; text-transform: uppercase; }
+  .hero h1 { margin: 0; font-size: clamp(22px, 3.2vw, 31px); line-height: 1.25; font-weight: 650; letter-spacing: -.02em; }
+  .hero p { max-width: 620px; margin: 9px 0 0; color: var(--muted); font-size: 12px; line-height: 1.8; }
+  .hero-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .theme-switch { display: inline-flex; padding: 3px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); }
+  .theme-switch button {
+    height: 28px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 11px;
+    cursor: pointer;
+    transition: background .16s, color .16s;
+  }
+  .theme-switch button:hover { color: var(--ink); }
+  .theme-switch button.active { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: 0 1px 4px rgba(0, 0, 0, .08); }
+
+  .scheme-nav { display: flex; gap: 7px; flex-wrap: wrap; margin-bottom: 16px; }
+  .scheme-nav a {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 29px;
+    padding: 0 10px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--surface);
+    color: var(--ink-2);
+    text-decoration: none;
+    font-size: 11px;
+    transition: background .16s, border-color .16s, color .16s;
+  }
+  .scheme-nav a:hover { border-color: var(--line-strong); background: var(--surface-3); color: var(--ink); }
+  .scheme-nav a b { display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; background: var(--accent-soft); color: var(--ink); font-size: 9px; }
+
+  .scheme {
+    margin-top: 16px;
+    padding: 18px;
+    border: 1px solid var(--line);
+    border-radius: 20px;
+    background: var(--surface);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, .025);
+    scroll-margin-top: 72px;
+    transition: border-color .18s, box-shadow .18s;
+  }
+  .scheme.selected { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft), 0 10px 30px rgba(0, 0, 0, .06); }
+  .scheme-head { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 14px; }
+  .scheme-letter {
+    width: 38px;
+    height: 38px;
+    flex: 0 0 38px;
+    display: grid;
+    place-items: center;
+    border-radius: 12px;
+    background: var(--accent-soft);
+    color: var(--ink);
+    font-size: 16px;
+    font-weight: 700;
+  }
+  .scheme-title-wrap { flex: 1; min-width: 0; }
+  .scheme-title-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .scheme-title-line h2 { margin: 0; font-size: 16px; font-weight: 650; letter-spacing: -.01em; }
+  .scheme-pill { padding: 2px 7px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-2); color: var(--muted); font-size: 9.5px; font-weight: 600; }
+  .scheme-desc { margin: 5px 0 0; color: var(--muted); font-size: 11.5px; line-height: 1.7; }
+  .scheme-tags { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 7px; }
+  .scheme-tags span { padding: 2px 7px; border-radius: 5px; background: var(--surface-3); color: var(--ink-2); font-size: 9.5px; }
+  .choose-btn {
+    flex: 0 0 auto;
+    height: 34px;
+    padding: 0 13px;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: var(--surface-2);
+    color: var(--ink-2);
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background .16s, border-color .16s, color .16s, transform .14s;
+  }
+  .choose-btn:hover { border-color: var(--line-strong); background: var(--surface-3); color: var(--ink); }
+  .choose-btn:active { transform: scale(.97); }
+  .scheme.selected .choose-btn { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
+
+  .demo-frame {
+    position: relative;
+    padding: 18px;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    background:
+      radial-gradient(120% 100% at 0% 0%, color-mix(in srgb, var(--accent-soft) 55%, transparent), transparent 55%),
+      var(--bg);
+    overflow: hidden;
+  }
+  .demo-panel {
+    width: min(680px, 100%);
+    margin: 0 auto;
+    padding: 14px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: var(--surface);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, .06);
+  }
+  .demo-head { display: flex; align-items: center; gap: 9px; margin-bottom: 11px; }
+  .demo-avatar { width: 29px; height: 29px; flex: 0 0 29px; display: grid; place-items: center; border-radius: 9px; background: var(--accent); color: var(--accent-ink); font-size: 12px; font-weight: 700; }
+  .demo-head b { display: block; font-size: 12px; font-weight: 600; }
+  .demo-head small { display: block; margin-top: 1px; color: var(--muted); font-size: 9.5px; }
+  .demo-online { margin-left: auto; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); opacity: .7; }
+  .demo-bubble { padding: 10px 12px; border-radius: 11px 11px 4px 11px; background: var(--surface-2); border: 1px solid var(--line); color: var(--ink-2); font-size: 11.5px; line-height: 1.65; }
+  .demo-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; }
+  .demo-icons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+  .demo-composer { display: flex; align-items: center; gap: 8px; margin-top: 12px; padding: 7px 8px 7px 11px; border: 1px solid var(--line); border-radius: 12px; background: var(--input, var(--surface)); }
+  .fake-input { flex: 1; min-width: 0; color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .demo-status { display: flex; align-items: center; gap: 7px; min-height: 24px; margin-top: 11px; padding-top: 10px; border-top: 1px solid var(--line); color: var(--muted); font-size: 10.5px; }
+  .status-dot { width: 6px; height: 6px; flex: 0 0 6px; border-radius: 50%; background: var(--accent); opacity: .55; transition: transform .2s, opacity .2s; }
+  .demo-status.ping .status-dot { animation: statusPing .45s ease-out; }
+  @keyframes statusPing { 0% { transform: scale(1); opacity: .55; } 40% { transform: scale(1.9); opacity: 1; } 100% { transform: scale(1); opacity: .55; } }
+
+  /* ============ 基础按钮 ============ */
+  .btn {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 36px;
+    padding: 0 13px;
+    border: 1px solid transparent;
+    border-radius: 9px;
+    background: transparent;
+    color: var(--ink);
+    font-size: 11.5px;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    overflow: hidden;
+    isolation: isolate;
+    transition: background .16s ease, border-color .16s ease, color .16s ease, box-shadow .16s ease, transform .16s ease;
+  }
+  .btn svg { width: 14px; height: 14px; flex: 0 0 auto; pointer-events: none; }
+  .btn-primary { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
+  .btn-primary:hover { box-shadow: 0 5px 14px color-mix(in srgb, var(--accent) 20%, transparent); }
+  .btn-secondary { border-color: var(--line); background: var(--surface); color: var(--ink); }
+  .btn-secondary:hover { border-color: var(--line-strong); background: var(--surface-3); }
+  .btn-ghost { color: var(--ink-2); }
+  .btn-ghost:hover { background: var(--surface-3); color: var(--ink); }
+  .btn-danger { border-color: transparent; color: var(--danger); }
+  .btn-danger:hover { background: var(--danger-soft); }
+  .btn-pill { border-color: var(--line); background: var(--surface-2); color: var(--ink-2); border-radius: 999px; }
+  .btn-pill:hover { border-color: var(--line-strong); background: var(--surface-3); color: var(--ink); }
+  .badge-count { display: inline-grid; place-items: center; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 999px; background: var(--accent-soft); color: var(--ink); font-size: 9px; font-weight: 600; }
+  .btn-icon { width: 36px; height: 36px; padding: 0; border-color: var(--line); background: var(--surface); color: var(--ink-2); border-radius: 10px; }
+  .btn-icon:hover { border-color: var(--line-strong); background: var(--surface-3); color: var(--ink); }
+  .btn-send { width: 38px; height: 38px; padding: 0; border: 0; border-radius: 11px; background: var(--accent); color: var(--accent-ink); }
+  .btn-send svg { width: 16px; height: 16px; }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+
+  /* ============ A 轻压墨晕 ============ */
+  .scheme[data-scheme="a"] .btn { transition: transform .15s cubic-bezier(.2, .8, .2, 1), background .16s ease, border-color .16s ease, color .16s ease, box-shadow .16s ease; }
+  .scheme[data-scheme="a"] .btn-primary:active { transform: translateY(1px) scale(.955); box-shadow: inset 0 2px 5px rgba(0, 0, 0, .18); }
+  .scheme[data-scheme="a"] .btn-secondary:active,
+  .scheme[data-scheme="a"] .btn-pill:active,
+  .scheme[data-scheme="a"] .btn-ghost:active { transform: scale(.955); background: var(--surface-3); }
+  .scheme[data-scheme="a"] .btn-danger:active { transform: scale(.955); background: var(--danger-soft); }
+  .scheme[data-scheme="a"] .btn-icon:active { transform: scale(.87); }
+  .scheme[data-scheme="a"] .btn-send:active { transform: scale(.86) rotate(-5deg); }
+  .fx-ink {
+    position: absolute;
+    border-radius: 50%;
+    background: currentColor;
+    opacity: .22;
+    transform: translate(-50%, -50%) scale(0);
+    pointer-events: none;
+    animation: inkBloom .58s cubic-bezier(.2, .75, .25, 1) forwards;
+  }
+  @keyframes inkBloom { 0% { transform: translate(-50%, -50%) scale(0); opacity: .28; } 75% { opacity: .12; } 100% { transform: translate(-50%, -50%) scale(1); opacity: 0; } }
+
+  /* ============ B 弹性果冻 ============ */
+  .scheme[data-scheme="b"] .btn,
+  .scheme[data-scheme="b"] .choose-btn { border-radius: 999px; }
+  .scheme[data-scheme="b"] .btn-icon,
+  .scheme[data-scheme="b"] .btn-send { border-radius: 50%; }
+  .scheme[data-scheme="b"] .btn { transition: transform .18s cubic-bezier(.34, 1.56, .64, 1), background .16s ease, border-color .16s ease, color .16s ease, box-shadow .16s ease; }
+  .scheme[data-scheme="b"] .btn:hover { transform: translateY(-1px) scale(1.025); }
+  .scheme[data-scheme="b"] .btn:active { transform: scale(.88, .92); transition-duration: .08s; }
+  .scheme[data-scheme="b"] .btn.is-jelly { animation: jellyPop .56s cubic-bezier(.22, .8, .28, 1); }
+  .scheme[data-scheme="b"] .btn-icon.is-jelly { animation: jellyPopIcon .56s cubic-bezier(.22, .8, .28, 1); }
+  .scheme[data-scheme="b"] .btn-send.is-jelly { animation: jellyPopIcon .56s cubic-bezier(.22, .8, .28, 1); }
+  @keyframes jellyPop {
+    0% { transform: scale(.88, .92); }
+    32% { transform: scale(1.075, .93); }
+    58% { transform: scale(.965, 1.045); }
+    80% { transform: scale(1.02, .985); }
+    100% { transform: scale(1); }
+  }
+  @keyframes jellyPopIcon {
+    0% { transform: scale(.82) rotate(-4deg); }
+    35% { transform: scale(1.12) rotate(3deg); }
+    62% { transform: scale(.95) rotate(-1.5deg); }
+    100% { transform: scale(1) rotate(0); }
+  }
+
+  /* ============ C 磁吸光晕 ============ */
+  .scheme[data-scheme="c"] .btn {
+    --tx: 0px;
+    --ty: 0px;
+    --gx: 50%;
+    --gy: 50%;
+    --btn-glow: rgba(255, 255, 255, .34);
+    border-radius: 12px;
+    transform: translate(var(--tx), var(--ty));
+    transition: transform .2s cubic-bezier(.2, .8, .2, 1), box-shadow .2s ease, background .18s ease, border-color .18s ease, color .18s ease;
+    will-change: transform;
+  }
+  .scheme[data-scheme="c"] .btn-icon,
+  .scheme[data-scheme="c"] .btn-send { border-radius: 12px; }
+  .scheme[data-scheme="c"] .btn::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    background: radial-gradient(120px circle at var(--gx) var(--gy), var(--btn-glow), transparent 68%);
+    opacity: 0;
+    transition: opacity .2s ease;
+    pointer-events: none;
+  }
+  .scheme[data-scheme="c"] .btn:hover::before { opacity: 1; }
+  .scheme[data-scheme="c"] .btn:hover { box-shadow: 0 8px 22px rgba(0, 0, 0, .12), 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent); }
+  .scheme[data-scheme="c"] .btn-secondary,
+  .scheme[data-scheme="c"] .btn-pill,
+  .scheme[data-scheme="c"] .btn-icon { --btn-glow: color-mix(in srgb, var(--accent) 16%, transparent); }
+  .scheme[data-scheme="c"] .btn-ghost { --btn-glow: color-mix(in srgb, var(--accent) 14%, transparent); }
+  .scheme[data-scheme="c"] .btn-danger { --btn-glow: var(--danger-soft); }
+  .scheme[data-scheme="c"] .btn:active,
+  .scheme[data-scheme="c"] .btn.is-pressing { transform: translate(calc(var(--tx) * .35), calc(var(--ty) * .35)) scale(.955); transition-duration: .1s; }
+  .scheme[data-scheme="c"] .btn.is-flash { animation: glowFlash .5s ease-out; }
+  @keyframes glowFlash {
+    0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 32%, transparent), 0 6px 18px rgba(0, 0, 0, .10); }
+    100% { box-shadow: 0 0 0 12px transparent, 0 6px 18px rgba(0, 0, 0, .10); }
+  }
+
+  /* ============ D 液态涟漪 ============ */
+  .scheme[data-scheme="d"] .btn { border-radius: 11px; transition: transform .16s ease, background .18s ease, border-color .18s ease, color .18s ease, box-shadow .2s ease; }
+  .scheme[data-scheme="d"] .btn-icon { border-radius: 11px; }
+  .scheme[data-scheme="d"] .btn-send { border-radius: 12px; }
+  .scheme[data-scheme="d"] .btn:hover { box-shadow: 0 4px 14px rgba(0, 0, 0, .08); }
+  .scheme[data-scheme="d"] .btn:active { transform: scale(.985); }
+  .scheme[data-scheme="d"] .btn-primary { background-image: linear-gradient(135deg, color-mix(in srgb, var(--accent) 88%, #fff), var(--accent)); }
+  .scheme[data-scheme="d"] .btn-secondary { background-image: linear-gradient(180deg, var(--surface), var(--surface-2)); }
+  .fx-liquid {
+    --liquid: rgba(255, 255, 255, .52);
+    position: absolute;
+    border-radius: 50%;
+    background: radial-gradient(circle, var(--liquid) 0%, color-mix(in srgb, var(--liquid) 55%, transparent) 42%, transparent 72%);
+    transform: translate(-50%, -50%) scale(0);
+    opacity: .8;
+    pointer-events: none;
+    animation: liquidSpread .68s cubic-bezier(.2, .72, .25, 1) forwards;
+  }
+  .scheme[data-scheme="d"] .btn-secondary .fx-liquid,
+  .scheme[data-scheme="d"] .btn-pill .fx-liquid { --liquid: color-mix(in srgb, var(--accent) 22%, transparent); }
+  .scheme[data-scheme="d"] .btn-icon .fx-liquid { --liquid: color-mix(in srgb, var(--accent) 20%, transparent); }
+  .scheme[data-scheme="d"] .btn-ghost .fx-liquid { --liquid: color-mix(in srgb, var(--accent) 18%, transparent); }
+  .scheme[data-scheme="d"] .btn-danger .fx-liquid { --liquid: color-mix(in srgb, var(--danger) 26%, transparent); }
+  @keyframes liquidSpread {
+    0% { transform: translate(-50%, -50%) scale(0); opacity: .85; }
+    68% { opacity: .45; }
+    100% { transform: translate(-50%, -50%) scale(1); opacity: 0; }
+  }
+
+  /* ============ E 纸片按压 ============ */
+  .scheme[data-scheme="e"] .btn {
+    border-radius: 10px;
+    box-shadow: 0 3px 0 var(--line-strong);
+    transition: transform .09s ease, box-shadow .09s ease, background .16s ease, border-color .16s ease, color .16s ease;
+  }
+  .scheme[data-scheme="e"] .btn::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: 46%;
+    background: linear-gradient(to bottom, rgba(255, 255, 255, .30), transparent);
+    pointer-events: none;
+  }
+  .scheme[data-scheme="e"] .btn-primary { box-shadow: 0 3px 0 color-mix(in srgb, var(--accent) 62%, #000); }
+  .scheme[data-scheme="e"] .btn-send { border-radius: 11px; box-shadow: 0 3px 0 color-mix(in srgb, var(--accent) 62%, #000); }
+  .scheme[data-scheme="e"] .btn-danger { box-shadow: 0 3px 0 color-mix(in srgb, var(--danger) 34%, transparent); }
+  .scheme[data-scheme="e"] .btn-ghost { box-shadow: none; }
+  .scheme[data-scheme="e"] .btn-icon { box-shadow: 0 2px 0 var(--line-strong); }
+  .scheme[data-scheme="e"] .btn:hover { transform: translateY(-1px); }
+  .scheme[data-scheme="e"] .btn-primary:hover { box-shadow: 0 4px 0 color-mix(in srgb, var(--accent) 62%, #000), 0 8px 18px rgba(0, 0, 0, .12); }
+  .scheme[data-scheme="e"] .btn-secondary:hover,
+  .scheme[data-scheme="e"] .btn-pill:hover { box-shadow: 0 4px 0 var(--line-strong), 0 7px 16px rgba(0, 0, 0, .06); }
+  .scheme[data-scheme="e"] .btn:active {
+    transform: translateY(3px);
+    box-shadow: 0 0 0 transparent, inset 0 2px 4px rgba(0, 0, 0, .12);
+    transition-duration: .05s;
+  }
+  .scheme[data-scheme="e"] .btn-icon:active { transform: translateY(2px); box-shadow: 0 0 0 transparent, inset 0 2px 4px rgba(0, 0, 0, .12); }
+  .scheme[data-scheme="e"] .btn-send:active { transform: translateY(3px); box-shadow: 0 0 0 transparent, inset 0 2px 4px rgba(0, 0, 0, .15); }
+  .scheme[data-scheme="e"] .btn-ghost:active { transform: translateY(2px); box-shadow: inset 0 2px 5px rgba(0, 0, 0, .10); }
+  .scheme[data-scheme="e"] .choose-btn:active { transform: translateY(1px); }
+
+  .footer-note { margin-top: 26px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 10.5px; line-height: 1.8; text-align: center; }
+  .footer-note b { color: var(--ink-2); }
+
+  @media (max-width: 720px) {
+    .topbar { padding: 9px 12px; gap: 8px; }
+    .topbar-title { display: none; }
+    .topbar-status { flex: 1; max-width: none; }
+    .page { padding: 20px 12px 64px; }
+    .scheme { padding: 13px; border-radius: 16px; }
+    .scheme-head { flex-wrap: wrap; }
+    .choose-btn { width: 100%; }
+    .demo-frame { padding: 10px; }
+    .demo-panel { padding: 12px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+  }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-title">Mingle AI · 按钮点击交互方案预览</div>
+  <div class="topbar-status" id="selectionStatus">尚未选择方案</div>
+  <button type="button" class="copy-btn" id="copyBtn">复制选择结果</button>
+</header>
+
+<main class="page">
+  <section class="hero">
+    <div>
+      <span class="eyebrow">MINGLE AI · INTERACTION LAB</span>
+      <h1>五种按钮点击反馈，选一个你喜欢的</h1>
+      <p>同一组按钮、同一套主题下对比五种点击交互：新建对话、保存设置、筛选胶囊、图标按钮、发送、删除都试一遍。选定后把字母告诉我即可。</p>
+    </div>
+    <div class="hero-tools">
+      <div class="theme-switch" role="group" aria-label="预览主题">
+        <button type="button" data-theme-btn="paper" class="active">纸白</button>
+        <button type="button" data-theme-btn="classic">青绿</button>
+        <button type="button" data-theme-btn="ink">夜墨</button>
+      </div>
+    </div>
+  </section>
+
+  <nav class="scheme-nav" aria-label="方案导航">
+    <a href="#scheme-a"><b>A</b>轻压墨晕</a>
+    <a href="#scheme-b"><b>B</b>弹性果冻</a>
+    <a href="#scheme-c"><b>C</b>磁吸光晕</a>
+    <a href="#scheme-d"><b>D</b>液态涟漪</a>
+    <a href="#scheme-e"><b>E</b>纸片按压</a>
+  </nav>
+
+  <div id="schemes"></div>
+
+  <div class="footer-note">
+    建议重点对比 <b>A / B / E</b>：A 最克制耐看，B 最有回应感，E 最有实体按键手感；C 适合更精致的 AI 工具气质，D 适合更柔和的视觉风格。<br />
+    选定后在聊天里直接告诉我“选 A / B / C / D / E”即可。
+  </div>
+</main>
+
+<script>
+(function () {
+  const ICONS = {
+    plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+    save: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"/><path d="M17 21v-8H7v8M7 3v5h8"/></svg>',
+    more: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>',
+    trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v5M14 11v5"/></svg>',
+    search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg>',
+    list: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m3 6 2 2 3-3M3 12l2 2 3-3M3 18l2 2 3-3M13 7h8M13 13h8M13 19h8"/></svg>',
+    puzzle: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6v3a2 2 0 1 0 4 0V3h2v6h-3a2 2 0 1 0 0 4h3v8h-8v-3a2 2 0 1 0-4 0v3H3v-8h3a2 2 0 1 0 0-4H3V3h6Z"/></svg>',
+    palette: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 0 18h1.5a2 2 0 0 0 0-4H13a2 2 0 0 1 0-4h2.5A5.5 5.5 0 0 0 21 7.5C21 5 16.9 3 12 3Z"/><circle cx="7.5" cy="10" r="1" fill="currentColor" stroke="none"/><circle cx="10.5" cy="6.8" r="1" fill="currentColor" stroke="none"/><circle cx="15" cy="7.2" r="1" fill="currentColor" stroke="none"/></svg>',
+    send: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>',
+    chevron: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>'
+  };
+
+  const SCHEMES = [
+    {
+      id: 'a',
+      name: '轻压墨晕',
+      badge: '最稳妥 · 推荐默认',
+      desc: '按下时轻微缩放 + 从落点晕开的墨滴涟漪，松开迅速回弹。不抢内容注意力，和 Tavo 极简风格最贴合。',
+      tags: ['克制耐看', '点击有明确落点', '所有按钮统一', '适合日常高频操作']
+    },
+    {
+      id: 'b',
+      name: '弹性果冻',
+      badge: '最有回应感',
+      desc: '按下瞬间压缩，松开后带一点果冻式过冲回弹，按钮整体变成胶囊/圆形。更活泼、有一点“弹一下”的愉悦感。',
+      tags: ['Q 弹过冲', '胶囊/圆形按钮', '活泼有生命力', '适合偏可爱/角色扮演氛围']
+    },
+    {
+      id: 'c',
+      name: '磁吸光晕',
+      badge: '精致科技感',
+      desc: '鼠标靠近时按钮轻微向光标方向吸附，光斑跟随光标移动，按下时收紧并发出一圈柔光。更精致、有 AI 工具感。',
+      tags: ['跟随光标的磁吸', '光晕反馈', '精致高级', '略挑鼠标操作场景']
+    },
+    {
+      id: 'd',
+      name: '液态涟漪',
+      badge: '柔和流动',
+      desc: '点击后从指针位置扩散一圈柔和的水波/墨染涟漪，按钮只做极轻微缩放。视觉更柔，存在感集中在涟漪上。',
+      tags: ['水波扩散', '柔和不打扰', '适合浅色与深色', '视觉优雅']
+    },
+    {
+      id: 'e',
+      name: '纸片按压',
+      badge: '实体键帽手感',
+      desc: '按钮自带一层纸片厚度/底座阴影，悬停微微抬起，按下时整颗键帽真正“陷下去”。触感最像实体按键，和纸白主题很搭。',
+      tags: ['实体键帽', '按下有位移', '触感清晰', '最贴合纸白/手账感']
+    }
+  ];
+
+  const demoMarkup = () => `
+    <div class="demo-panel">
+      <div class="demo-head">
+        <span class="demo-avatar">M</span>
+        <div>
+          <b>Mingle AI</b>
+          <small>按钮交互试验台 · 随便点</small>
+        </div>
+        <span class="demo-online"></span>
+      </div>
+      <div class="demo-bubble">把复杂想法整理成清晰计划，再帮我配一张封面图。</div>
+      <div class="demo-toolbar">
+        <button type="button" class="btn btn-primary" data-label="新建对话">${ICONS.plus}<span>新建对话</span></button>
+        <button type="button" class="btn btn-secondary" data-label="保存设置">${ICONS.save}<span>保存设置</span></button>
+        <button type="button" class="btn btn-pill" data-label="全部聊天"><span>全部聊天</span><span class="badge-count">12</span>${ICONS.chevron}</button>
+        <button type="button" class="btn btn-ghost" data-label="更多操作"><span>更多操作</span>${ICONS.more}</button>
+        <button type="button" class="btn btn-danger" data-label="删除对话">${ICONS.trash}<span>删除对话</span></button>
+      </div>
+      <div class="demo-icons">
+        <button type="button" class="btn btn-icon" data-label="搜索" aria-label="搜索">${ICONS.search}</button>
+        <button type="button" class="btn btn-icon" data-label="批量管理" aria-label="批量管理">${ICONS.list}</button>
+        <button type="button" class="btn btn-icon" data-label="插件" aria-label="插件">${ICONS.puzzle}</button>
+        <button type="button" class="btn btn-icon" data-label="主题" aria-label="主题">${ICONS.palette}</button>
+      </div>
+      <div class="demo-composer">
+        <span class="fake-input">给测试角色发送消息…</span>
+        <button type="button" class="btn btn-send" data-label="发送消息" aria-label="发送消息">${ICONS.send}</button>
+      </div>
+      <div class="demo-status"><span class="status-dot"></span><span class="status-text">最近点击：试试上面的按钮</span></div>
+    </div>`;
+
+  const root = document.getElementById('schemes');
+  root.innerHTML = SCHEMES.map((scheme) => `
+    <section class="scheme" id="scheme-${scheme.id}" data-scheme="${scheme.id}">
+      <div class="scheme-head">
+        <span class="scheme-letter">${scheme.id.toUpperCase()}</span>
+        <div class="scheme-title-wrap">
+          <div class="scheme-title-line">
+            <h2>${scheme.name}</h2>
+            <span class="scheme-pill">${scheme.badge}</span>
+          </div>
+          <p class="scheme-desc">${scheme.desc}</p>
+          <div class="scheme-tags">${scheme.tags.map((tag) => `<span>${tag}</span>`).join('')}</div>
+        </div>
+        <button type="button" class="choose-btn" data-choose="${scheme.id}" aria-pressed="false">选择方案 ${scheme.id.toUpperCase()}</button>
+      </div>
+      <div class="demo-frame">${demoMarkup()}</div>
+    </section>
+  `).join('');
+
+  const selectionStatus = document.getElementById('selectionStatus');
+  const copyBtn = document.getElementById('copyBtn');
+  let selectedId = '';
+  try { selectedId = localStorage.getItem('mingle-button-scheme') || ''; } catch (e) { selectedId = ''; }
+
+  function applySelection() {
+    root.querySelectorAll('.scheme').forEach((card) => {
+      const active = card.dataset.scheme === selectedId;
+      card.classList.toggle('selected', active);
+      const btn = card.querySelector('[data-choose]');
+      if (btn) {
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+        btn.textContent = active ? `已选择 ${card.dataset.scheme.toUpperCase()} ✓` : `选择方案 ${card.dataset.scheme.toUpperCase()}`;
+      }
+    });
+    const current = SCHEMES.find((scheme) => scheme.id === selectedId);
+    selectionStatus.textContent = current ? `当前选择：${current.id.toUpperCase()} · ${current.name}` : '尚未选择方案';
+    selectionStatus.classList.toggle('chosen', Boolean(current));
+  }
+
+  root.addEventListener('click', (event) => {
+    const choose = event.target.closest('[data-choose]');
+    if (!choose) return;
+    selectedId = choose.dataset.choose;
+    try { localStorage.setItem('mingle-button-scheme', selectedId); } catch (e) { /* ignore */ }
+    applySelection();
+  });
+  applySelection();
+
+  copyBtn.addEventListener('click', async () => {
+    const current = SCHEMES.find((scheme) => scheme.id === selectedId);
+    const text = current
+      ? `我选择方案 ${current.id.toUpperCase()}：${current.name}（Mingle AI 按钮点击交互）`
+      : '还没有选择按钮交互方案';
+    try {
+      await navigator.clipboard.writeText(text);
+      copyBtn.textContent = current ? '已复制 ✓' : '请先选择方案';
+    } catch (e) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+      copyBtn.textContent = '已复制 ✓';
+    }
+    setTimeout(() => { copyBtn.textContent = '复制选择结果'; }, 1500);
+  });
+
+  document.querySelectorAll('[data-theme-btn]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.documentElement.dataset.theme = btn.dataset.themeBtn;
+      document.querySelectorAll('[data-theme-btn]').forEach((other) => other.classList.toggle('active', other === btn));
+    });
+  });
+
+  function addInkRipple(btn, event, className, scaleFactor) {
+    const rect = btn.getBoundingClientRect();
+    const size = Math.max(rect.width, rect.height) * (scaleFactor || 2.1);
+    const span = document.createElement('span');
+    span.className = className;
+    span.style.width = `${size}px`;
+    span.style.height = `${size}px`;
+    span.style.left = `${(event.clientX || rect.left + rect.width / 2) - rect.left}px`;
+    span.style.top = `${(event.clientY || rect.top + rect.height / 2) - rect.top}px`;
+    btn.appendChild(span);
+    const cleanup = () => span.remove();
+    span.addEventListener('animationend', cleanup, { once: true });
+    setTimeout(cleanup, 900);
+  }
+
+  root.querySelectorAll('.scheme').forEach((card) => {
+    const schemeId = card.dataset.scheme;
+    const status = card.querySelector('.demo-status');
+    const statusText = card.querySelector('.status-text');
+    const buttons = [...card.querySelectorAll('.demo-panel .btn')];
+
+    buttons.forEach((btn) => {
+      btn.addEventListener('pointerdown', () => {
+        if (schemeId === 'c') btn.classList.add('is-pressing');
+      });
+      btn.addEventListener('pointerup', () => btn.classList.remove('is-pressing'));
+      btn.addEventListener('pointercancel', () => btn.classList.remove('is-pressing'));
+      btn.addEventListener('pointerleave', () => btn.classList.remove('is-pressing'));
+
+      btn.addEventListener('click', (event) => {
+        const label = btn.dataset.label || '按钮';
+        statusText.textContent = `最近点击：${label}`;
+        status.classList.remove('ping');
+        void status.offsetWidth;
+        status.classList.add('ping');
+
+        if (schemeId === 'a') {
+          addInkRipple(btn, event, 'fx-ink', 2.15);
+        } else if (schemeId === 'b') {
+          btn.classList.remove('is-jelly');
+          void btn.offsetWidth;
+          btn.classList.add('is-jelly');
+          setTimeout(() => btn.classList.remove('is-jelly'), 620);
+        } else if (schemeId === 'c') {
+          btn.classList.add('is-flash');
+          setTimeout(() => btn.classList.remove('is-flash'), 520);
+        } else if (schemeId === 'd') {
+          addInkRipple(btn, event, 'fx-liquid', 2.8);
+        }
+      });
+    });
+
+    if (schemeId === 'c') {
+      buttons.forEach((btn) => {
+        btn.addEventListener('pointermove', (event) => {
+          const rect = btn.getBoundingClientRect();
+          const x = event.clientX - rect.left;
+          const y = event.clientY - rect.top;
+          const nx = x / rect.width - 0.5;
+          const ny = y / rect.height - 0.5;
+          btn.style.setProperty('--tx', `${(nx * 4.2).toFixed(2)}px`);
+          btn.style.setProperty('--ty', `${(ny * 3.2).toFixed(2)}px`);
+          btn.style.setProperty('--gx', `${((x / rect.width) * 100).toFixed(1)}%`);
+          btn.style.setProperty('--gy', `${((y / rect.height) * 100).toFixed(1)}%`);
+        });
+        btn.addEventListener('pointerleave', () => {
+          btn.style.setProperty('--tx', '0px');
+          btn.style.setProperty('--ty', '0px');
+        });
+      });
+    }
+  });
+})();
+</script>
+</body>
+</html>

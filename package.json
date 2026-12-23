@@ -1,0 +1,63 @@
+{
+  "name": "mingle-ai-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "author": "Mingle AI",
+  "description": "A local-first AI chat and image studio for Windows.",
+  "main": "main.cjs",
+  "scripts": {
+    "build": "vite build",
+    "start": "electron .",
+    "dev": "vite build && electron .",
+    "test:chat-images": "node scripts/test-chat-images.mjs",
+    "test:models": "node scripts/test-models.mjs",
+    "test:image-prompt": "node scripts/test-image-prompt.mjs",
+    "test:import-compat": "node scripts/test-import-compat.mjs",
+    "test": "npm run test:chat-images && npm run test:models && npm run test:image-prompt && npm run test:import-compat",
+    "test:workflows": "node scripts/test-workflows.mjs",
+    "dist:dir": "vite build && electron-builder --win dir",
+    "dist:installer": "vite build && electron-builder --win nsis"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@vitejs/plugin-react": "^6.3.1",
+    "dompurify": "^3.5.2",
+    "electron": "^44.13.3",
+    "electron-builder": "^26.18.0",
+    "highlight.js": "^11.13.0",
+    "lucide-react": "0.447.0",
+    "marked": "^18.4.2",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "vite": "^8.4.4"
+  },
+  "build": {
+    "appId": "com.mingle.ai.desktop",
+    "productName": "Mingle AI",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "main.cjs",
+      "preload.cjs",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
+  }
+}

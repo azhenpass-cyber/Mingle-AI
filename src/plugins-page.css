@@ -1,0 +1,846 @@
+/* ============================================================
+   Tavo 风格插件设置页（单列居中列表 + 行内展开详情）
+   仅作用于 .tavo-plugin-page；主题变量兼容 paper / mist / sand / ink / classic
+   ============================================================ */
+
+.tavo-plugin-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+  color: var(--t-ink, #2f3d41);
+}
+
+/* ---------------- 顶部：搜索栏 + 胶囊按钮 ---------------- */
+.tavo-plugin-topbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.tavo-plugin-search {
+  flex: 1 1 240px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 12px 0 14px;
+  border: 1px solid var(--t-line, #e4e8e6);
+  border-radius: 999px;
+  background: var(--t-surface, #fff);
+  color: var(--t-muted, #5f6b66);
+  cursor: text;
+  transition: border-color .15s, box-shadow .15s, background .15s;
+}
+
+.tavo-plugin-search:hover {
+  border-color: var(--t-line-strong, #c8c8c5);
+}
+
+.tavo-plugin-search:focus-within {
+  border-color: var(--t-accent, #337f74);
+  box-shadow: 0 0 0 3px var(--t-accent-soft, #e6f1ed);
+}
+
+.tavo-plugin-search > svg {
+  flex: 0 0 auto;
+  color: var(--t-muted, #5f6b66);
+}
+
+.tavo-plugin-search input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--t-ink, #2f3d41);
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.4;
+}
+
+.tavo-plugin-search input::placeholder {
+  color: var(--t-muted, #5f6b66);
+  opacity: .9;
+}
+
+.tavo-plugin-search-clear {
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--t-surface-3, #eef3f1);
+  color: var(--t-muted, #5f6b66);
+  cursor: pointer;
+  transition: background .15s, color .15s;
+}
+
+.tavo-plugin-search-clear:hover {
+  background: var(--t-line, #e4e8e6);
+  color: var(--t-ink, #2f3d41);
+}
+
+.tavo-plugin-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.tavo-plugin-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 16px;
+  border: 1px solid var(--t-line, #e4e8e6);
+  border-radius: 999px;
+  background: var(--t-surface, #fff);
+  color: var(--t-ink, #2f3d41);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background .15s, border-color .15s, color .15s, opacity .15s;
+}
+
+.tavo-plugin-pill:hover {
+  border-color: var(--t-line-strong, #c8c8c5);
+  background: var(--t-surface-2, #fafafa);
+}
+
+.tavo-plugin-pill-primary {
+  border-color: var(--t-accent, #337f74);
+  background: var(--t-accent, #337f74);
+  color: var(--t-accent-ink, #fff);
+}
+
+.tavo-plugin-pill-primary:hover {
+  border-color: var(--t-accent, #337f74);
+  background: var(--t-accent, #337f74);
+  color: var(--t-accent-ink, #fff);
+  opacity: .86;
+}
+
+.tavo-plugin-pill:disabled {
+  cursor: not-allowed;
+  opacity: .55;
+}
+
+/* ---------------- 启动 / 运行错误横幅 ---------------- */
+.tavo-plugin-error-banner {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--t-danger, #ad574c);
+  border-radius: 14px;
+  background: var(--t-danger-soft, #fbefed);
+  color: var(--t-danger, #ad574c);
+}
+
+.tavo-plugin-error-toggle {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-width: 0;
+  padding: 11px 14px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background .15s;
+}
+
+.tavo-plugin-error-toggle:hover {
+  background: rgba(181, 72, 63, .07);
+}
+
+.tavo-plugin-error-toggle > svg {
+  flex: 0 0 auto;
+}
+
+.tavo-plugin-error-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.45;
+}
+
+.tavo-plugin-error-action {
+  flex: 0 0 auto;
+  font-size:12px;
+  font-weight: 600;
+  line-height: 1.4;
+  opacity: .82;
+}
+
+.tavo-plugin-error-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0 14px 12px;
+  list-style: none;
+}
+
+.tavo-plugin-error-item {
+  min-width: 0;
+  padding: 9px 11px;
+  border: 1px solid var(--t-line, #e4e8e6);
+  border-radius: 10px;
+  background: var(--t-surface, #fff);
+  color: var(--t-ink, #2f3d41);
+}
+
+.tavo-plugin-error-item-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+  min-width: 0;
+}
+
+.tavo-plugin-error-item-head b {
+  min-width: 0;
+  color: var(--t-ink, #2f3d41);
+  font-size:12px;
+  font-weight: 600;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.tavo-plugin-error-item-head span {
+  color: var(--t-muted, #5f6b66);
+  font-size:11px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.tavo-plugin-error-messages {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.tavo-plugin-error-messages p {
+  margin: 0;
+  color: var(--t-danger, #ad574c);
+  font-size:12px;
+  font-weight: 500;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.tavo-plugin-error-messages .tavo-plugin-error-more {
+  color: var(--t-muted, #5f6b66);
+  font-weight: 400;
+}
+
+.tavo-plugin-draft-hint {
+  margin-right: auto;
+  align-self: center;
+  color: var(--t-muted, #5f6b66);
+  font-size:11.5px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.tavo-plugin-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 4px;
+  font-size:11.5px;
+  line-height: 1.5;
+  color: var(--t-muted, #5f6b66);
+}
+
+.tavo-plugin-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--t-accent, #337f74);
+  font-size:12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tavo-plugin-link:hover {
+  color: var(--t-ink, #2f3d41);
+}
+
+/* ---------------- 插件列表 ---------------- */
+.tavo-plugin-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tavo-plugin-item {
+  min-width: 0;
+  border: 1px solid var(--t-line, #e4e8e6);
+  border-radius: 16px;
+  background: var(--t-surface, #fff);
+  overflow: hidden;
+  transition: border-color .16s, box-shadow .16s, background .16s;
+}
+
+.tavo-plugin-item:hover {
+  border-color: var(--t-line-strong, #c8c8c5);
+}
+
+.tavo-plugin-item.expanded {
+  border-color: var(--t-accent, #337f74);
+  box-shadow: 0 0 0 2px var(--t-accent-soft, #e6f1ed);
+}
+
+.tavo-plugin-item.disabled .tavo-plugin-cover {
+  filter: grayscale(.35);
+  opacity: .78;
+}
+
+.tavo-plugin-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  cursor: pointer;
+  outline: 0;
+  transition: background .15s;
+}
+
+.tavo-plugin-row:hover {
+  background: var(--t-surface-2, #fafafa);
+}
+
+.tavo-plugin-row:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--t-accent, #337f74);
+}
+
+.tavo-plugin-item .tavo-plugin-cover {
+  width: 46px;
+  height: 46px;
+  flex: 0 0 46px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--t-surface-3, #eef3f1);
+  color: var(--t-ink-2, #6f7b7e);
+}
+
+.tavo-plugin-item .tavo-plugin-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.tavo-plugin-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.tavo-plugin-title-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.tavo-plugin-title-line b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--t-ink, #2f3d41);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.tavo-plugin-version {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--t-surface-3, #eef3f1);
+  color: var(--t-muted, #5f6b66);
+  font-size:12px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.tavo-plugin-author {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--t-muted, #5f6b66);
+  font-size:11.5px;
+  line-height: 1.4;
+}
+
+.tavo-plugin-desc {
+  margin: 1px 0 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: var(--t-ink-2, #46524f);
+  font-size:12px;
+  line-height: 1.55;
+  word-break: break-word;
+}
+
+.tavo-plugin-row-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tavo-plugin-page .tavo-plugin-row-actions .toggle-switch {
+  width: 38px;
+  height: 22px;
+  border-radius: 11px;
+}
+
+.tavo-plugin-page .tavo-plugin-row-actions .toggle-switch span {
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+}
+
+.tavo-plugin-more {
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--t-muted, #5f6b66);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background .15s, color .15s;
+}
+
+.tavo-plugin-more:hover,
+.tavo-plugin-item.expanded .tavo-plugin-more {
+  background: var(--t-surface-3, #eef3f1);
+  color: var(--t-ink, #2f3d41);
+}
+
+/* ---------------- 行内展开详情 ---------------- */
+.tavo-plugin-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 14px 16px 16px;
+  border-top: 1px solid var(--t-line, #eceeed);
+  background: var(--t-surface-2, #fafafa);
+}
+
+.tavo-plugin-detail-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  color: var(--t-muted, #5f6b66);
+  font-size:11px;
+  line-height: 1.5;
+}
+
+.tavo-plugin-detail-id {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.tavo-plugin-uninstall {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--t-danger, #b5483f);
+  font-size:12px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background .15s, border-color .15s, opacity .15s;
+}
+
+.tavo-plugin-uninstall:hover {
+  border-color: var(--t-line, #e4e8e6);
+  background: var(--t-danger-soft, rgba(181, 72, 63, .09));
+}
+
+.tavo-plugin-page .plugin-runtime-error.form-error {
+  margin: 0;
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: var(--t-danger-soft, #fbefed);
+  color: var(--t-danger, #ad574c);
+  font-size:12px;
+  font-weight: 500;
+  line-height: 1.6;
+  word-break: break-word;
+}
+
+.tavo-plugin-page .plugin-permissions {
+  color: var(--t-muted, #5f6b66);
+  font-size:11.5px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.tavo-plugin-page .plugin-notes {
+  min-width: 0;
+  padding: 0 12px;
+  border: 1px solid var(--t-line, #e4e8e6);
+  border-radius: 10px;
+  background: var(--t-surface, #fff);
+  color: var(--t-ink-2, #46524f);
+  font-size:12px;
+  line-height: 1.65;
+}
+
+.tavo-plugin-page .plugin-notes summary {
+  padding: 9px 0;
+  color: var(--t-ink-2, #46524f);
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+}
+
+.tavo-plugin-page .plugin-notes > div,
+.tavo-plugin-page .plugin-notes pre {
+  margin: 0 0 11px;
+  padding: 9px 10px;
+  border: 1px solid var(--t-line, #e4e8e6);
+  border-radius: 8px;
+  background: var(--t-surface-2, #fafafa);
+  color: var(--t-ink-2, #46524f);
+  font-size:11.5px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.tavo-plugin-page .plugin-notes pre {
+  max-height: 220px;
+  overflow: auto;
+  font-family: Consolas, "Cascadia Mono", monospace;
+  font-size:11.5px;
+}
+
+.tavo-plugin-page .plugin-settings-form {
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--t-line, #e4e8e6);
+}
+
+.tavo-plugin-page .plugin-schema-row {
+  gap: 16px;
+  padding: 2px 0;
+}
+
+.tavo-plugin-page .plugin-schema-row b {
+  color: var(--t-ink, #2f3d41);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.tavo-plugin-page .plugin-schema-row small,
+.tavo-plugin-page .plugin-schema-field small {
+  color: var(--t-muted, #5f6b66);
+  font-size:11px;
+  font-weight: 400;
+  line-height: 1.55;
+}
+
+.tavo-plugin-page .plugin-schema-field {
+  gap: 6px;
+  color: var(--t-ink-2, #46524f);
+  font-size:12px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.tavo-plugin-page .plugin-schema-field input,
+.tavo-plugin-page .plugin-schema-field textarea,
+.tavo-plugin-page .plugin-schema-field select {
+  min-height: 34px;
+  padding: 7px 10px;
+  border: 1px solid var(--t-line, #dfe6e2);
+  border-radius: 8px;
+  background: var(--t-input, #fff);
+  color: var(--t-ink, #2f3d41);
+  font-size:12px;
+  font-weight: 400;
+  line-height: 1.5;
+  outline: 0;
+  transition: border-color .15s, box-shadow .15s;
+}
+
+.tavo-plugin-page .plugin-schema-field input:focus,
+.tavo-plugin-page .plugin-schema-field textarea:focus,
+.tavo-plugin-page .plugin-schema-field select:focus {
+  border-color: var(--t-accent, #337f74);
+  box-shadow: 0 0 0 3px var(--t-accent-soft, #e6f1ed);
+}
+
+.tavo-plugin-page .plugin-schema-field input::placeholder,
+.tavo-plugin-page .plugin-schema-field textarea::placeholder {
+  color: var(--t-muted, #5f6b66);
+}
+
+.tavo-plugin-page .plugin-schema-info {
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: var(--t-accent-soft, #eef4f1);
+  color: var(--t-ink-2, #46524f);
+  font-size:11.5px;
+  line-height: 1.65;
+}
+
+.tavo-plugin-page .plugin-schema-divider {
+  margin: 2px 0;
+  border-top: 1px solid var(--t-line, #e6eae8);
+}
+
+.tavo-plugin-page .plugin-schema-slider input {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  accent-color: var(--t-accent, #337f74);
+}
+
+.tavo-plugin-page .plugin-schema-slider b {
+  color: var(--t-ink, #2f3d41);
+  font-size:12px;
+}
+
+.tavo-plugin-page .plugin-schema-list {
+  gap: 8px;
+}
+
+.tavo-plugin-page .plugin-schema-list-head .text-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  color: var(--t-accent, #337f74);
+  font-size:12px;
+  font-weight: 600;
+  background: transparent;
+  cursor: pointer;
+}
+
+.tavo-plugin-page .plugin-schema-list-head .text-action:hover {
+  background: var(--t-accent-soft, #eef4f1);
+  color: var(--t-ink, #2f3d41);
+}
+
+.tavo-plugin-page .plugin-schema-list-item {
+  gap: 7px;
+  padding: 10px;
+  border: 1px solid var(--t-line, #e4e8e6);
+  border-radius: 10px;
+  background: var(--t-surface, #fff);
+}
+
+.tavo-plugin-page .plugin-schema-list-title {
+  color: var(--t-ink-2, #46524f);
+  font-size:12px;
+  font-weight: 600;
+}
+
+.tavo-plugin-page .plugin-schema-list-title button {
+  color: var(--t-muted, #5f6b66);
+  border-radius: 6px;
+}
+
+.tavo-plugin-page .plugin-schema-list-title button:hover:not(:disabled) {
+  background: var(--t-surface-3, #eef3f1);
+  color: var(--t-ink, #2f3d41);
+}
+
+.tavo-plugin-page .plugin-schema-empty {
+  color: var(--t-muted, #5f6b66);
+  font-size:11.5px;
+}
+
+.tavo-plugin-page .plugin-settings-actions {
+  gap: 8px;
+  margin-top: 4px;
+  padding-top: 4px;
+}
+
+html[data-theme] .tavo-plugin-page .tavo-plugin-btn,
+.tavo-plugin-page .tavo-plugin-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 15px;
+  border: 1px solid var(--t-line, #dfe6e2);
+  border-radius: 999px;
+  background: var(--t-surface, #fff);
+  color: var(--t-ink, #2f3d41);
+  font-size:12px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  box-shadow: none;
+  cursor: pointer;
+  transition: background .15s, border-color .15s, color .15s, opacity .15s;
+}
+
+html[data-theme] .tavo-plugin-page .tavo-plugin-btn:hover:not(:disabled),
+.tavo-plugin-page .tavo-plugin-btn:hover:not(:disabled) {
+  border-color: var(--t-line-strong, #c8c8c5);
+  background: var(--t-surface-3, #eef3f1);
+  color: var(--t-ink, #2f3d41);
+}
+
+html[data-theme] .tavo-plugin-page .tavo-plugin-btn-primary,
+.tavo-plugin-page .tavo-plugin-btn-primary {
+  border-color: var(--t-accent, #337f74);
+  background: var(--t-accent, #337f74);
+  color: var(--t-accent-ink, #fff);
+}
+
+html[data-theme] .tavo-plugin-page .tavo-plugin-btn-primary:hover:not(:disabled),
+.tavo-plugin-page .tavo-plugin-btn-primary:hover:not(:disabled) {
+  border-color: var(--t-accent, #337f74);
+  background: var(--t-accent, #337f74);
+  color: var(--t-accent-ink, #fff);
+  opacity: .86;
+}
+
+.tavo-plugin-page .tavo-plugin-btn:disabled {
+  cursor: not-allowed;
+  opacity: .55;
+}
+
+.tavo-plugin-no-settings {
+  margin: 0;
+  padding: 2px 0;
+  color: var(--t-muted, #5f6b66);
+  font-size:11.5px;
+  line-height: 1.6;
+}
+
+/* ---------------- 空状态 ---------------- */
+.tavo-plugin-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 38px 20px;
+  border: 1px dashed var(--t-line, #e0e7e3);
+  border-radius: 16px;
+  background: var(--t-surface, #fff);
+  color: var(--t-muted, #5f6b66);
+  text-align: center;
+}
+
+.tavo-plugin-empty-icon {
+  width: 46px;
+  height: 46px;
+  display: grid;
+  place-items: center;
+  margin-bottom: 2px;
+  border-radius: 14px;
+  background: var(--t-accent-soft, #eef3f1);
+  color: var(--t-accent, #337f74);
+}
+
+.tavo-plugin-empty b {
+  color: var(--t-ink, #2f3d41);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.tavo-plugin-empty > span:not(.tavo-plugin-empty-icon) {
+  max-width: 420px;
+  font-size:12px;
+  line-height: 1.65;
+  color: var(--t-muted, #5f6b66);
+}
+
+.tavo-plugin-empty .tavo-plugin-pill {
+  height: 34px;
+  margin-top: 6px;
+  padding: 0 16px;
+  font-size:12px;
+}
+
+.tavo-plugin-empty-search {
+  padding: 30px 20px;
+}
+
+/* ---------------- 响应式 ---------------- */
+@media (max-width: 720px) {
+  .tavo-plugin-topbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .tavo-plugin-search {
+    flex: 0 0 auto;
+  }
+  .tavo-plugin-top-actions {
+    justify-content: flex-end;
+    flex-wrap: wrap;
+  }
+  .tavo-plugin-row {
+    align-items: flex-start;
+  }
+  .tavo-plugin-row-actions {
+    padding-top: 4px;
+  }
+}

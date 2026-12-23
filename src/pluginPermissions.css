@@ -1,0 +1,294 @@
+/* ============================================================
+   插件权限展示（由 plugins.jsx import；仅作用于 .tavo-plugin-page）
+   兼容 paper / mist / sand / ink / classic 主题变量
+   ============================================================ */
+
+/* ---------------- 列表行徽标 / 提示 ---------------- */
+.tavo-plugin-page .tavo-plugin-perm-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 7px;
+  border: 1px solid var(--t-line, #e4e8e6);
+  border-radius: 999px;
+  background: var(--t-surface-2, #fafafa);
+  color: var(--t-muted, #5f6b66);
+  font-size:12px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.tavo-plugin-page .tavo-plugin-perm-badge.is-pending {
+  border-color: var(--t-line-strong, #c8c8c5);
+  background: var(--t-surface-3, #eef3f1);
+  color: var(--t-ink-2, #46524f);
+}
+
+.tavo-plugin-page .tavo-plugin-perm-badge.is-blocked {
+  border-color: rgba(183, 121, 31, .38);
+  background: rgba(183, 121, 31, .12);
+  color: #96601a;
+}
+
+.tavo-plugin-page .tavo-plugin-perm-badge.is-revoked {
+  border-color: var(--t-line-strong, #c8c8c5);
+  background: transparent;
+  color: var(--t-muted, #5f6b66);
+}
+
+.tavo-plugin-page .tavo-plugin-perm-hint {
+  display: block;
+  margin-top: 2px;
+  color: #96601a;
+  font-size:11.5px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+html[data-theme="ink"] .tavo-plugin-page .tavo-plugin-perm-badge.is-blocked {
+  border-color: rgba(230, 180, 92, .38);
+  background: rgba(230, 180, 92, .14);
+  color: #e6b45c;
+}
+
+html[data-theme="ink"] .tavo-plugin-page .tavo-plugin-perm-hint {
+  color: #e6b45c;
+}
+
+/* ---------------- 详情权限卡片 ---------------- */
+.tavo-plugin-page .tavo-plugin-perm-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px 13px;
+  border: 1px solid var(--t-line, #e4e8e6);
+  border-radius: 11px;
+  background: var(--t-surface, #fff);
+  color: var(--t-ink-2, #46524f);
+  font-size:12px;
+  line-height: 1.6;
+}
+
+.tavo-plugin-page .tavo-plugin-perm-card.is-blocked {
+  border-color: rgba(183, 121, 31, .42);
+}
+
+.tavo-plugin-page .tavo-plugin-perm-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.tavo-plugin-page .tavo-plugin-perm-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tavo-plugin-page .tavo-plugin-perm-heading > b {
+  color: var(--t-ink, #2f3d41);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.tavo-plugin-page .tavo-plugin-perm-count {
+  color: var(--t-muted, #5f6b66);
+  font-size:11px;
+  white-space: nowrap;
+}
+
+.tavo-plugin-page .tavo-plugin-perm-status {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border: 1px solid var(--t-line, #e4e8e6);
+  border-radius: 999px;
+  font-size:12px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.tavo-plugin-page .tavo-plugin-perm-status.is-granted {
+  border-color: transparent;
+  background: var(--t-accent-soft, #eef3f1);
+  color: var(--t-ink, #2f3d41);
+}
+
+.tavo-plugin-page .tavo-plugin-perm-status.is-pending {
+  border-color: rgba(183, 121, 31, .38);
+  background: rgba(183, 121, 31, .12);
+  color: #96601a;
+}
+
+.tavo-plugin-page .tavo-plugin-perm-status.is-revoked {
+  border-color: var(--t-line-strong, #c8c8c5);
+  background: transparent;
+  color: var(--t-muted, #5f6b66);
+}
+
+html[data-theme="ink"] .tavo-plugin-page .tavo-plugin-perm-status.is-pending {
+  border-color: rgba(230, 180, 92, .38);
+  background: rgba(230, 180, 92, .14);
+  color: #e6b45c;
+}
+
+/* 兼容模式 / 阻断提示 */
+.tavo-plugin-page .tavo-plugin-perm-legacy,
+.tavo-plugin-page .tavo-plugin-perm-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size:12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.tavo-plugin-page .tavo-plugin-perm-legacy {
+  border: 1px solid rgba(183, 121, 31, .32);
+  background: rgba(183, 121, 31, .09);
+  color: #8a5716;
+}
+
+.tavo-plugin-page .tavo-plugin-perm-legacy > svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+}
+
+.tavo-plugin-page .tavo-plugin-perm-notice {
+  border: 1px solid var(--t-line, #e4e8e6);
+  background: var(--t-surface-2, #fafafa);
+  color: var(--t-ink-2, #46524f);
+}
+
+html[data-theme="ink"] .tavo-plugin-page .tavo-plugin-perm-legacy {
+  border-color: rgba(230, 180, 92, .32);
+  background: rgba(230, 180, 92, .1);
+  color: #e6b45c;
+}
+
+/* 权限列表 */
+.tavo-plugin-page .tavo-plugin-perm-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tavo-plugin-page .tavo-plugin-perm-item {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  padding: 7px 9px;
+  border: 1px solid var(--t-line, #e4e8e6);
+  border-radius: 8px;
+  background: var(--t-surface-2, #fafafa);
+}
+
+.tavo-plugin-page .tavo-plugin-perm-item.is-risk {
+  border-color: rgba(183, 121, 31, .24);
+}
+
+.tavo-plugin-page .tavo-plugin-perm-item-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.tavo-plugin-page .tavo-plugin-perm-name {
+  color: var(--t-ink, #2f3d41);
+  font-size:12px;
+  font-weight: 600;
+}
+
+.tavo-plugin-page .tavo-plugin-perm-id {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--t-surface-3, #eef3f1);
+  color: var(--t-muted, #5f6b66);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size:11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.tavo-plugin-page .tavo-plugin-perm-risk {
+  color: #96601a;
+  font-size:12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.tavo-plugin-page .tavo-plugin-perm-covered {
+  margin-left: auto;
+  color: var(--t-accent, #337f74);
+  font-size:12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.tavo-plugin-page .tavo-plugin-perm-covered.is-stale {
+  color: var(--t-muted, #5f6b66);
+  font-weight: 500;
+}
+
+.tavo-plugin-page .tavo-plugin-perm-desc {
+  color: var(--t-muted, #5f6b66);
+  font-size:11.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.tavo-plugin-page .tavo-plugin-perm-empty {
+  margin: 0;
+  color: var(--t-muted, #5f6b66);
+  font-size:11.5px;
+}
+
+.tavo-plugin-page .tavo-plugin-perm-grant-meta {
+  color: var(--t-muted, #5f6b66);
+  font-size:11px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+/* 操作按钮 */
+.tavo-plugin-page .tavo-plugin-perm-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+html[data-theme] .tavo-plugin-page .tavo-plugin-btn.tavo-plugin-btn-danger,
+.tavo-plugin-page .tavo-plugin-btn.tavo-plugin-btn-danger {
+  border-color: var(--t-danger, #b5483f);
+  background: transparent;
+  color: var(--t-danger, #b5483f);
+}
+
+html[data-theme] .tavo-plugin-page .tavo-plugin-btn.tavo-plugin-btn-danger:hover:not(:disabled),
+.tavo-plugin-page .tavo-plugin-btn.tavo-plugin-btn-danger:hover:not(:disabled) {
+  border-color: var(--t-danger, #b5483f);
+  background: var(--t-danger-soft, rgba(181, 72, 63, .09));
+  color: var(--t-danger, #b5483f);
+}
+
+html[data-theme="ink"] .tavo-plugin-page .tavo-plugin-perm-risk,
+html[data-theme="ink"] .tavo-plugin-page .tavo-plugin-perm-item-head .tavo-plugin-perm-risk {
+  color: #e6b45c;
+}

@@ -1,0 +1,45 @@
+{
+  "format": "mingle-worldbook",
+  "version": 1,
+  "name": "云栖魔法学院",
+  "description": "奇幻校园世界观：学院设定、魔法等级与几位关键人物",
+  "enabled": true,
+  "entries": [
+    {
+      "id": "lore-academy-overview",
+      "name": "学院总览",
+      "keywords": [],
+      "content": "云栖魔法学院建在终年云雾缭绕的云栖山上，分为风、火、水、木四院，学生入学时由「测灵钟」决定分院。学院有一条铁律：禁止在钟楼顶层使用任何魔法。",
+      "constant": true,
+      "enabled": true,
+      "priority": 10
+    },
+    {
+      "id": "lore-magic-ranks",
+      "name": "魔法等级",
+      "keywords": ["魔法等级", "几级", "等级", "晋升"],
+      "content": "学院的魔法等级由低到高为：见习、初阶、中阶、高阶、大魔导师。每年冬至举行「晋升试炼」，失败者要等到来年再考。",
+      "constant": false,
+      "enabled": true,
+      "priority": 5
+    },
+    {
+      "id": "lore-dean",
+      "name": "院长沈墨白",
+      "keywords": ["院长", "沈墨白", "校长"],
+      "content": "院长沈墨白外表像三十岁出头的年轻人，实际年龄成谜。他总穿着一件洗得发白的青色长袍，左手戴着一枚从不摘下的黑玉戒指。据说他能听见风里的声音。",
+      "constant": false,
+      "enabled": true,
+      "priority": 5
+    },
+    {
+      "id": "lore-clocktower",
+      "name": "钟楼",
+      "keywords": ["钟楼", "顶层", "禁地"],
+      "content": "钟楼是学院最古老的建筑，顶层被封印，只有院长能进入。学生们私下传言，钟楼顶层封着一本会自己翻页的书。",
+      "constant": false,
+      "enabled": true,
+      "priority": 3
+    }
+  ]
+}

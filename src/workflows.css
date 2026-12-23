@@ -1,0 +1,101 @@
+/* ============ 工作流中心升级（P0/P1）：搜索筛选、置顶卡片、默认参数、识别报告、测试生成 ============ */
+
+/* 侧栏：搜索与分类筛选 */
+.workflow-center .wf-list-tools{display:flex;flex-direction:column;gap:6px;padding:0 4px 9px}
+.workflow-center .wf-search{position:relative;display:flex;align-items:center;min-width:0}
+.workflow-center .wf-search>svg{position:absolute;left:9px;color:var(--t-muted, #5f6b66);pointer-events:none}
+.workflow-center .wf-search input{width:100%;height:31px;padding:0 27px 0 27px;border:1px solid var(--t-line,#e1e7e4);border-radius:8px;background:var(--t-input,#fff);color:var(--t-ink,#141414);font-size:12px;font-weight:400;outline:0}
+.workflow-center .wf-search input:focus{border-color:var(--t-line-strong,#8fbdb2);box-shadow:0 0 0 2px var(--t-accent-soft,#eaf3f0)}
+.workflow-center .wf-search-clear{position:absolute;right:4px;width:22px;height:22px;display:grid;place-items:center;padding:0;border:0;border-radius:6px;background:transparent;color:var(--t-muted, #5f6b66);cursor:pointer}
+.workflow-center .wf-search-clear:hover{background:var(--t-surface-3,#efefee);color:var(--t-ink,#141414)}
+.workflow-center .wf-list-tools select{width:100%;height:31px;padding:0 8px;border:1px solid var(--t-line,#e1e7e4);border-radius:8px;background:var(--t-input,#fff);color:var(--t-ink-2,#4b4b4b);font-size:12px;outline:0}
+.workflow-center .wf-list-tools select:focus{border-color:var(--t-line-strong,#8fbdb2);box-shadow:0 0 0 2px var(--t-accent-soft,#eaf3f0)}
+
+/* 卡片：置顶 / 当前 / 默认尺寸 / 步数 CFG / LoRA / 参考图 与快捷操作 */
+.workflow-center .cc-item-wrap.wf-card{display:flex;flex-direction:column;align-items:stretch;gap:1px;min-width:0;padding:2px 2px 4px;border:1px solid transparent;border-radius:11px;background:transparent;transition:background .14s,border-color .14s}
+.workflow-center .cc-item-wrap.wf-card:hover{background:var(--t-surface,#fff);border-color:var(--t-line,#e6e6e4)}
+.workflow-center .cc-item-wrap.wf-card.selected{background:var(--t-surface,#fff);border-color:var(--t-line,#e6e6e4)}
+.workflow-center .cc-item-wrap.wf-card.pinned{border-color:var(--t-line,#e6e6e4)}
+.workflow-center .wf-card .cc-item{width:100%;min-height:auto;padding:7px 7px 5px;align-items:flex-start;border:0;border-radius:9px;background:transparent}
+.workflow-center .wf-card .cc-item:hover{background:var(--t-surface-3,#efefee)}
+.workflow-center .wf-card .cc-item.active{background:var(--t-accent-soft,#ececeb);border-color:transparent}
+.workflow-center .wf-card .cc-item-copy{gap:3px}
+.workflow-center .wf-item-meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:2px}
+.workflow-center .wf-chip{display:inline-flex;align-items:center;font-style:normal;font-size:12px;line-height:1.45;padding:1px 6px;border-radius:999px;background:var(--t-surface-3,#efefee);color:var(--t-muted, #5f6b66);white-space:nowrap}
+.workflow-center .wf-chip.current{background:var(--t-accent,#111);color:var(--t-accent-ink,#fff)}
+.workflow-center .wf-chip.pin{background:var(--t-accent-soft,#ececeb);color:var(--t-ink-2,#4b4b4b)}
+.workflow-center .wf-chip.ref{background:var(--t-accent-soft,#ececeb);color:var(--t-ink-2,#4b4b4b)}
+.workflow-center .wf-card-actions{display:flex;align-items:center;justify-content:flex-end;gap:1px;padding:0 5px 1px}
+.workflow-center .wf-card-actions button{width:24px;height:23px;display:grid;place-items:center;padding:0;border:0;border-radius:6px;background:transparent;color:var(--t-muted, #5f6b66);cursor:pointer;transition:background .14s,color .14s}
+.workflow-center .wf-card-actions button:hover:not(:disabled){background:var(--t-surface-3,#efefee);color:var(--t-ink,#141414)}
+.workflow-center .wf-card-actions button.danger:hover:not(:disabled){background:var(--t-danger-soft,#fbefed);color:var(--t-danger,#b5483f)}
+.workflow-center .wf-card-actions button:disabled{opacity:.35;cursor:default}
+
+/* 分区标题行与紧凑小按钮 */
+.workflow-center .wf-section-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:9px}
+.workflow-center .wf-section-head h3{margin:0}
+.workflow-center .wf-section-tools{display:flex;align-items:center;flex-wrap:wrap;gap:7px}
+.workflow-center .wf-map-flag{font-size:12px;line-height:1.5;padding:2px 7px;border-radius:999px;background:var(--t-surface-3,#efefee);color:var(--t-muted, #5f6b66);white-space:nowrap}
+.workflow-center .wf-map-flag.manual{background:var(--t-accent-soft,#ececeb);color:var(--t-ink-2,#4b4b4b)}
+.workflow-center .wf-mini-btn{display:inline-flex;align-items:center;gap:4px;align-self:flex-start;padding:3px 8px;border:1px solid var(--t-line,#e1e7e4);border-radius:7px;background:var(--t-surface,#fff);color:var(--t-ink-2,#4b4b4b);font-size:12px;font-weight:600;line-height:1.4;cursor:pointer;transition:background .14s,border-color .14s}
+.workflow-center .wf-mini-btn:hover:not(:disabled){background:var(--t-surface-3,#efefee);border-color:var(--t-line-strong,#8fbdb2)}
+.workflow-center .wf-mini-btn:disabled{opacity:.45;cursor:not-allowed}
+
+/* 识别报告 */
+.workflow-center .wf-report{display:flex;flex-direction:column;gap:8px;padding:10px 11px;border:1px solid var(--t-line,#e6e6e4);border-radius:10px;background:var(--t-surface-2,#fafafa)}
+.workflow-center .wf-report-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;font-weight:600;color:var(--t-ink-2,#4b4b4b)}
+.workflow-center .wf-report-head small{font-size:11px;font-weight:500;color:var(--t-muted, #5f6b66)}
+.workflow-center .wf-report-chips{display:flex;flex-wrap:wrap;gap:5px}
+.workflow-center .wf-report-chip{display:inline-flex;align-items:center;gap:4px;font-size:12px;line-height:1.45;padding:2px 6px;border-radius:999px;border:1px solid transparent;white-space:nowrap}
+.workflow-center .wf-report-chip::before{content:'';width:5px;height:5px;border-radius:50%;background:currentColor;opacity:.85}
+.workflow-center .wf-report-chip.ok{background:var(--t-accent-soft,#eaf3f0);color:var(--t-ink-2,#33443f)}
+.workflow-center .wf-report-chip.miss{background:var(--t-surface-3,#efefee);color:var(--t-muted, #5f6b66)}
+.workflow-center .wf-report-block{display:flex;flex-direction:column;gap:3px}
+.workflow-center .wf-report-block>b{font-size:12px;font-weight:600;color:var(--t-ink-2,#4b4b4b)}
+.workflow-center .wf-report-block.missing>b{color:var(--t-danger,#b5483f)}
+.workflow-center .wf-report-list{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:2px}
+.workflow-center .wf-report-list li{position:relative;padding-left:11px;font-size:11.5px;line-height:1.65;color:var(--t-ink-2,#4b4b4b);word-break:break-word}
+.workflow-center .wf-report-list li::before{content:'·';position:absolute;left:2px;top:0;color:var(--t-muted, #5f6b66);font-weight:700}
+.workflow-center .wf-report-block.missing .wf-report-list li::before{content:'!';color:var(--t-danger,#b5483f)}
+.workflow-center .wf-report-empty{font-size:11.5px;color:var(--t-muted, #5f6b66)}
+
+/* 默认参数表单 */
+.workflow-center .wf-defaults-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:11px}
+.workflow-center .wf-defaults-grid label{display:flex;flex-direction:column;gap:5px;min-width:0;font-size:12px;font-weight:600;color:var(--t-ink-2,#4b4b4b)}
+.workflow-center .wf-defaults-grid input,.workflow-center .wf-defaults-grid select{min-width:0;width:100%;min-height:34px;padding:6px 9px;border:1px solid var(--t-line,#e1e7e4);border-radius:8px;background:var(--t-input,#fff);color:var(--t-ink,#2f3d41);font-size:12px;font-weight:400;outline:0}
+.workflow-center .wf-defaults-grid input:focus,.workflow-center .wf-defaults-grid select:focus{border-color:var(--t-line-strong,#8fbdb2);box-shadow:0 0 0 3px var(--t-accent-soft,#eaf3f0)}
+.workflow-center .wf-field-block{display:flex;flex-direction:column;gap:5px;font-size:12px;font-weight:600;color:var(--t-ink-2,#4b4b4b)}
+.workflow-center .wf-field-block textarea{width:100%;min-height:58px;padding:8px 10px;border:1px solid var(--t-line,#e1e7e4);border-radius:8px;background:var(--t-input,#fff);color:var(--t-ink,#2f3d41);font-size:12px;font-weight:400;line-height:1.6;resize:vertical;outline:0}
+.workflow-center .wf-field-block textarea:focus{border-color:var(--t-line-strong,#8fbdb2);box-shadow:0 0 0 3px var(--t-accent-soft,#eaf3f0)}
+.workflow-center .wf-hint{margin:0;font-size:11.5px;font-weight:400;line-height:1.65;color:var(--t-muted, #5f6b66)}
+.workflow-center .wf-size-hint{display:flex;flex-direction:column;align-items:flex-start;gap:5px;padding:8px 10px;border:1px solid var(--t-line,#e6e6e4);border-radius:8px;background:var(--t-surface-2,#fafafa);font-size:11.5px;line-height:1.6;color:var(--t-muted, #5f6b66)}
+.workflow-center .wf-size-warnings{display:flex;flex-direction:column;gap:2px;color:var(--t-danger,#b5483f)}
+
+/* 默认 LoRA 列表：启用勾选 + 权重 */
+.workflow-center .wf-lora-row.wf-default-lora{gap:10px}
+.workflow-center .wf-lora-row.wf-default-lora.disabled{opacity:.68}
+.workflow-center .wf-lora-row .wf-lora-check{display:flex;align-items:center;gap:8px;min-width:0;flex:1;cursor:pointer}
+.workflow-center .wf-lora-row .wf-lora-check input[type="checkbox"]{width:14px;height:14px;min-height:0;flex:0 0 14px;margin:0;padding:0;border:0;border-radius:4px;background:transparent;accent-color:var(--t-accent,#337f74);cursor:pointer}
+.workflow-center .wf-lora-check span{display:flex;flex-direction:column;gap:1px;min-width:0}
+.workflow-center .wf-lora-check b{font-size:12px;font-weight:600;color:var(--t-ink,#141414);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:300px}
+.workflow-center .wf-lora-check small{font-size:11px;font-weight:400;color:var(--t-muted, #5f6b66)}
+.workflow-center .wf-lora-row.wf-default-lora>input{flex:0 0 auto;width:78px}
+
+/* 测试生成 */
+.workflow-center .wf-test-section{gap:10px}
+.workflow-center .wf-test-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.workflow-center .wf-test-run{height:34px;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:0 13px;border:1px solid var(--t-accent,#337f74);border-radius:9px;background:var(--t-accent,#337f74);color:var(--t-accent-ink,#fff);font-size:12px;font-weight:600;cursor:pointer;transition:opacity .14s}
+.workflow-center .wf-test-run:hover:not(:disabled){opacity:.86}
+.workflow-center .wf-test-run:disabled{opacity:.5;cursor:not-allowed}
+.workflow-center .wf-test-status{display:flex;align-items:center;gap:6px;font-size:11.5px;line-height:1.6;color:var(--t-muted, #5f6b66)}
+.workflow-center .wf-test-error{padding:8px 10px;border:1px solid color-mix(in srgb,var(--t-danger,#b5483f) 32%,transparent);border-radius:8px;background:var(--t-danger-soft,#fbefed);color:var(--t-danger,#b5483f);font-size:12px;line-height:1.65;word-break:break-word}
+.workflow-center .wf-test-result{display:flex;flex-direction:column;align-items:flex-start;gap:7px}
+.workflow-center .wf-test-result img{display:block;max-width:220px;width:auto;height:auto;border:1px solid var(--t-line,#e6e6e4);border-radius:10px;background:var(--t-surface-2,#fafafa)}
+
+@media (max-width:1040px){
+  .workflow-center .wf-defaults-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (max-width:760px){
+  .workflow-center .wf-defaults-grid{grid-template-columns:1fr}
+  .workflow-center .wf-lora-check b{max-width:180px}
+}

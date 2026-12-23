@@ -1,0 +1,56 @@
+/* 打勾复选框 */
+.tick-check {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+  color: var(--t-ink-2, #4b4b4b);
+  font-size:12px;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.tick-check input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.tick-box {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  display: grid;
+  place-items: center;
+  border: 1.5px solid var(--t-line-strong, #c8c8c5);
+  border-radius: 5px;
+  background: var(--t-surface, #fff);
+  color: transparent;
+  transition: background .16s ease, border-color .16s ease, box-shadow .16s ease, transform .12s ease;
+}
+.tick-box svg {
+  opacity: 0;
+  transform: scale(.55);
+  transition: opacity .14s ease, transform .16s cubic-bezier(.2, .9, .3, 1.25);
+}
+.tick-check:hover .tick-box { border-color: var(--t-accent, #337f74); }
+.tick-check.on .tick-box {
+  background: var(--t-accent, #111);
+  border-color: var(--t-accent, #111);
+  color: var(--t-accent-ink, #fff);
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--t-accent, #111) 22%, transparent);
+}
+.tick-check.on .tick-box svg { opacity: 1; transform: scale(1); }
+.tick-check:active .tick-box { transform: scale(.9); }
+.tick-check input:focus-visible + .tick-box { box-shadow: 0 0 0 3px var(--t-accent-soft, #e6f1ed); }
+.tick-check.disabled { opacity: .45; cursor: not-allowed; }
+.tick-text { font-size:12px; }
+.tick-check.on .tick-text { color: var(--t-ink, #141414); font-weight: 600; }
+html[data-theme="ink"] .tick-box { background: var(--t-surface-2, #1f2023); }
+html[data-theme="ink"] .tick-check.on .tick-box { background: var(--t-accent, #e8e8e6); border-color: var(--t-accent, #e8e8e6); color: var(--t-accent-ink, #141414); }

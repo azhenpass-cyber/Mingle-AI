@@ -1,0 +1,145 @@
+/* ==========================================================
+   表情立绘（EmotionPortrait）
+   fixed 浮在聊天面板右侧、输入框上方；三栏布局时避开右侧 296px 面板。
+   使用三重类名提高优先级，避免被 plugins.css 的
+   `.chat-panel > *:not(.plugin-chat-background){position:relative;z-index:1}` 覆盖。
+   ========================================================== */
+
+.emotion-portrait,
+.emotion-portrait.emotion-portrait,
+.emotion-portrait.emotion-portrait.emotion-portrait{
+  position:fixed;
+  right:312px;
+  bottom:148px; /* 位于输入框（composer）上方，避免遮挡输入区 */
+  z-index:5;
+  display:flex;
+  align-items:flex-end;
+  justify-content:flex-end;
+  width:220px;
+  max-width:220px;
+  margin:0;
+  padding:0;
+  pointer-events:none;
+  user-select:none;
+  -webkit-user-select:none;
+  font-family:inherit;
+  color:var(--t-ink,#27343a);
+}
+
+.emotion-portrait-frame{
+  position:relative;
+  display:inline-flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:flex-end;
+  max-width:100%;
+  margin:0;
+  padding:0;
+  border:0;
+  border-radius:16px;
+  background:transparent;
+  color:inherit;
+  font:inherit;
+  text-align:center;
+  pointer-events:none;
+  -webkit-appearance:none;
+  appearance:none;
+  filter:drop-shadow(0 16px 30px rgba(12,24,24,.22));
+  transform-origin:right bottom;
+  animation:emotion-portrait-in .36s cubic-bezier(.22,.7,.25,1) backwards;
+}
+
+.emotion-portrait-frame.clickable{
+  pointer-events:auto;
+  cursor:pointer;
+  transition:transform .18s ease,filter .18s ease;
+}
+.emotion-portrait-frame.clickable:hover{
+  transform:translateY(-3px);
+  filter:drop-shadow(0 20px 34px rgba(12,24,24,.28));
+}
+.emotion-portrait-frame.clickable:active{transform:translateY(-1px)}
+.emotion-portrait-frame.clickable:focus-visible{
+  outline:2px solid var(--t-accent,#337f74);
+  outline-offset:4px;
+}
+
+.emotion-portrait-img{
+  display:block;
+  width:auto;
+  height:auto;
+  max-width:220px;
+  max-height:42vh;
+  object-fit:contain;
+  object-position:center bottom;
+  border-radius:14px;
+  background:transparent;
+  pointer-events:none;
+  -webkit-user-drag:none;
+}
+
+.emotion-portrait-caption{
+  position:absolute;
+  left:50%;
+  bottom:8px;
+  transform:translateX(-50%);
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:5px;
+  max-width:220px;
+  padding:3px 10px;
+  border:1px solid rgba(255,255,255,.18);
+  border-radius:999px;
+  background:rgba(14,22,22,.62);
+  color:#fff;
+  font-size:11.5px;
+  line-height:1.5;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  pointer-events:none;
+  backdrop-filter:blur(8px);
+  -webkit-backdrop-filter:blur(8px);
+  box-shadow:0 4px 12px rgba(0,0,0,.18);
+}
+.emotion-portrait-caption b{
+  min-width:0;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  font-weight:600;
+}
+.emotion-portrait-caption small{
+  flex:0 1 auto;
+  min-width:0;
+  max-width:96px;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  font-size:11px;
+  opacity:.74;
+}
+
+@keyframes emotion-portrait-in{
+  from{opacity:0;transform:translateY(14px) scale(.97)}
+  to{opacity:1;transform:translateY(0) scale(1)}
+}
+
+/* 三栏布局下右侧面板变窄，浮层跟着左移 */
+@media (max-width:1180px){
+  .emotion-portrait.emotion-portrait.emotion-portrait{
+    right:280px;
+    width:196px;
+    max-width:196px;
+  }
+  .emotion-portrait-img{max-width:196px}
+  .emotion-portrait-caption{max-width:196px}
+}
+
+/* 窄屏直接隐藏，避免遮挡聊天内容 */
+@media (max-width:1100px){
+  .emotion-portrait.emotion-portrait.emotion-portrait{display:none}
+}
+
+@media (prefers-reduced-motion:reduce){
+  .emotion-portrait-frame{animation:none;transition:none}
+}

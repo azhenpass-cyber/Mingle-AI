@@ -1,0 +1,54 @@
+# 依赖与构建产物
+node_modules/
+dist/
+release/
+release-package/
+*.asar
+*.exe
+*.msi
+*.zip
+*.7z
+*.rar
+*.dll
+*.pak
+
+# 运行时/用户数据（正常应在用户数据目录，不应进入仓库）
+/state.json
+/state.json.corrupt-*.bak
+/images/
+/plugins/
+/plugin-data/
+*.log
+*.tmp
+*.bak
+*.corrupt-*.bak
+
+# 密钥与本地配置
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+.npmrc
+credentials*.json
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+
+# 本地测试/快照产物
+_ux-baseline*/
+_settings-ux-test/
+*-test-output/
+*.test-output/
+
+# 仅本地保留的敏感/环境相关素材
+# 该工作流含成人提示词与本地模型/LoRA 名称，不纳入公开仓库
+workflows/moss-real-api.json
+# 参考项目克隆日志包含本机路径，保留在本地即可
+改动记录/参考项目分析/_logs/

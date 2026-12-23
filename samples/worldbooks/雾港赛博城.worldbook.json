@@ -1,0 +1,36 @@
+{
+  "format": "mingle-worldbook",
+  "version": 1,
+  "name": "雾港赛博城",
+  "description": "赛博朋克都市：义体、黑市与雾港的势力划分",
+  "enabled": true,
+  "entries": [
+    {
+      "id": "lore-fog-harbor",
+      "name": "雾港总览",
+      "keywords": [],
+      "content": "雾港是一座终年被海雾笼罩的港口都市，分为上城、旧港和下城三层。上城灯火通明，下城终年不见阳光；旧港是灰色地带，黑市、码头和侦探事务所都扎堆在那里。",
+      "constant": true,
+      "enabled": true,
+      "priority": 10
+    },
+    {
+      "id": "lore-cyberware",
+      "name": "义体",
+      "keywords": ["义体", "改造", "机械臂", "芯片"],
+      "content": "雾港常见的义体有：夜视眼、记忆芯片、液压机械臂。义体需要定期到下城诊所维护，否则会出现「排异」。黑市上流传着一批没有编号的军用义体，来源不明。",
+      "constant": false,
+      "enabled": true,
+      "priority": 5
+    },
+    {
+      "id": "lore-blackmarket",
+      "name": "黑市",
+      "keywords": ["黑市", "情报", "交易"],
+      "content": "旧港黑市由一个叫「老秤」的人管着，他有一条规矩：不卖会害死孩子的东西。想买情报可以找码头边的面馆，说暗号「加辣不要葱」。",
+      "constant": false,
+      "enabled": true,
+      "priority": 5
+    }
+  ]
+}
