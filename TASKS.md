@@ -100,7 +100,30 @@ T1–T5 已由其他对话的智能体完成并报告，主 Agent 已验收、�
 - **T10. 会话列表细节**（已完成，见“已完成（第二批）”）：`改名` 文案改为 `编辑会话信息`、标签筛选、筛选标签细节。
 - **T11. 安全加固第一批**（第一批已完成，见 `改动记录/2026-12-23 T11-a安全加固第一批.md`）：已做最小 CSP、导航拦截、IPC sender 校验、ZIP 解压上限、移除 `plugin:install-file`、安全测试 14 项；剩余插件隔离/密钥降敏、完整 CSP 折中、代码签名、发布 SHA-256/`--publish never`、权限知情提示、`image:save` 主进程 fetch 收紧。
 - **T12. 主题可读性修复**（已完成，见“已完成（第二批）”）：M1–M3 已修；M4/M5 仍需实际渲染验证。
-- **T21. 防出戏 / 全局角色身份锁定（待领取，需要 `App.jsx` 单写者窗口）**：应用级身份保密规则 + 元问题请求保护 + OOC 输出检测/重试；必须跨角色卡、预设、世界书切换生效，不改角色卡/预设数据。写入范围：`src/roleGuard.js`（新）、`src/characters.js`、`src/App.jsx`、必要时 `src/main.cjs`、`scripts/test-role-guard.mjs`、测试与文档。详见 `改动记录/2026-12-23 T21-防出戏任务方案.md`。领取前先检查 `git status`，不要覆盖其他任务文件。
+- **T21. 防出戏 / 全局角色身份锁定（本会话执行中，占用 `App.jsx`）**：应用级身份保密规则 + 元问题请求保护 + OOC 输出检测/重试；必须跨角色卡、预设、世界书切换生效，不改角色卡/预设数据。写入范围：`src/roleGuard.js`（新）、`src/characters.js`、`src/App.jsx`、必要时 `src/main.cjs`、`scripts/test-role-guard.mjs`、测试与文档。详见 `改动记录/2026-12-23 T21-防出戏任务方案.md`。其他智能体不要领取，也不要覆盖 `App.jsx`/`characters.js`。
+- **T22. 提示词插槽 + Author's Note / Post-History + 预设角色条目（排队，依赖 T21）**：为提示词增加稳定插槽、作者注/历史后注入、保留并发送预设 user/assistant 条目；详见 `改动记录/2026-12-23 后续任务拆分.md`。T21 完成后再领取，写入范围包含 `App.jsx`/`characters.js`/`library.js`/`library.jsx`。
+- **T23. 全提示词 token 预算（排队，依赖 T21/T22）**：在整个 prompt 层做预算、预留输出/平台锁/最新用户消息空间、裁剪原因预览；不要破坏现有世界书预算；T21 完成后领取。
+- **T25. 结构化长期记忆（排队，依赖 T21）**：重要事实/最近摘要/可编辑来源与预算；不阻塞发送，不改坏现有记忆数据；T21 完成后领取。
+- **T27. 多角色群聊与发言控制（后续低优先，暂不执行）**：群成员轮换、点名、排除上轮发言者、轮次/费用上限、停止；保留每角色及平台级身份锁。当前仅登记。
+- **T28. Provider 体验（后续低优先，暂不执行）**：provider 能力标志、多 Key 轮换/冷却、命名连接配置；密钥继续使用现有加密存储，不引入云同步。当前仅登记。
+
+## 可独立并行领取（不要碰 `App.jsx`）
+
+### T24. 世界书高级匹配语义核心
+
+- **分配状态**：用户已安排给另一个会话领取；其他智能体不要重复领取。
+- **写入范围**：`src/worldinfo.js`、`src/library.js`、`src/library.jsx`，新增测试脚本/文档。
+- **不要改**：`src/App.jsx`、`src/characters.js`、`src/settings.jsx`、`package.json` 或角色卡/预设数据。
+- **目标**：实现 `selectiveLogic`（AND_ANY/AND_ALL/NOT_ANY/NOT_ALL）、`caseSensitive`、`matchWholeWords`；保留现有 scanDepth/recursive/secondary/budget 兼容；返回命中/跳过 reason；新增测试脚本单独运行通过。
+- **参考**：`改动记录/2026-12-23 后续任务拆分.md`。
+
+### T26. 声明式内容包核心
+
+- **分配状态**：本会话执行中（核心模块）；其他智能体不要重复领取。
+- **写入范围**：新增 `src/contentPack.js`、`scripts/test-content-pack.mjs`、相关文档。
+- **不要改**：`App.jsx`、现有角色/预设/世界书导入 UI、`package.json`。
+- **目标**：manifest + 角色/预设/世界书/正则/资源打包解析、校验、导出核心；严防路径穿越/超大资源/执行脚本；不启动 Electron、不新增依赖。
+- **参考**：`改动记录/2026-12-23 后续任务拆分.md`。
 
 ## 当前基线（供领取任务时参考）
 
