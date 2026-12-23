@@ -17,8 +17,8 @@
 
 ```powershell
 npm install                 # 首次安装
-npm test                    # 265 项（23 个脚本：chat-images / models / image-prompt / import-compat / app-core / session-model / chat-meta / image-presets / texttools / provider-url / workflows-extra / workflow-open / security / role-guard / content-pack / worldinfo-extra / prompt-slots / prompt-budget / structured-memory / image-rule / data-root / user-identity / story-state）
-npm run test:data-root      # 15 项数据目录/迁移/ComfyUI 探测纯逻辑测试（无 Electron）
+npm test                    # 300 项（24 个脚本：chat-images / models / image-prompt / import-compat / app-core / session-model / chat-meta / image-presets / texttools / provider-url / workflows-extra / workflow-open / security / role-guard / content-pack / worldinfo-extra / prompt-slots / prompt-budget / structured-memory / image-rule / data-root / user-identity / story-state / appearance-archive）
+npm run test:data-root      # 16 项数据目录/迁移/ComfyUI 探测纯逻辑测试（无 Electron）
 npm run test:workflows      # 1 项 ComfyUI 工作流测试
 npm run build               # Vite 生产构建到 dist/
 npm start                   # 启动 Electron（默认不要运行，见“隔离测试”）
@@ -116,13 +116,14 @@ npm start
 截至 2026-12-23：
 
 - 仓库已初始化并推送；`main` 包含 UX 优化、双栏布局、生图高级参数收纳、导入兼容测试与工作流脱敏。
-- 测试：`npm test` 265 项（23 个脚本）+ `npm run test:workflows` 1 项，全部通过。
+- 测试：`npm test` 300 项（24 个脚本）+ `npm run test:workflows` 1 项，全部通过。
 - 第二批参考项目任务：T21 防出戏、T22 提示词槽位、T23 上下文预算、T24 世界书高级语义、T25 结构化长期记忆、T26 内容包核心已完成并验收；T27/T28 低优先登记。
 - T30 开放工作流导入 + 提示词节点手动映射已完成并验收：任意 API 格式工作流照收、未知节点原样透传、提示词节点可手动映射与搜索、主进程去掉强制 `CLIPTextEncode` 依赖；实现见 `改动记录/2026-12-23 T30-开放工作流导入.md`，测试见 `scripts/test-workflow-open.mjs`。
 - T31 便携数据目录 + 首次启动 ComfyUI 检测已完成并验收：数据根解析/回退、旧数据迁移计划与确认、首次启动卡片、本机 ComfyUI 短超时探测；实现见 `改动记录/2026-12-23 T31-便携数据目录与首次启动.md`，测试见 `scripts/test-data-root.mjs`（15 项）。T30 的 `workflowPrompt.cjs`、`src/workflows.js`、`src/workflows.jsx` 未被 T31 修改。
 - 首次打开免责声明弹窗已完成（待用户确认是否更新推送）：首次打开/旧数据未确认时弹出，必须勾选“我已阅读并知悉以上内容”后“同意并继续”；确认后写入 `settings.disclaimerAccepted=true`，之后不弹；文案说明不提供 AI 服务、仅供学习交流、源码地址、花钱购买即为被骗。实现见 `改动记录/2026-12-23 首次打开免责声明.md`。
 - T32 标签化出图与用户身份已完成（待主 Agent 验收合并）：移除 Moss 自然语言出图模式，统一英文逗号标签（`imagePromptMode` 恒为 `tags`，旧 `appearanceMoss` 仅作 tags 为空时的兼容 fallback）；新增 `settings.userDescription`（聊天最高优先级固定注入，位于角色锁之后、角色卡之前）与 `settings.userAppearanceTags`（生图 synthetic user，放在角色列表最前，`characters` 含用户并按顺序拼 tags 前缀）。实现见 `改动记录/2026-12-23 T32-标签化出图与用户身份.md`，测试见 `scripts/test-user-identity.mjs`（9 项）；T29 的 `minWords`/`maxWords` 字段名保留，语义改为标签数，默认输出哈希已按 tags 重新生成 16 组基线。
 - T33 剧情阶段自动判断 + 生图提示词用词约束已实现（待主 Agent 验收与真实模型测试）：新增 `src/storyState.js`（日常/暧昧/亲密接触/进行中/事后/冲突战斗 6 阶段关键词检测、否定处理、AI 自报 `stage` 与本地检测冲突合并、规则文本与具体约束）；`buildImageInstruction` / `buildImageFillInstruction` 默认加入阶段规则（`storyStagesEnabled:false` 可关闭，关闭后与 T32 输出哈希一致）；img 块支持可选 `stage`；App 将最终 `storyStage` 写入图片块、任务、图片元数据，图片详情新增「剧情阶段」。实现见 `改动记录/2026-12-23 T33-剧情阶段与用词约束.md`，测试见 `scripts/test-story-state.mjs`（26 项）；`test-image-rule` 已按 T33 新默认输出重新生成 16 组哈希并保留 T32 旧哈希兼容断言（15 项）。阶段规则仅为提示词约束，是否被真实模型遵守需主 Agent 用真实接口抽样验证。
+- T34 角色外观档案已实现（待主 Agent 验收与真实模型测试）：新增 `src/appearanceArchive.js` + `src/appearance.css`；从世界书/用户外观标签生成 persona 级档案种子（旧标签只用于首次种子解析，不再拼进 prompt）；每轮 AI 在回复末尾输出 `<appearance>` 字段块（只写在场角色、稳定特征可沿用、衣服按剧情不强制、无衣物必须写「衣服：无」）；档案按 `appearanceArchives[personaId]` 跨会话持久化；App 去掉旧固定外观前缀，配图/补图/重试/改词重画/工作室重画按档案约束并做保守无衣物后置清理（仅本图角色全部 nude 时删衣物标签）；输入框上方新增可折叠「角色外观」小条，每轮完成自动折叠；图片详情可显示「角色外观」。实现见 `改动记录/2026-12-23 T34-角色外观档案.md`，测试见 `scripts/test-appearance-archive.mjs`（33 项）；`test-user-identity` 9→10、`test-story-state` 26→27；无档案时 T33/T29 输出哈希不变。真实模型是否按字段输出、无衣物清理是否误伤需主 Agent 用真实接口抽样验证。
 - 流式配图提前启动与截断消息保留已完成：完整 img 块流式出现即入队生图，截断/空回复/流错误保留已输出正文、思考过程与已开始图片；详见 `改动记录/2026-12-23 流式配图提前启动与截断消息保留.md`。
 - 便携包：`release-package/Mingle AI-0.1.0-win.zip`（本地构建，不入库）。
 - 可继续优化的方向见 `改动记录/2026-12-23 UX体验优化记录.md` 与 `2026-12-23 第二轮界面与导入优化.md` 的“未完成/后续”：
@@ -132,6 +133,7 @@ npm start
   - 导出/开场白/反馈/改写等内联弹窗统一接入 `useModalA11y`
   - 五套主题与窄窗口的完整视觉回归
   - 会话“改名”菜单文案与实际编辑内容对齐
+  - 跨场景长相一致性（T34 已用 persona 级外观档案持久化解决基础）：后续可做档案手动编辑/重置、生图前角色特征一致性校验、工作室/参考图带入档案、世界书级共享基础档案等
 
 ## 9. 给 Agent 的任务模板
 

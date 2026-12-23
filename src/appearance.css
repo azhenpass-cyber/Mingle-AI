@@ -1,0 +1,31 @@
+/* ============ T34 角色外观档案 · 聊天底部可折叠小条 ============ */
+.appearance-bar{width:min(820px,100%);margin:0 auto 8px;border:1px solid var(--t-line,#e3ebe7);border-radius:10px;background:var(--t-surface,#fff);box-shadow:0 2px 10px #253d320d;overflow:hidden}
+.appearance-bar-head{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-height:36px;padding:6px 11px;border:0;background:transparent;color:var(--t-ink-2,#3b4a46);font-size:12px;line-height:1.4;text-align:left;cursor:pointer}
+.appearance-bar-head:hover{background:var(--t-surface-2,#f7faf9)}
+.appearance-bar-title{display:flex;align-items:center;gap:6px;min-width:0}
+.appearance-bar-title>svg{flex:0 0 auto;color:var(--t-accent,#337f74)}
+.appearance-bar-title b{flex:0 0 auto;font-weight:600}
+.appearance-bar-names{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:var(--t-muted,#6f7d78)}
+.appearance-bar-toggle{display:inline-flex;align-items:center;gap:3px;flex:0 0 auto;font-size:11px;color:var(--t-muted,#6f7d78)}
+.appearance-bar-toggle svg{transition:transform .15s}
+.appearance-bar.open .appearance-bar-toggle svg{transform:rotate(180deg)}
+.appearance-bar-body{display:flex;flex-direction:column;gap:2px;max-height:min(34vh,250px);overflow:auto;padding:2px 11px 10px;border-top:1px solid var(--t-line,#eef2ef)}
+.appearance-card{padding:7px 0 6px;border-bottom:1px dashed var(--t-line,#edf1ef)}
+.appearance-card:last-child{border-bottom:0;padding-bottom:2px}
+.appearance-card-head{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:5px}
+.appearance-card-head b{font-size:12px;font-weight:600;color:var(--t-ink,#2f3d41)}
+.appearance-card-head em{font-style:normal;padding:1px 6px;border-radius:8px;background:var(--t-surface-3,#eef4f1);color:var(--t-muted,#5f6e69);font-size:11px;line-height:1.5}
+.appearance-card-head em.nude{background:#fbeee9;color:#b0583f;font-weight:600}
+.appearance-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:3px 14px;margin:0}
+.appearance-field{display:flex;align-items:baseline;gap:6px;min-width:0;font-size:11.5px;line-height:1.6}
+.appearance-field dt{flex:0 0 auto;color:var(--t-muted,#6f7d78)}
+.appearance-field dd{margin:0;min-width:0;color:var(--t-ink-2,#3b4a46);overflow-wrap:anywhere}
+.appearance-field.empty dd{color:var(--t-muted,#a0aaa6)}
+.appearance-card.nude .appearance-field:nth-child(5) dd{color:#b0583f;font-weight:600}
+@media (max-width: 900px){
+  .appearance-fields{grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}
+}
+@media (max-width: 720px){
+  .appearance-fields{grid-template-columns:1fr}
+  .appearance-bar-body{max-height:40vh}
+}

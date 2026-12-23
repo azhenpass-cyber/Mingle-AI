@@ -605,6 +605,8 @@ export function ImageDetailModal({
   if (hasImageValue(image.model)) gridItems.push(['模型', image.model]);
   if (hasImageValue(image.workflowName)) gridItems.push(['工作流', image.workflowName]);
   if (Array.isArray(image.characters) && image.characters.length) gridItems.push(['角色', image.characters.join('、')]);
+  // T34 角色外观档案：记录本图引用的档案角色（旧图片没有该字段时不显示）
+  if (Array.isArray(image.appearanceNames) && image.appearanceNames.length) gridItems.push(['角色外观', image.appearanceNames.join('、')]);
   // T32 起出图提示词统一为标签风格；旧图片数据里的 moss 也按通用标签展示，不再出现 Moss 自然语言
   if (hasImageValue(image.promptMode)) gridItems.push(['提示词风格', '通用标签']);
   // T33 剧情阶段：只在有记录时显示（旧图片/图片工作室手动生成没有该字段）

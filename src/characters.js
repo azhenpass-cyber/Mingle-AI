@@ -1,6 +1,7 @@
 import { buildImageInstruction } from './chatImages.js';
 import { buildRoleGuardMessage } from './roleGuard.js';
 import { trimChatHistoryToBudget } from './promptBudget.js';
+import { buildAppearancePromptBlock } from './appearanceArchive.js';
 
 export const CHARACTER_CATEGORIES = ['通用', '创意', '效率', '学习', '生活'];
 
@@ -136,7 +137,7 @@ export function resolveMacros(text, personaName, userName) {
 
 /** 组装发送给模型的 messages：预设/角色/世界书/记忆提示词 + 示例对话 + 实际历史。 */
 export function buildChatMessagesWithMeta(persona, history, extras = {}) {
-  const { preset, worldInfo, memories, longMemory, memoryFacts, imageGen, userName, userDescription, contextTokenBudget = 0, maxOutputTokens = 0 } = extras;
+  const { preset, worldInfo, memories, longMemory, memoryFacts, imageGen, userName, userDescription, appearanceArchive, contextTokenBudget = 0, maxOutputTokens = 0 } = extras;
   const charName = persona?.name || '角色';
   const nameOfUser = userName || '你';
   const systemParts = [];
@@ -177,6 +178,10 @@ export function buildChatMessagesWithMeta(persona, history, extras = {}) {
   if (factLines.length) systemParts.push(`【重要事实（固定保留）】\n${factLines.map((item) => `- ${item}`).join('\n')}`);
   if (longMemory) systemParts.push(`以下是更早之前对话的长期记忆（前情提要），请在回答时保持连贯，不要与它矛盾：\n${longMemory}`);
   if (memories) systemParts.push(`以下是我记住的长期信息，请在回答时自然参考：\n${memories}`);
+  // T34 角色外观档案：每轮回复末尾的 <appearance> 数据块规则与当前档案摘要（没有档案时不注入，保持旧行为）。
+  const archiveForPrompt = appearanceArchive || (typeof imageGen === 'object' && imageGen ? imageGen.appearanceArchive : null);
+  const appearanceBlock = buildAppearancePromptBlock(archiveForPrompt);
+  if (appearanceBlock) systemParts.push(appearanceBlock);
   if (imageGen) systemParts.push(buildImageInstruction(
     typeof imageGen === 'object' && imageGen.count !== undefined && imageGen.count !== null ? imageGen.count : 'auto',
     typeof imageGen === 'object' ? imageGen : {},

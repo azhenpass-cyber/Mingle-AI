@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { buildChatMessages, buildChatMessagesWithMeta, normalizePersona } from '../src/characters.js';
+import { seedAppearanceArchive } from '../src/appearanceArchive.js';
 import {
   applyCharacterAppearanceToPrompt,
   buildAppearancePrefix,
@@ -150,7 +152,9 @@ test('synthetic user：放在最前，含 aliases/tags/moss/isUser；旧调用�
   assert.deepEqual(anonymous[0].aliases, ['你', '用户', '主角']);
 });
 
-test('用户固定外观：tags 前缀、characters 包含用户、顺序按 characters/首次出现', () => {
+// 说明（T34）：以下两段仍验证 imageAppearance 的旧前缀“兼容函数”本身可用；
+// 但 App 已不再调用它们（见文件末尾 T34 测试），聊天生图外观改由角色外观档案提供。
+test('用户固定外观（兼容函数）：tags 前缀、characters 包含用户、顺序按 characters/首次出现', () => {
   const list = collectCharacterAppearances([book], userSettings);
   const [userFirst] = enrichImageBlocksWithAppearances([{
     title: '教室', characters: ['阿振', '林兰馨'],
@@ -251,6 +255,34 @@ test('tags-only：模式只保留 tags，normalize 恒 tags，旧 moss 参数不
     assert.equal(fill.includes('英文词'), false);
     assert.match(fill, /个英文标签/);
   }
+});
+
+test('T34：档案模式下用户入画改按档案约束；旧外观前缀不再由 App 使用', () => {
+  const archive = seedAppearanceArchive({ worldBooks: [book], settings: userSettings });
+  assert.equal(archive.characters['阿振'].isUser, true);
+  assert.equal(archive.characters['阿振'].clothing, 'dark hoodie');
+  const appearances = collectCharacterAppearances([book], userSettings);
+  const instruction = buildImageInstruction('story', { appearances, appearanceArchive: archive });
+  assert.match(instruction, /用户\/主角「阿振」如入画.*其外观以【角色外观档案约束】为准/);
+  assert.match(instruction, /【角色外观档案约束（生图必须遵守）】/);
+  assert.equal(instruction.includes('其固定外观由后台自动拼接'), false);
+  assert.equal(instruction.includes('固定外貌由后台自动放在 prompt 最前面'), false);
+  const fill = buildImageFillInstruction({ missing: 1, expected: 2, actual: 1, appearances, appearanceArchive: archive });
+  assert.match(fill, /用户\/主角「阿振」如入画.*其外观以【角色外观档案约束】为准/);
+  assert.equal(fill.includes('其固定外观由后台自动拼接'), false);
+  // 聊天系统块：T32 用户身份规则保留，同时注入 T34 外观档案块
+  const { messages } = buildChatMessagesWithMeta(normalizePersona({ name: '星澄学园' }), [], {
+    userName: '阿振', userDescription: '阿振，男，20 岁，大学生。', appearanceArchive: archive,
+  });
+  const sys = messages[0].content;
+  assert.match(sys, /【用户身份（最高优先级）】/);
+  assert.match(sys, /【角色外观档案（每轮回复必须更新）】/);
+  assert.equal(sys.indexOf('【用户身份（最高优先级）】') < sys.indexOf('【角色外观档案（每轮回复必须更新）】'), true);
+  // App 源码：不再调用旧前缀函数（旧 appearanceTags/Moss 只用于首次种子解析）
+  const appSource = readFileSync(new URL('../src/App.jsx', import.meta.url), 'utf8');
+  assert.equal(appSource.includes('enrichImageBlocksWithAppearances'), false);
+  assert.equal(appSource.includes('applyCharacterAppearanceToPrompt'), false);
+  assert.equal(appSource.includes('seedAppearanceArchive'), true);
 });
 
 console.log(`\n${passed} user identity tests passed.`);

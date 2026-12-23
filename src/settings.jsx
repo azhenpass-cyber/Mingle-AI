@@ -1207,7 +1207,7 @@ function ImageSettingsPanel({ settings, providers, workflows, state, onUpdateSet
             : '严格模式：无论长短都必须配满 N 张，短回复/选项也照常强行配满；只有明确需要固定张数时再用。'}</span>
         </div>}
       </div>
-      <p className="field-hint" style={{ margin: 0 }}>角色固定外观统一使用「通用标签」：世界书条目 →「角色外观 · 通用标签」与「设置 → 用户身份 → 用户外观标签」；旧版 Moss 自然语言外观仅作兼容保留（仅当通用标签为空时回退读取）。系统会按本图出场角色从左到右把固定外观自动放在提示词最前面（最高优先级）；AI 只写动作/场景/镜头，不再重复改写角色外貌。</p>
+      <p className="field-hint" style={{ margin: 0 }}>角色外观由「角色外观档案」统一管理：世界书条目 →「角色外观 · 通用标签」与「设置 → 用户身份 → 用户外观标签」只用于首次生成档案种子（旧版 Moss 仅在通用标签为空时回退读取）；之后每轮 AI 会在回复末尾的 &lt;appearance&gt; 数据块里更新当前在场角色的眼睛/脸型/头发/体型/衣服/配饰/特征，配图按档案约束生成。旧的固定外观前缀不再自动拼进提示词。</p>
       <details className="st-workflow-advanced" data-settings-anchor="ai-image-rule" open>
         <summary className="st-advanced-summary" title="展开/收起全局 AI 出图规则">
           <span className="st-advanced-head"><SlidersHorizontal size={15} aria-hidden="true" /><b>AI 出图规则（全局）</b></span>
@@ -1280,7 +1280,7 @@ function IdentitySection({ settings, onUpdateSettings, onToast, onDirtyChange })
   }
 
   return <>
-    <p className="st-panel-desc">设置你在对话中的显示名称、头像颜色、用户描述与用户外观标签；前两项用于聊天气泡署名和对话导出，后两项用于 AI 角色扮演与生图。</p>
+    <p className="st-panel-desc">设置你在对话中的显示名称、头像颜色、用户描述与用户外观标签；前两项用于聊天气泡署名和对话导出，后两项用于 AI 角色扮演与生成你的外观档案种子（档案随后每轮由 AI 更新并用于配图约束）。</p>
     <div className="st-form" data-settings-anchor="user-identity">
       <div className="st-identity-preview">
         <span className="st-user-avatar" style={{ background: color }}>{display.slice(0, 1)}</span>
@@ -1298,7 +1298,7 @@ function IdentitySection({ settings, onUpdateSettings, onToast, onDirtyChange })
       </label>
       <label className="st-field">用户外观标签
         <input value={appearanceTags} maxLength={600} onChange={(event) => setAppearanceTags(event.target.value)} placeholder="例如：1boy, male, 20-year-old, short black hair, dark hoodie, jeans" />
-        <small>英文逗号标签，用于生图时作为用户的固定外观（例如 1boy, male, 18-year-old, ...）；会按本图出场顺序拼在提示词最前面（最高优先级）。留空则不生成用户固定外观。</small>
+        <small>英文逗号标签，只用于首次生成你的外观档案种子（例如 1boy, male, 18-year-old, short black hair, dark hoodie）；之后每轮由 AI 的 &lt;appearance&gt; 数据块更新档案，配图按档案约束生成，不再直接拼进提示词。留空则不生成用户档案。</small>
       </label>
       <div className="st-actions"><button className="save-button" onClick={save}><Save size={15} />保存设置</button></div>
     </div>

@@ -628,9 +628,9 @@ export function LibraryCenter({ presets, worldBooks, sessions = [], activePreset
                     </label>
                   </div>
                   <textarea className="lib-textarea" rows={3} value={entry.content} onChange={(event) => patchEntry(index, { content: event.target.value })} placeholder="命中关键词时注入给模型的设定内容" />
-                  <label className="lib-entry-keywords">角色外观 · 通用标签（生图最高优先级，英文逗号标签）
+                  <label className="lib-entry-keywords">角色外观 · 通用标签（用于生成外观档案种子，英文逗号标签）
                     <input value={entry.appearanceTags || ''} onChange={(event) => patchEntry(index, { appearanceTags: event.target.value })} placeholder="例如：1girl, long black hair, high ponytail, glasses, white shirt, dark pleated skirt" />
-                    <small className="field-hint">T32 起统一使用通用标签；旧版 Moss 自然语言外观字段仅作兼容保留（不会丢失），不再用于生图；仅当通用标签留空时才会回退读取旧字段。</small>
+                    <small className="field-hint">这里只用于首次生成角色外观档案（眼睛/脸型/头发/体型/衣服/配饰/特征等）；之后由每轮 AI 的 &lt;appearance&gt; 数据块更新档案并用于配图约束，不再直接拼进提示词。旧版 Moss 自然语言外观字段仅作兼容保留，仅在通用标签留空时回退读取。</small>
                   </label>
                 </div>)}
                 {!(draft.entries || []).length && <p className="cc-empty-text">还没有条目，点击右上角「添加条目」。</p>}

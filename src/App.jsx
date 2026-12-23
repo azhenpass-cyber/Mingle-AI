@@ -16,7 +16,11 @@ const ImagePresetDialog = lazy(() => import('./ImagePresetDialog.jsx').then((mod
 import { aiPromptInstruction, insertPromptFragment } from './imagePromptTools.js';
 import { DEFAULT_PRESET_ID, DEFAULT_PRESET_NAME, buildWorldInfo, buildWorldInfoDetailed, mergePresets, normalizeWorldBook, presetCard, presetImportFromRaw, presetPromptOf, resolveSessionPreset, worldBookCard } from './library.js';
 import { buildImageFillInstruction, mergeBlocksIntoStory, parseImageBlocks, parseImageFillBlocks, repairImageBlockPlacement, sanitizeImageFillBlock, splitImageContent, storyContextTextOf, stripImageBlocks } from './chatImages.js';
-import { applyCharacterAppearanceToPrompt, collectCharacterAppearances, enrichImageBlocksWithAppearances, normalizeImagePromptMode } from './imageAppearance.js';
+import { collectCharacterAppearances, normalizeImagePromptMode } from './imageAppearance.js';
+import {
+  appearanceSummary, buildAppearanceImageConstraint, enforceNudityInPrompt, mergeAppearanceUpdate,
+  parseAppearanceBlock, resolveAppearanceNames, seedAppearanceArchive, stripAppearanceBlock,
+} from './appearanceArchive.js';
 import { applyRealismLock, isRealisticWorkflow } from './imageRealism.js';
 import { extractPresetPanels } from './presetTags.js';
 import { pluginHost, tavoChatId, tavoMessageId, tavoMessageSummary, tavoChatSummary } from './pluginRuntime.js';
@@ -53,7 +57,7 @@ import { CharacterStartScreen } from './CharacterStartScreen.jsx';
 import { CharacterPickerDialog, ExportDialog, FeedbackDialog, GreetingDialog, RewriteDialog, SelectionToolbar } from './AppDialogs.jsx';
 import {
   DEFAULT_QUICK_PROMPTS, SESSION_DRAFTS_KEY, buildSession, chatErrorText, chatImagePolicyOption, defaults,
-  id, loadStoredDrafts, memoryMessagesOf, memoryStatsOf, resolveChatProvider, resolveImageProvider,
+  id, loadStoredDrafts, memoryMessagesOf, memoryStatsOf, normalizeAppearanceArchives, resolveChatProvider, resolveImageProvider,
   resolvePersona, stamp, timeLabel, worldbookOptionsOf,
 } from './appCore.js';
 
@@ -143,6 +147,8 @@ export default function App() {
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [memoryBusyId, setMemoryBusyId] = useState('');
   const [imageFillBusyId, setImageFillBusyId] = useState('');
+  // T34：聊天底部“角色外观”小条，默认折叠；每轮 AI 回复完成 / 切换角色或会话时自动折叠。
+  const [appearanceBarOpen, setAppearanceBarOpen] = useState(false);
   const autoImageFillRef = useRef(new Set());
   const [requestPreview, setRequestPreview] = useState(null);
   const [selectionTool, setSelectionTool] = useState(null);
@@ -232,10 +238,13 @@ export default function App() {
     const list = current?.messages || [];
     for (let i = list.length - 1; i >= 0; i -= 1) {
       const message = list[i];
-      if (message && message.role === 'assistant' && !message.hidden) return String(message.content || '');
+      if (message && message.role === 'assistant' && !message.hidden) return stripAppearanceBlock(String(message.content || ''));
     }
     return '';
   }, [current]);
+  // T34：当前 persona 的角色外观档案与底部小条摘要（只显示上一轮在场角色；无档案/无在场不显示）。
+  const currentAppearanceArchive = persona?.id ? (state.appearanceArchives?.[persona.id] || null) : null;
+  const appearanceEntries = useMemo(() => appearanceSummary(currentAppearanceArchive), [currentAppearanceArchive]);
   // 长会话分段渲染：默认只渲染最近 N 条可见消息，可手动加载更早消息，避免一次挂载全部历史 DOM。
   const allVisibleMessages = useMemo(() => (current?.messages || []).filter((message) => !message.hidden || message.streaming), [current]);
   const displayedMessages = useMemo(() => allVisibleMessages.slice(-messageLimit), [allVisibleMessages, messageLimit]);
@@ -398,6 +407,7 @@ export default function App() {
       next.memories = Array.isArray(saved.memories) ? saved.memories.filter((item) => item && typeof item === 'object').map(normalizeMemory) : [];
       next.regexRules = Array.isArray(saved.regexRules) ? saved.regexRules.filter((item) => item && typeof item === 'object').map(normalizeRegexRule) : [];
       next.worldBooks = Array.isArray(saved.worldBooks) ? saved.worldBooks.filter((item) => item && typeof item === 'object').map(normalizeWorldBook) : [];
+      next.appearanceArchives = normalizeAppearanceArchives(saved.appearanceArchives);
       next.workflows = Array.isArray(saved.workflows) ? saved.workflows.map(normalizeWorkflow) : [];
       // 图片缓存：图片文件已持久化，按提示词索引；重启后先对齐聊天图片块，避免重复生图
       const savedImages = Array.isArray(saved.images) ? saved.images.filter((img) => img && img.id) : [];
@@ -584,6 +594,23 @@ export default function App() {
       return { ...old, lastSessionId: nextId };
     });
   }, [ready, sessionId]);
+
+  // T34：进入会话 / 切换角色 / 世界书或用户外观变化时，按当前 persona 生成种子档案。
+  // seedAppearanceArchive 只补缺失字段，不覆盖已有（含 AI 更新过的）字段；跨会话保留。
+  useEffect(() => {
+    if (!ready || !persona?.id) return;
+    const st = stateRef.current;
+    const existing = st.appearanceArchives?.[persona.id] || null;
+    const seeded = seedAppearanceArchive({ worldBooks: st.worldBooks, settings: st.settings, existing });
+    const hasCharacters = Object.keys(seeded.characters || {}).length > 0;
+    if (!hasCharacters && !existing) return;
+    const comparable = (value) => (value ? JSON.stringify({ ...value, updatedAt: '' }) : '');
+    if (existing && comparable(seeded) === comparable(existing)) return;
+    setState((old) => ({ ...old, appearanceArchives: { ...(old.appearanceArchives || {}), [persona.id]: seeded } }));
+  }, [ready, persona?.id, state.worldBooks, state.settings.userName, state.settings.userAppearanceTags]);
+
+  // 切换角色 / 会话时收起外观小条。
+  useEffect(() => { setAppearanceBarOpen(false); }, [persona?.id, sessionId]);
 
   useEffect(() => { document.documentElement.dataset.theme = state.settings.theme || 'paper'; }, [state.settings.theme]);
 
@@ -1272,16 +1299,35 @@ export default function App() {
         const filtered = finishReason === 'content_filter';
         const truncated = !filtered && ['length', 'max_tokens', 'max_output_tokens', 'max_tokens_reached'].includes(finishReason);
         const oldImages = messageNow?.versions?.[doneVersionIndex]?.images || [];
+        // T34：解析回复末尾的 <appearance> 数据块；显示内容去掉该块（旧外观前缀不再拼接）。
+        const rawFinalContent = finalContent;
+        const parsedAppearance = parseAppearanceBlock(rawFinalContent);
+        finalContent = repairImageBlockPlacement(stripAppearanceBlock(rawFinalContent));
+        const personaForArchive = resolvePersona(stNow, sessionNow);
+        const archiveKey = personaForArchive?.id || sessionNow?.personaId || '';
+        const archiveBase = archiveKey ? (stNow.appearanceArchives?.[archiveKey] || null) : null;
+        const knownNames = [
+          ...collectCharacterAppearances(stNow.worldBooks, stNow.settings),
+          { name: stNow.settings.userName || '你', isUser: true, aliases: ['你', '用户', '主角'] },
+        ];
+        // 有档案或本轮有外观块时才合并；旧会话 / 没有档案且没有块时不写入空档案。
+        const archiveAfter = (archiveBase || parsedAppearance.entries.length)
+          ? mergeAppearanceUpdate(archiveBase, parsedAppearance, knownNames)
+          : null;
         // 当前回复正文（去掉 img 块）用于本地阶段检测；与 AI 自报的 stage 合并出最终阶段。
         const replyStoryText = stripImageBlocks(finalContent).slice(-3000);
-        const parsedBlocks = enrichImageBlocksWithAppearances(
-          finalContent ? parseImageBlocks(finalContent) : [],
-          stNow.worldBooks,
-          stNow.settings,
-          { charName: resolvePersona(stNow, sessionNow)?.name || '' },
-        ).map((item) => {
+        const parsedBlocks = (finalContent ? parseImageBlocks(finalContent) : []).map((item) => {
+          // 无衣物后置清理：只有本图涉及角色全部为 nude 时才删除衣物标签（保守规则）。
+          const nudity = enforceNudityInPrompt(item.prompt, item.characters, archiveAfter || archiveBase);
           const resolved = resolveStoryState({ aiStage: item.stage, text: replyStoryText });
-          return { ...item, storyStage: storyStageMetaOf(resolved) };
+          const appearanceNames = resolveAppearanceNames(archiveAfter || archiveBase, item.characters, { fallbackPresent: true });
+          return {
+            ...item,
+            prompt: nudity.prompt,
+            promptMode: 'tags',
+            ...(appearanceNames.length ? { appearanceNames } : {}),
+            storyStage: storyStageMetaOf(resolved),
+          };
         });
         const blocks = [];
         const tasks = [];
@@ -1311,6 +1357,7 @@ export default function App() {
                   ...previous, messageId: mid, versionIndex: doneVersionIndex, blockIndex,
                   // 流式提前生图时阶段可能只基于半截正文；done 后用完整回复重新判定的阶段覆盖，保持元数据一致。
                   ...(item.storyStage ? { storyStage: item.storyStage } : {}),
+                  ...(item.appearanceNames ? { appearanceNames: item.appearanceNames } : {}),
                 });
                 continue;
               }
@@ -1320,10 +1367,10 @@ export default function App() {
               blocks.push({
                 id: blockId, messageId: mid, versionIndex: doneVersionIndex, blockIndex, cacheScope,
                 title: item.title, think: item.think, prompt: item.prompt, taskId, status: 'queued',
-                characters: Array.isArray(item.characters) ? item.characters : [], promptMode: item.promptMode || '',
+                characters: Array.isArray(item.characters) ? item.characters : [], promptMode: item.promptMode || 'tags',
                 ...(item.storyStage ? { storyStage: item.storyStage } : {}),
+                ...(item.appearanceNames ? { appearanceNames: item.appearanceNames } : {}),
                 upscaleEnabled: stNow.settings.imageUpscaleEnabled !== false,
-                appearancePrefix: item.appearancePrefix || '',
                 width: itemParams.width, height: itemParams.height,
                 providerId: imageProvider.id, providerName: imageProvider.name,
                 workflowId: imageWorkflow?.id || '', workflowName: imageWorkflow?.name || '', workflowStamp: imageWorkflow?.updatedAt || '',
@@ -1333,8 +1380,9 @@ export default function App() {
               });
               tasks.push({
                 id: taskId, prompt: item.prompt, negativePrompt: itemParams.negativePrompt,
-                characters: Array.isArray(item.characters) ? item.characters : [], promptMode: item.promptMode || '',
+                characters: Array.isArray(item.characters) ? item.characters : [], promptMode: item.promptMode || 'tags',
                 ...(item.storyStage ? { storyStage: item.storyStage } : {}),
+                ...(item.appearanceNames ? { appearanceNames: item.appearanceNames } : {}),
                 upscaleEnabled: stNow.settings.imageUpscaleEnabled !== false,
                 width: itemParams.width, height: itemParams.height, seed: itemParams.seed, cacheScope,
                 ...(itemParams.seedMode ? { seedMode: itemParams.seedMode } : {}),
@@ -1416,7 +1464,10 @@ export default function App() {
           images: storyStageByImageId.size
             ? old.images.map((image) => (storyStageByImageId.has(image.id) ? { ...image, storyStage: storyStageByImageId.get(image.id) } : image))
             : old.images,
+          // T34：本轮外观档案（按 persona 持久化）；每轮 done 后底部小条自动折叠。
+          ...(archiveAfter && archiveKey ? { appearanceArchives: { ...(old.appearanceArchives || {}), [archiveKey]: archiveAfter } } : {}),
         }));
+        setAppearanceBarOpen(false);
         const shortfallCount = expectedImages && parsedBlocks.length < expectedImages ? expectedImages - parsedBlocks.length : 0;
         if (!needImageReview && shortfallCount > 0) {
           // 数量不足自动补图，不再等用户手动点“补足剩余 N 张”
@@ -1446,6 +1497,7 @@ export default function App() {
                 blockId: task.chat?.blockId || block?.id || id(),
                 title: block?.title || task.title || '生成的图片',
                 prompt: task.prompt || block?.prompt || '',
+                characters: Array.isArray(block?.characters) ? block.characters : (Array.isArray(task.characters) ? task.characters : []),
                 width: Number(task.width || block?.width) || 1024,
                 height: Number(task.height || block?.height) || 1024,
               };
@@ -1472,7 +1524,7 @@ export default function App() {
             if (s.id !== sid) return s;
             const messages = s.messages.flatMap((m) => {
               if (m.id !== mid) return [m];
-              const content = m.content || '';
+              const content = stripAppearanceBlock(m.content || '');
               const reasoning = m.reasoning || '';
               const currentIndex = Math.min(Math.max(0, m.versionIndex ?? 0), Math.max(0, (m.versions?.length || 1) - 1));
               const partialImages = (m.versions?.[currentIndex]?.images || []).length;
@@ -1513,7 +1565,15 @@ export default function App() {
               const versions = m.versions || [];
               const index = Math.min(Math.max(0, m.versionIndex ?? 0), Math.max(0, versions.length - 1));
               const hasPartial = Boolean(String(m.content || '').trim() || String(m.reasoning || '').trim() || (versions[index]?.images || []).length);
-              if (hasPartial) return [{ ...m, streaming: undefined, error: payload.message }];
+              if (hasPartial) {
+                return [{
+                  ...m,
+                  content: stripAppearanceBlock(m.content || ''),
+                  versions: (m.versions || []).map((v, i) => (i === index ? { ...v, content: stripAppearanceBlock(v.content || '') } : v)),
+                  streaming: undefined,
+                  error: payload.message,
+                }];
+              }
               if (versions.length > 1) {
                 const kept = versions.slice(0, -1);
                 const keptIndex = Math.max(0, kept.length - 1);
@@ -1551,13 +1611,34 @@ export default function App() {
       ? (stNow.workflows.find((item) => item.id === stNow.settings.activeWorkflowId) || null)
       : null;
     const streamingRealism = isRealisticWorkflow(streamingWorkflow);
-    const streamingStoryText = stripImageBlocks(content).slice(-3000);
-    const closedBlocks = enrichImageBlocksWithAppearances(rawClosedBlocks, stNow.worldBooks, stNow.settings, { charName: resolvePersona(stNow, current)?.name || '' })
+    // T34：流式阶段若已出现完整 <appearance> 块，先用它临时合并档案做无衣物清理；否则沿用已有档案。
+    const streamingPersona = resolvePersona(stNow, current);
+    const streamingArchiveKey = streamingPersona?.id || current?.personaId || '';
+    const streamingArchiveBase = streamingArchiveKey ? (stNow.appearanceArchives?.[streamingArchiveKey] || null) : null;
+    const streamingAppearance = parseAppearanceBlock(content);
+    // 流式内容里还没有完整外观块时，不能把 present 清空；只有解析到本轮外观块才临时合并。
+    const streamingArchive = streamingAppearance.entries.length
+      ? mergeAppearanceUpdate(streamingArchiveBase, streamingAppearance, [
+        ...collectCharacterAppearances(stNow.worldBooks, stNow.settings),
+        { name: stNow.settings.userName || '你', isUser: true, aliases: ['你', '用户', '主角'] },
+      ])
+      : streamingArchiveBase;
+    const streamingStoryText = stripImageBlocks(stripAppearanceBlock(content)).slice(-3000);
+    const closedBlocks = rawClosedBlocks
       .map((item) => {
-        const rawParams = chatImageParamsOf(item, 1024, 1024);
-        const locked = applyRealismLock(item.prompt, rawParams.negativePrompt, streamingRealism);
+        const nudity = enforceNudityInPrompt(item.prompt, item.characters, streamingArchive);
+        const rawParams = chatImageParamsOf({ ...item, prompt: nudity.prompt }, 1024, 1024);
+        const locked = applyRealismLock(nudity.prompt, rawParams.negativePrompt, streamingRealism);
         const resolved = resolveStoryState({ aiStage: item.stage, text: streamingStoryText });
-        return { ...item, prompt: locked.prompt, realismNegative: locked.negativePrompt, storyStage: storyStageMetaOf(resolved) };
+        const appearanceNames = resolveAppearanceNames(streamingArchive, item.characters, { fallbackPresent: true });
+        return {
+          ...item,
+          prompt: locked.prompt,
+          promptMode: 'tags',
+          realismNegative: locked.negativePrompt,
+          ...(appearanceNames.length ? { appearanceNames } : {}),
+          storyStage: storyStageMetaOf(resolved),
+        };
       });
     if (!closedBlocks.length) return;
     const existing = version?.images || [];
@@ -1579,8 +1660,12 @@ export default function App() {
     closedBlocks.forEach((item, index) => {
       const old = nextBlocks[index];
       if (old && old.prompt === item.prompt && old.taskId) {
-        if (old.title !== item.title || (old.think || '') !== (item.think || '') || (!old.storyStage && item.storyStage)) {
-          nextBlocks[index] = { ...old, title: item.title, think: item.think, ...(old.storyStage || !item.storyStage ? {} : { storyStage: item.storyStage }) };
+        if (old.title !== item.title || (old.think || '') !== (item.think || '') || (!old.storyStage && item.storyStage) || (!old.appearanceNames && item.appearanceNames)) {
+          nextBlocks[index] = {
+            ...old, title: item.title, think: item.think,
+            ...(old.storyStage || !item.storyStage ? {} : { storyStage: item.storyStage }),
+            ...(old.appearanceNames || !item.appearanceNames ? {} : { appearanceNames: item.appearanceNames }),
+          };
         }
         return;
       }
@@ -1592,10 +1677,10 @@ export default function App() {
       const block = {
         id: blockId, messageId: streamingMessage.id, versionIndex, blockIndex: index, cacheScope,
         title: item.title, think: item.think, prompt: item.prompt, taskId, status: 'queued',
-        characters: Array.isArray(item.characters) ? item.characters : [], promptMode: item.promptMode || '',
+        characters: Array.isArray(item.characters) ? item.characters : [], promptMode: item.promptMode || 'tags',
         ...(item.storyStage ? { storyStage: item.storyStage } : {}),
+        ...(item.appearanceNames ? { appearanceNames: item.appearanceNames } : {}),
         upscaleEnabled: stNow.settings.imageUpscaleEnabled !== false,
-        appearancePrefix: item.appearancePrefix || '',
         width: itemParams.width, height: itemParams.height,
         providerId: imageProvider.id, providerName: imageProvider.name,
         workflowId: imageWorkflow?.id || '', workflowName: imageWorkflow?.name || '', workflowStamp: imageWorkflow?.updatedAt || '',
@@ -1607,8 +1692,9 @@ export default function App() {
       nextBlocks[index] = block;
       tasks.push({
         id: taskId, prompt: item.prompt, negativePrompt: itemParams.negativePrompt,
-        characters: Array.isArray(item.characters) ? item.characters : [], promptMode: item.promptMode || '',
+        characters: Array.isArray(item.characters) ? item.characters : [], promptMode: item.promptMode || 'tags',
         ...(item.storyStage ? { storyStage: item.storyStage } : {}),
+        ...(item.appearanceNames ? { appearanceNames: item.appearanceNames } : {}),
         upscaleEnabled: stNow.settings.imageUpscaleEnabled !== false,
         width: itemParams.width, height: itemParams.height, seed: itemParams.seed, cacheScope,
         ...(itemParams.seedMode ? { seedMode: itemParams.seedMode } : {}),
@@ -2216,6 +2302,9 @@ export default function App() {
     const canGenerateImages = Boolean(imageProvider) && (imageProvider.kind !== 'comfyui' || Boolean(imageWorkflow) || Boolean(imageProvider.workflow));
     const chatImageCount = stNow.settings.chatImageCount ?? 'auto';
     const imageAppearances = collectCharacterAppearances(stNow.worldBooks, stNow.settings);
+    // T34：当前 persona 的角色外观档案；聊天系统块与配图指令都使用它（旧外观前缀不再拼进 prompt）。
+    const archivePersona = resolvePersona(stNow, sessionNow);
+    const appearanceArchive = archivePersona?.id ? (stNow.appearanceArchives?.[archivePersona.id] || null) : null;
     // 剧情阶段参考：取最近 6 条消息正文（去掉 img 块，避免英文提示词标签干扰阶段判断），截断到合理长度。
     const storyContextText = storyContextTextOf(effectiveHistory, 6, 2400);
     const imageGen = canGenerateImages && chatImageCount !== 'off' && chatImageCount !== 0
@@ -2226,6 +2315,7 @@ export default function App() {
           realism: isRealisticWorkflow(stNow.workflows.find((item) => item.id === stNow.settings.activeWorkflowId) || null),
           rule: normalizeImageRule(stNow.settings.imageRule),
           storyState: detectStoryState(storyContextText),
+          ...(appearanceArchive ? { appearanceArchive } : {}),
         }
       : null;
     const shortCount = Math.min(200, Math.max(4, Number(stNow.settings.shortMemoryCount) || 50));
@@ -2248,6 +2338,7 @@ export default function App() {
       userDescription: stNow.settings.userDescription || '',
       contextTokenBudget: Number(stNow.settings.contextTokenBudget) || 0,
       maxOutputTokens: Number(options.maxTokens) || 0,
+      ...(appearanceArchive ? { appearanceArchive } : {}),
       ...(imageGen ? { imageGen } : {}),
     });
     const lastUserText = lastUserIndex >= 0 ? String(effectiveHistory[lastUserIndex]?.content || '') : '';
@@ -2311,7 +2402,7 @@ export default function App() {
         memories: memories || '',
         longMemory,
         regexRules: (stNow.regexRules || []).map((rule) => ({ name: rule.name || '未命名规则', enabled: rule.enabled !== false })),
-        imageGen: imageGen ? { count: imageGen.count, promptMode: imageGen.promptMode, characters: (imageGen.appearances || []).map((item) => item.name), storyStage: imageGen.storyState?.stage || '' } : null,
+        imageGen: imageGen ? { count: imageGen.count, promptMode: imageGen.promptMode, characters: (imageGen.appearances || []).map((item) => item.name), storyStage: imageGen.storyState?.stage || '', appearanceNames: Object.keys(appearanceArchive?.characters || {}) } : null,
         imageProviderName: imageProvider?.name || '',
         imageProviderModel: imageProvider?.model || '',
         imageWorkflowName: imageWorkflow?.name || '',
@@ -2597,6 +2688,8 @@ export default function App() {
     setImageFillBusyId(message.id);
     try {
       const personaObj = resolvePersona(stNow, session);
+      const fillArchiveKey = personaObj?.id || session?.personaId || '';
+      const fillArchive = fillArchiveKey ? (stNow.appearanceArchives?.[fillArchiveKey] || null) : null;
       const index = session.messages.findIndex((item) => item.id === message.id);
       const history = session.messages.slice(0, index + 1)
         .map((item) => ({ role: item.role, content: String(item.content || '') }))
@@ -2627,6 +2720,7 @@ export default function App() {
           styleExamples: [...existingBlocks, ...validBlocks].map((block) => block.prompt).filter(Boolean),
           rule: normalizeImageRule(stNow.settings.imageRule),
           storyState: fillStoryState,
+          ...(fillArchive ? { appearanceArchive: fillArchive } : {}),
         })
           + (existingSummary ? `\n- 已生成的图片（不要重复标题和画面）：${existingSummary}。` : '')
           + '\n- 每个代码块必须有非空 title 和完整剧情 prompt（场景+动作/互动+景别），不要大头照/证件照；至少 10 个英文标签，不要用 HTML 标签。'
@@ -2660,14 +2754,18 @@ export default function App() {
         }
       }
       if (!validBlocks.length) throw new Error(lastError || 'AI 没有返回可用的图片提示词。');
-      const parsed = enrichImageBlocksWithAppearances(
-        validBlocks.slice(0, missing),
-        stNow.worldBooks,
-        stNow.settings,
-        { charName: personaObj?.name || '' },
-      ).map((item) => {
+      const parsed = validBlocks.slice(0, missing).map((item) => {
+        // T34：补图同样按档案做无衣物清理；不再拼接旧固定外观前缀。
+        const nudity = enforceNudityInPrompt(item.prompt, item.characters, fillArchive);
         const resolved = resolveStoryState({ aiStage: item.stage, text: fillStoryText });
-        return { ...item, storyStage: storyStageMetaOf(resolved) };
+        const appearanceNames = resolveAppearanceNames(fillArchive, item.characters, { fallbackPresent: true });
+        return {
+          ...item,
+          prompt: nudity.prompt,
+          promptMode: 'tags',
+          ...(appearanceNames.length ? { appearanceNames } : {}),
+          storyStage: storyStageMetaOf(resolved),
+        };
       });
       if (!parsed.length) throw new Error('AI 没有返回可用的图片提示词。');
       const [width, height] = normalizeImageSizeForProvider(imageProvider, stNow.settings.defaultImageSize || '1024x1024').split('x').map(Number);
@@ -2685,10 +2783,10 @@ export default function App() {
         newBlocks.push({
           id: blockId, messageId: message.id, versionIndex, blockIndex, cacheScope,
           title: item.title, think: item.think, prompt: item.prompt, taskId, status: 'queued',
-          characters: Array.isArray(item.characters) ? item.characters : [], promptMode: item.promptMode || '',
+          characters: Array.isArray(item.characters) ? item.characters : [], promptMode: item.promptMode || 'tags',
           ...(item.storyStage ? { storyStage: item.storyStage } : {}),
+          ...(item.appearanceNames ? { appearanceNames: item.appearanceNames } : {}),
           upscaleEnabled: stNow.settings.imageUpscaleEnabled !== false,
-          appearancePrefix: item.appearancePrefix || '',
           width: itemParams.width, height: itemParams.height,
           providerId: imageProvider.id, providerName: imageProvider.name,
           workflowId: imageWorkflow?.id || '', workflowName: imageWorkflow?.name || '', workflowStamp: imageWorkflow?.updatedAt || '',
@@ -2698,8 +2796,9 @@ export default function App() {
         });
         tasks.push({
           id: taskId, prompt: item.prompt, negativePrompt: itemParams.negativePrompt,
-          characters: Array.isArray(item.characters) ? item.characters : [], promptMode: item.promptMode || '',
+          characters: Array.isArray(item.characters) ? item.characters : [], promptMode: item.promptMode || 'tags',
           ...(item.storyStage ? { storyStage: item.storyStage } : {}),
+          ...(item.appearanceNames ? { appearanceNames: item.appearanceNames } : {}),
           upscaleEnabled: stNow.settings.imageUpscaleEnabled !== false,
           width: itemParams.width, height: itemParams.height, seed: itemParams.seed, cacheScope,
           ...(itemParams.seedMode ? { seedMode: itemParams.seedMode } : {}),
@@ -2765,6 +2864,7 @@ export default function App() {
               blockId: task.chat?.blockId || block?.id || id(),
               title: block?.title || '生成的图片',
               prompt: task.prompt || block?.prompt || '',
+              characters: Array.isArray(block?.characters) ? block.characters : (Array.isArray(task.characters) ? task.characters : []),
               width: Number(task.width || block?.width) || 1024,
               height: Number(task.height || block?.height) || 1024,
             };
@@ -2806,6 +2906,7 @@ export default function App() {
         blockId: stateBlock.id,
         title: stateBlock.title || '生成的图片',
         prompt: stateBlock.prompt || '',
+        characters: Array.isArray(stateBlock.characters) ? stateBlock.characters : [],
         width: Number(stateBlock.width) || 1024,
         height: Number(stateBlock.height) || 1024,
       }],
@@ -2817,9 +2918,16 @@ export default function App() {
     const session = currentRef.current;
     const provider = resolveChatProvider(st, session) || (st.providers || []).find((p) => p.type === 'chat');
     if (!provider) throw new Error('请先配置一个对话模型接口，才能让 AI 重写提示词。');
+    // T34：改词重画时把当前外观档案约束交给 AI，保留稳定特征与无衣物状态。
+    const archivePersona = resolvePersona(st, session);
+    const archive = archivePersona?.id ? (st.appearanceArchives?.[archivePersona.id] || null) : null;
+    const appearanceConstraint = buildAppearanceImageConstraint(archive, { presentNames: Array.isArray(item.characters) ? item.characters : [] });
+    const constraintText = appearanceConstraint
+      ? `\n${appearanceConstraint}\n重写时必须保留档案里的稳定外观特征与当前衣服/无衣物状态；无衣物角色不得添加任何衣物/鞋袜/内衣标签。`
+      : '';
     const res = await window.mingle.completeChat(provider, [
       { role: 'system', content: '你是专业的 AI 绘画提示词编辑。根据给出的画面标题和原提示词，将其改写为更清晰、更有画面感的英文生图提示词；保留原有主体、人数、场景与构图意图，补充光线、镜头、材质和氛围细节。只输出重写后的提示词本身，不要解释、不要编号、不要引号、不要代码块。' },
-      { role: 'user', content: `画面标题：${item.title || '未命名'}\n原提示词：${item.prompt || ''}\n请重写一份提示词。` },
+      { role: 'user', content: `画面标题：${item.title || '未命名'}\n原提示词：${item.prompt || ''}${constraintText}\n请重写一份提示词。` },
     ], { model: session?.model || provider.model, temperature: 0.8, maxTokens: 500 });
     if (!res?.ok || !String(res.content || '').trim()) throw new Error(res?.error || 'AI 没有返回重写后的提示词。');
     return String(res.content).trim().replace(/^```[a-z]*\n?|\n?```$/gi, '').trim();
@@ -2881,8 +2989,21 @@ export default function App() {
       height: snapImageDimension(Number(item.height) || 1024),
     })).filter((item) => item.prompt);
     if (!cleanItems.length) { setToast('提示词不能为空。', 'error'); return; }
+    // T34：用户确认前若改过提示词，按当前档案再做一次无衣物清理（只清理全 nude 的图）。
+    const stForDialog = stateRef.current;
+    const dialogSession = stForDialog.sessions.find((s) => s.id === dialog.sessionId) || currentRef.current;
+    const dialogPersona = resolvePersona(stForDialog, dialogSession);
+    const dialogArchive = dialogPersona?.id ? (stForDialog.appearanceArchives?.[dialogPersona.id] || null) : null;
+    const taskByBlockId = new Map((dialog.tasks || []).map((task) => [task.chat?.blockId, task]));
+    const finalItems = dialog.kind === 'pending'
+      ? cleanItems.map((item) => {
+        const task = taskByBlockId.get(item.blockId);
+        const nudity = enforceNudityInPrompt(item.prompt, task?.characters, dialogArchive);
+        return nudity.changed ? { ...item, prompt: nudity.prompt } : item;
+      })
+      : cleanItems;
     if (dialog.kind === 'block') {
-      const item = cleanItems[0];
+      const item = finalItems[0];
       const session = stateRef.current.sessions.find((s) => s.id === dialog.sessionId) || currentRef.current;
       const message = session?.messages.find((m) => m.id === dialog.messageId);
       const block = message?.versions?.[dialog.versionIndex]?.images?.find((b) => b.id === dialog.blockId);
@@ -2892,7 +3013,7 @@ export default function App() {
       if (skipNext) setState((old) => ({ ...old, settings: { ...old.settings, imagePromptConfirm: false } }));
       return;
     }
-    const itemMap = new Map(cleanItems.map((item) => [item.blockId, item]));
+    const itemMap = new Map(finalItems.map((item) => [item.blockId, item]));
     const validTasks = (dialog.tasks || []).filter((task) => itemMap.has(task.chat?.blockId)).map((task) => {
       const item = itemMap.get(task.chat.blockId);
       return { ...task, title: item.title, prompt: item.prompt, width: item.width, height: item.height };
@@ -3490,6 +3611,7 @@ export default function App() {
           upscaleEnabled: resolvedUpscale,
           qualityMode: task.qualityMode || '', presetId: task.presetId || '', presetName: task.presetName || '',
           ...(cachedStoryStage ? { storyStage: cachedStoryStage } : {}),
+          ...(Array.isArray(task.appearanceNames) && task.appearanceNames.length ? { appearanceNames: task.appearanceNames } : {}),
         });
         setState((old) => ({ ...old, settings: { ...old.settings, lastImageSeed: resolvedSeed } }));
         return;
@@ -3556,6 +3678,7 @@ export default function App() {
           upscaleEnabled: resolvedUpscale,
           characters: Array.isArray(task.characters) ? task.characters : [], promptMode: task.promptMode || '',
           ...(doneStoryStage ? { storyStage: doneStoryStage } : {}),
+          ...(Array.isArray(task.appearanceNames) && task.appearanceNames.length ? { appearanceNames: task.appearanceNames } : {}),
           loras: resolvedLoras, durationMs, createdAt: stamp(),
         };
         setState((old) => ({
@@ -3579,6 +3702,7 @@ export default function App() {
           upscaleEnabled: resolvedUpscale,
           characters: Array.isArray(task.characters) ? task.characters : [], promptMode: task.promptMode || '',
           ...(doneStoryStage ? { storyStage: doneStoryStage } : {}),
+          ...(Array.isArray(task.appearanceNames) && task.appearanceNames.length ? { appearanceNames: task.appearanceNames } : {}),
           cacheScope: task.cacheScope || '',
         });
         // 图片落盘后尽快保存状态，避免刚生成完就关闭软件导致记录丢失
@@ -4014,6 +4138,7 @@ export default function App() {
       upscaleEnabled: params.upscaleEnabled !== false,
       characters: Array.isArray(params.characters) ? params.characters : [], promptMode: params.promptMode || '',
       ...(params.storyStage ? { storyStage: params.storyStage } : {}),
+      ...(Array.isArray(params.appearanceNames) && params.appearanceNames.length ? { appearanceNames: params.appearanceNames } : {}),
       referenceImage: params.referenceImage || '', referenceName: params.referenceName || '',
       force: Boolean(params.force),
       status: 'queued', progress: params.progress || (params.force ? '排队中（重画）' : '排队中'), error: '', createdAt: now,
@@ -4024,11 +4149,22 @@ export default function App() {
   async function enqueueImage(force = false) {
     const st = stateRef.current;
     const promptMode = normalizeImagePromptMode(st.settings.imagePromptMode);
-    const appearanceResult = applyCharacterAppearanceToPrompt(prompt.trim(), {}, collectCharacterAppearances(st.worldBooks, st.settings), promptMode, {
-      charName: resolvePersona(st, currentRef.current)?.name || '',
-      userName: st.settings.userName || '你',
-    });
-    const p = appearanceResult.prompt;
+    // T34：旧固定外观前缀停用；工作室手动提示词不再自动拼接 appearanceTags/Moss。
+    // 若提示词提到档案里的角色且该角色当前无衣物，按档案做一次无衣物清理；未提到角色时不干预。
+    const studioArchivePersona = resolvePersona(st, currentRef.current);
+    const studioArchive = studioArchivePersona?.id ? (st.appearanceArchives?.[studioArchivePersona.id] || null) : null;
+    const rawStudioPrompt = String(prompt || '').trim();
+    const mentionedStudioNames = [];
+    for (const entry of Object.values(studioArchive?.characters || {})) {
+      if (!entry) continue;
+      const tokens = [entry.name, ...(Array.isArray(entry.aliases) ? entry.aliases : [])].filter(Boolean);
+      if (tokens.some((token) => rawStudioPrompt.includes(token)) && !mentionedStudioNames.includes(entry.name)) mentionedStudioNames.push(entry.name);
+    }
+    const studioNudity = mentionedStudioNames.length
+      ? enforceNudityInPrompt(rawStudioPrompt, mentionedStudioNames, studioArchive)
+      : { prompt: rawStudioPrompt, changed: false, nudeNames: [] };
+    const p = studioNudity.prompt;
+    const studioAppearanceNames = resolveAppearanceNames(studioArchive, mentionedStudioNames, { fallbackPresent: false });
     if (!p) { setToast('请先填写画面描述。', 'error'); return; }
     const provider = resolveImageProvider(st);
     if (!provider) { openSettings('image'); setToast('先添加一个生图接口，再开始生成。', 'error'); return; }
@@ -4082,7 +4218,8 @@ export default function App() {
       tasks.push(buildImageTaskRecord({
         title: p.slice(0, 40), prompt: p, negativePrompt, width: taskWidth, height: taskHeight,
         upscaleEnabled: st.settings.imageUpscaleEnabled !== false,
-        characters: appearanceResult.characters, promptMode,
+        characters: studioAppearanceNames, promptMode,
+        ...(studioAppearanceNames.length ? { appearanceNames: studioAppearanceNames } : {}),
         provider, workflow, model: provider.model || '', loras: params.loras,
         steps, cfg, sampler, scheduler, seed, seedMode: params.seedMode, denoise,
         qualityMode: studioQuality, presetId: preset?.id || '', presetName: preset?.name || '',
@@ -4158,10 +4295,17 @@ export default function App() {
   }
   function cancelTaskEdit() { setTaskEditId(''); setTaskEditPrompt(''); }
   async function saveTaskEdit(task) {
-    const nextPrompt = String(taskEditPrompt || '').trim();
+    let nextPrompt = String(taskEditPrompt || '').trim();
     if (!nextPrompt) { setToast('提示词不能为空。', 'warning'); return; }
     if (task.status === 'running') { setToast('任务正在运行，先取消再修改提示词。', 'warning'); return; }
     const st = stateRef.current;
+    // T34：改词重跑时按档案做无衣物清理（仅当任务带有角色信息；无角色信息的任务不干预）。
+    const editPersona = resolvePersona(st, (task.chat?.sessionId ? st.sessions.find((s) => s.id === task.chat.sessionId) : null) || currentRef.current);
+    const editArchive = editPersona?.id ? (st.appearanceArchives?.[editPersona.id] || null) : null;
+    const editChars = Array.isArray(task.characters) && task.characters.length
+      ? task.characters
+      : (Array.isArray(task.appearanceNames) ? task.appearanceNames : []);
+    if (editChars.length) nextPrompt = enforceNudityInPrompt(nextPrompt, editChars, editArchive).prompt;
     const nextSeed = task.seedMode === 'fixed' && normalizeSeedValue(task.seed) !== null
       ? normalizeSeedValue(task.seed)
       : seedForMode('random', null, st.settings.lastImageSeed);
@@ -4194,6 +4338,7 @@ export default function App() {
       qualityMode: task.qualityMode,
       presetId: task.presetId, presetName: task.presetName, referenceImage: task.referenceImage, referenceName: task.referenceName,
       storyStage: task.storyStage,
+      characters: task.characters, promptMode: task.promptMode, appearanceNames: task.appearanceNames,
       force: true, progress: '排队中（复制任务）',
     });
     setState((old) => ({ ...old, imageTasks: trimImageTasks([...old.imageTasks, copy]), settings: { ...old.settings, lastImageSeed: nextSeed } }));
@@ -4257,8 +4402,19 @@ export default function App() {
     const seed = newSeed
       ? seedForMode('random')
       : (normalizeSeedValue(image.seed) ?? seedForMode('random', null, st.settings.lastImageSeed));
+    // T34：重画沿用档案；图片带角色信息且全为 nude 时做无衣物清理（无角色信息的手动图不干预）。
+    const redrawPersona = resolvePersona(st, currentRef.current);
+    const redrawArchive = redrawPersona?.id ? (st.appearanceArchives?.[redrawPersona.id] || null) : null;
+    const redrawChars = Array.isArray(image.characters) && image.characters.length
+      ? image.characters
+      : (Array.isArray(image.appearanceNames) ? image.appearanceNames : []);
+    const redrawNudity = redrawChars.length
+      ? enforceNudityInPrompt(image.prompt, redrawChars, redrawArchive)
+      : { prompt: image.prompt, changed: false };
+    const redrawPrompt = redrawNudity.prompt;
+    const redrawAppearanceNames = resolveAppearanceNames(redrawArchive, redrawChars, { fallbackPresent: false });
     const task = buildImageTaskRecord({
-      title: image.title || image.prompt.slice(0, 40), prompt: image.prompt,
+      title: image.title || image.prompt.slice(0, 40), prompt: redrawPrompt,
       negativePrompt: image.negativePrompt ?? workflow?.defaults?.negativePrompt ?? '',
       width: image.requestWidth || image.width || workflow?.defaults?.width || 1024,
       height: image.requestHeight || image.height || workflow?.defaults?.height || 1024,
@@ -4273,6 +4429,8 @@ export default function App() {
       referenceImage: image.referenceImage || '', referenceName: image.referenceName || '',
       qualityMode: image.qualityMode || '', presetId: image.presetId || '', presetName: image.presetName || '',
       promptSuffix: image.promptSuffix || '',
+      characters: redrawChars, promptMode: image.promptMode || 'tags',
+      ...(redrawAppearanceNames.length ? { appearanceNames: redrawAppearanceNames } : {}),
       force: true, progress: newSeed ? '排队中（换种子重画）' : '排队中（同参数重画）',
     });
     setState((old) => ({ ...old, imageTasks: trimImageTasks([...old.imageTasks, task]), settings: { ...old.settings, lastImageSeed: seed } }));
@@ -4574,9 +4732,14 @@ export default function App() {
       if (!workflow && !provider.workflow) { goView('workflows'); setToast('先在「工作流中心」选择一个 ComfyUI 工作流。', 'error'); return; }
     }
     const [fallbackWidth, fallbackHeight] = normalizeImageSizeForProvider(provider, st.settings.defaultImageSize || '1024x1024').split('x').map(Number);
-    const nextPrompt = String(overrides?.prompt ?? block.prompt ?? '').trim();
+    // T34：重试 / 改词重画沿用当前 persona 的外观档案；全 nude 的图做一次无衣物清理。
+    const retryPersona = resolvePersona(st, session);
+    const retryArchive = retryPersona?.id ? (st.appearanceArchives?.[retryPersona.id] || null) : null;
+    const nudity = enforceNudityInPrompt(String(overrides?.prompt ?? block.prompt ?? '').trim(), block.characters, retryArchive);
+    const nextPrompt = nudity.prompt;
     if (!nextPrompt) { setToast('提示词不能为空。', 'warning'); return; }
     const nextTitle = String(overrides?.title ?? block.title ?? '生成的图片').trim() || '生成的图片';
+    const retryAppearanceNames = resolveAppearanceNames(retryArchive, block.characters, { fallbackPresent: true });
     // 重试/重画沿用“请求尺寸”而不是超分后的输出尺寸，避免 2× 工作流越重试越大。
     const rawWidth = Number(overrides?.width) || Number(block.requestWidth) || Number(block.width) || fallbackWidth || 1024;
     const rawHeight = Number(overrides?.height) || Number(block.requestHeight) || Number(block.height) || fallbackHeight || 1024;
@@ -4610,7 +4773,10 @@ export default function App() {
       denoise: normalizeDenoiseValue(block.denoise),
       qualityMode: block.qualityMode || '',
       presetId: block.presetId || '', presetName: block.presetName || '',
+      characters: Array.isArray(block.characters) ? block.characters : [],
+      promptMode: block.promptMode || 'tags',
       ...(block.storyStage ? { storyStage: block.storyStage } : {}),
+      ...(retryAppearanceNames.length ? { appearanceNames: retryAppearanceNames } : (block.appearanceNames ? { appearanceNames: block.appearanceNames } : {})),
       force: Boolean(force),
       status: 'queued', progress: force ? '排队中（重画）' : '排队中', error: '', createdAt: stamp(),
       chat: { sessionId: session.id, messageId: message.id, versionIndex, blockId: block.id },
@@ -4622,7 +4788,7 @@ export default function App() {
         ...s,
         messages: s.messages.map((m) => (m.id !== message.id ? m : {
           ...m,
-          versions: (m.versions || []).map((v, i) => (i !== versionIndex ? v : { ...v, images: (v.images || []).map((b) => (b.id === block.id ? { ...b, ...(overrides ? { title: nextTitle, prompt: nextPrompt, width, height } : {}), ...(provider.kind !== 'comfyui' ? { workflowId: '', workflowName: '', workflowStamp: '', loras: [] } : {}), cacheScope, taskId, status: 'queued', error: undefined } : b)) })),
+          versions: (m.versions || []).map((v, i) => (i !== versionIndex ? v : { ...v, images: (v.images || []).map((b) => (b.id === block.id ? { ...b, ...(overrides ? { title: nextTitle, prompt: nextPrompt, width, height } : {}), ...(retryAppearanceNames.length ? { appearanceNames: retryAppearanceNames } : {}), ...(provider.kind !== 'comfyui' ? { workflowId: '', workflowName: '', workflowStamp: '', loras: [] } : {}), cacheScope, taskId, status: 'queued', error: undefined } : b)) })),
         })),
       })),
     }));
@@ -4691,7 +4857,8 @@ export default function App() {
 
   function renderAssistantBody(message) {
     const rawContent = message.content || (message.streaming && !message.reasoning ? '…' : '');
-    const { text: content, panels } = extractPresetPanels(stripEmotionTagsForDisplay(rawContent));
+    // T34：<appearance> 数据块不显示；流式时未闭合块从 <appearance 到结尾隐藏。
+    const { text: content, panels } = extractPresetPanels(stripEmotionTagsForDisplay(stripAppearanceBlock(rawContent)));
     const { text: bodyContent, options: chatOptions, consumeOptionsPanel } = extractChatOptions(content, panels);
     const segments = splitImageContent(bodyContent, message.streaming);
     const version = message.versions?.[message.versionIndex ?? 0];
@@ -5186,6 +5353,38 @@ export default function App() {
         {current && persona && <>
         {!atBottom && <button className="chat-jump" onClick={scrollChatToBottom} title="回到底部"><ChevronDown size={17} /></button>}
         <form className="composer-wrap" onSubmit={sendMessage}>
+          {appearanceEntries.length > 0 && <section className={`appearance-bar ${appearanceBarOpen ? 'open' : ''}`} aria-label="角色外观档案">
+            <button
+              type="button"
+              className="appearance-bar-head"
+              aria-expanded={appearanceBarOpen}
+              aria-controls="appearance-bar-body"
+              title={appearanceBarOpen ? '收起角色外观' : '展开角色外观'}
+              onClick={() => setAppearanceBarOpen((open) => !open)}
+            >
+              <span className="appearance-bar-title">
+                <UserRound size={13} aria-hidden="true" />
+                <b>角色外观</b>
+                <span className="appearance-bar-names">{appearanceEntries.map((entry) => entry.name).join('、')}</span>
+              </span>
+              <span className="appearance-bar-toggle">{appearanceBarOpen ? '收起' : '展开'}<ChevronDown size={12} aria-hidden="true" /></span>
+            </button>
+            {appearanceBarOpen && <div className="appearance-bar-body" id="appearance-bar-body">
+              {appearanceEntries.map((entry) => <div className={`appearance-card ${entry.nude ? 'nude' : ''}`} key={entry.name}>
+                <div className="appearance-card-head">
+                  <b>{entry.name}</b>
+                  {entry.isUser && <em>主角</em>}
+                  {entry.nude && <em className="nude">无衣物 · 禁止加衣物</em>}
+                </div>
+                <dl className="appearance-fields">
+                  {entry.fields.map((field) => <div className={`appearance-field ${field.value ? '' : 'empty'}`} key={field.key}>
+                    <dt>{field.label}</dt>
+                    <dd>{field.value || '—'}</dd>
+                  </div>)}
+                </dl>
+              </div>)}
+            </div>}
+          </section>}
           <div className="composer">
             {attachments.length > 0 && <div className="attach-list">{attachments.map((file, index) => <span key={index} className="attach-chip"><Paperclip size={12} />{file.name}<button type="button" onClick={() => setAttachments((cur) => cur.filter((_, i) => i !== index))}><X size={12} /></button></span>)}</div>}
             <div className="quick-prompt-bar" aria-label="快捷指令">

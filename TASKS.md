@@ -67,7 +67,7 @@
 
 ## 已完成（T33，本会话）
 
-- **T33 剧情阶段自动判断 + 生图提示词用词约束**（已完成，待主 Agent 验收与真实模型测试；未提交、未推送）
+- **T33 剧情阶段自动判断 + 生图提示词用词约束**（已完成，已验收/提交/推送；真实测试结论见 T34 记录）
   - 新增 `src/storyState.js`：6 阶段（日常 daily / 暧昧 ambiguous / 亲密接触 intimate / 进行中 explicit / 事后 aftercare / 冲突战斗 conflict）；每阶段含中英文关键词、必须/禁止标签方向与成年边界；`detectStoryState` 关键词加权 + 基本否定（没有/不要/未/没/别等，排除“忍不住/不禁/不得不”正例）+ 无命中/仅单个弱关键词回退 daily 低置信；`resolveStoryState` 合并 AI 自报 `stage` 与本地检测（本地高置信冲突用本地，低/中置信时用 AI，AI 无效且本地无信号回退 daily）；`buildStoryStageRulebook`（522 字符 / 351 中文字符）与 `buildStoryStageConstraint`（进行中输出与方案示例一致）。
   - `src/chatImages.js`：`buildImageInstruction` 在“提示词”要求前加入阶段规则与 `stage` 字段说明，支持 `options.storyState`（“当前参考阶段：X（以本轮正文为准，可变化）”）与 `storyStagesEnabled:false`；`buildImageFillInstruction` 有 `storyState` 时加具体约束、无则让 AI 按上下文选阶段；`parseFenceBody`/宽松 JSON/补图解析保留 `stage`，旧块无 stage 正常、非法类型不崩、旧 `<image>` 兼容。
   - `src/App.jsx`：`imageGen` 加入最近 6 条正文（去 img 块、截断 2400 字）的 `detectStoryState`；补图用当前回复 + 最近 4 条检测；done/流式/补图逐块 `resolveStoryState({ aiStage: block.stage, text: 当前回复正文 })`；`storyStage` 写入图片块、任务、新图片元数据，重试/复制保留；缓存键未加 stage；T30/T31、T32 核心、免责声明逻辑未改。
@@ -76,6 +76,21 @@
   - 测试：`scripts/test-story-state.mjs` 26 项；`test-image-rule` 14 → 15 项（T33 新哈希 + T32 旧哈希关闭兼容）；`npm test` 265 项 / 23 脚本、`test:workflows` 1 项、`build`、`git diff --check` 通过。
   - 实现记录：`改动记录/2026-12-23 T33-剧情阶段与用词约束.md`。
   - 风险：规则是提示词约束，真实模型是否遵守需真实接口抽样；关键词判断为启发式；参考阶段来自最近上下文可能滞后；图片详情「剧情阶段」未做 Electron 视觉验证；无 UI 开关（仅 `storyStagesEnabled` 代码选项）。
+
+## 已完成（T34，本会话）
+
+- **T34 角色外观档案（Appearance Archive）**（已完成，主 Agent 已验收：真实 AI + 本地 ComfyUI 测试通过；已提交/推送；已重新打包）
+  - 新增 `src/appearanceArchive.js`（纯函数）：7 个固定字段（眼睛/脸型/头发/体型/衣服/配饰/特征；稳定 eyes/face/hair/body/marks，可变 clothing/accessories）；`normalizeClothing`（无/没有/none/nude/裸体/未穿/不穿/光着 等 → `nude`，显示「无衣物」）；`seedAppearanceArchive` 从已启用世界书外观 + 用户外观标签生成种子（旧 Moss 只补缺失字段；已有档案只补缺失、不覆盖）；`parseAppearanceBlock` / `stripAppearanceBlock` 解析/去除回复末尾 `<appearance>` 数据块（支持中英文冒号/等号、`【名字】`/`名字：`/单行 `名字 | 字段=值`、多角色、省略/空值、未闭合）；`mergeAppearanceUpdate`（只更新在场/已知角色、稳定字段继承、衣服省略沿用、`nude` 覆盖且不因省略回退、present 只含本轮、不改入参）；`buildAppearancePromptBlock`（每轮 `<appearance>` 规则 + 档案摘要，约 850 字符）；`buildAppearanceImageConstraint`；`enforceNudityInPrompt`（仅本图角色全部 nude 时删衣物/鞋袜/内衣标签并补 `nude female/male`，混合/未知不误删）；`appearanceSummary`（底部小条）。
+  - 聊天：`buildChatMessagesWithMeta` 注入外观规则块（无档案不注入）；App 按 persona 持久化 `appearanceArchives`、进入会话/角色时 seed；每轮 done 解析/合并/去块、自动折叠小条；流式隐藏未闭合块；无档案/旧会话回退旧行为。
+  - 生图：旧外观前缀停用（App 不再调用 `enrichImageBlocksWithAppearances` / `applyCharacterAppearanceToPrompt`；旧标签只用于首次种子解析）；`buildImageInstruction` / `buildImageFillInstruction` 支持 `appearanceArchive`，加入档案约束并替换 T33 旧“固定外貌由系统前缀提供”边界（无档案时 T33/T29 输出不变）；done/流式/补图/重试/改词重画/确认提示词/任务改词/图片重画/工作室手动生成按档案做保守无衣物清理；任务/图片记录 `appearanceNames`；图片详情新增「角色外观」行。
+  - UI：输入框上方新增默认折叠的「角色外观」小条（`src/appearance.css`）；只显示当前在场角色，展开显示 7 字段；无衣物显示「无衣物 · 禁止加衣物」；每轮完成/切换角色或会话自动折叠；无档案/无在场不显示；移动端单列。
+  - 写入范围：`src/appearanceArchive.js`（新增）、`src/appearance.css`（新增）、`src/chatImages.js`、`src/characters.js`、`src/appCore.js`、`src/App.jsx`、`src/dialogs.jsx`、`src/settings.jsx`、`src/library.jsx`、`src/main.jsx`、`scripts/test-appearance-archive.mjs`（新增）、`scripts/test-user-identity.mjs`、`scripts/test-story-state.mjs`、`scripts/test-app-core.mjs`、`package.json`、文档。
+  - 测试：`scripts/test-appearance-archive.mjs` 33 项；`test-user-identity` 9→10；`test-story-state` 26→27；`test-app-core` 仍 15（新增默认值断言）；`test-image-rule` 仍 15（无档案哈希不变）；`npm test` 300 项 / 24 脚本、`test:workflows` 1 项、`build`、`git diff --check` 通过。
+  - 实现记录：`改动记录/2026-12-23 T34-角色外观档案.md`。
+  - 真实测试（主 Agent）：独立数据目录、弱甲 3.8、真实接口 + 本地 ComfyUI、固定 6 张；日常/明确/无衣物/事后/次日日常 5 场；`<appearance>` 正常解析并去块，小条自动折叠/展开 7 字段，present 只含在场；无衣物场景 AI 标记 `nude` 后提示词衣物标签被清掉、图片确认无衣物；次日日常衣服从 `nude` 更新回校服；稳定字段（发/眼/脸型）跨场景沿用；6/6 张均满足。详见 T34 记录「真实 AI + 本地 ComfyUI 测试」。
+  - 风险：真实模型字段语义偶有偏差（脸型写成 clean-shaven、特征写成 student）；无衣物清理为英文标签级后置清理，生僻/中文衣物词可能漏删；混合 nude/穿衣依赖 AI 遵守档案；无衣物清理依赖 AI 先把衣服标为 `无`/`nude`，模型漏标时无法自动识别；流式提前生图与 done 在极端情况下清理结果可能不同；底部小条已做真实 DOM 点测但未做主题/窄屏完整视觉验收，图片详情「角色外观」行未实际点开；测试在独立目录进行，未改正式数据；正式设置恢复固定 6 张。
+  - 发布：`release-package\Mingle AI-0.1.0-win.zip` SHA-256 `f1f993958c68f9f3c1c45cf729d199c4d54110ca96f80287c52470e69e064ca7`；`win-unpacked\Mingle AI.exe` SHA-256 `43b2ded0f6051670dbb954c4745ba7fe51819fec24cc7bbfbdc2f96150b3159e`；已重建并恢复正式便携数据。
+  - **跨场景长相一致性后续思路**（本次已用档案持久化解决基础：同 persona 跨会话沿用同一份档案、稳定字段继承、nude 不回退、配图按档案约束）：① 档案手动编辑/重置与按新世界书重种子；② 生图前按档案做角色特征缺失兜底/冲突校验；③ 工作室与参考图带入档案；④ 字段来源/版本与“世界书优先/AI 优先”合并策略；⑤ 无衣物清理词表与否定语境增强；⑥ 世界书级基础档案 + persona 级覆盖（多个主角路线共享 NPC 长相）。
 
 ## 已完成（第二批）
 
@@ -184,7 +199,7 @@ T1–T5 已由其他对话的智能体完成并报告，主 Agent 已验收、�
 
 ## 当前基线（供领取任务时参考）
 
-- `npm test`：265 项（23 个测试脚本：chat-images 12、models 14、image-prompt 18、import-compat 6、app-core 15、session-model 9、chat-meta 10、image-presets 10、texttools 9、provider-url 5、workflows-extra 12、workflow-open 14、security 14、role-guard 8、content-pack 13、worldinfo-extra 16、prompt-slots 5、prompt-budget 6、structured-memory 3、image-rule 15、data-root 16、user-identity 9、story-state 26）
+- `npm test`：300 项（24 个测试脚本：chat-images 12、models 14、image-prompt 18、import-compat 6、app-core 15、session-model 9、chat-meta 10、image-presets 10、texttools 9、provider-url 5、workflows-extra 12、workflow-open 14、security 14、role-guard 8、content-pack 13、worldinfo-extra 16、prompt-slots 5、prompt-budget 6、structured-memory 3、image-rule 15、data-root 16、user-identity 10、story-state 27、appearance-archive 33）
 - `npm run test:workflows`：1 项
 - `npm run build`：通过
 - 便携包：`release-package/Mingle AI-0.1.0-win.zip`（本地构建，不入库）

@@ -321,6 +321,8 @@ test('appCore: defaults 与 DEFAULT_QUICK_PROMPTS 默认状态', () => {
   for (const key of ['providers', 'personas', 'sessions', 'images', 'workflows', 'imageTasks', 'imagePresets', 'worldBooks', 'memories', 'regexRules']) {
     assert.deepEqual(defaults[key], [], `${key} 默认为空数组`);
   }
+  // T34：角色外观档案按 personaId 保存，默认空对象
+  assert.deepEqual(defaults.appearanceArchives, {});
   assert.equal(defaults.lastSessionId, '');
 
   assert.equal(defaults.settings.activeProviderId, '');

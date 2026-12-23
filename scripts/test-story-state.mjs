@@ -508,4 +508,49 @@ test('buildChatMessagesWithMeta：imageGen 传入 storyState 后系统提示含�
   assert.equal(legacy.messages[0].content.includes('当前参考阶段：'), false);
 });
 
+test('T34：角色外观档案与阶段规则并存，旧“固定外貌由系统前缀提供”边界改为档案约束', () => {
+  const ref = detectStoryState('她微微脸红，靠近他，气氛变得暧昧起来。');
+  const archive = {
+    characters: {
+      秦书瑶: { name: '秦书瑶', isUser: false, eyes: 'brown eyes', face: '', hair: 'long dark hair', body: '', clothing: 'nude', accessories: '', marks: '', gender: 'female', aliases: [], source: 'ai', updatedAt: '' },
+      林兰馨: { name: '林兰馨', isUser: false, eyes: 'violet eyes', face: '', hair: 'black high ponytail', body: '', clothing: 'white shirt, dark pleated skirt', accessories: 'glasses', marks: '', gender: 'female', aliases: [], source: 'ai', updatedAt: '' },
+    },
+    present: ['秦书瑶', '林兰馨'],
+    updatedAt: '',
+  };
+  const { messages } = buildChatMessagesWithMeta(normalizePersona({ name: '星澄学园' }), [], {
+    imageGen: { count: 'story', appearances: [], promptMode: 'tags', realism: false, rule: DEFAULT_IMAGE_RULE, storyState: ref, appearanceArchive: archive },
+    appearanceArchive: archive,
+  });
+  const sys = messages[0].content;
+  assert.match(sys, /【剧情阶段与用词约束】/, '阶段规则仍保留');
+  assert.equal(sys.includes('固定外貌由系统前缀提供'), false, '阶段规则里的旧外貌边界已替换');
+  assert.match(sys, /角色外观以档案约束为准/);
+  assert.match(sys, /当前参考阶段：暧昧/);
+  assert.match(sys, /【角色外观档案（每轮回复必须更新）】/);
+  assert.match(sys, /- 秦书瑶：.*衣服 无衣物（禁止加衣物）/);
+  assert.match(sys, /- 林兰馨：.*衣服 white shirt, dark pleated skirt/);
+
+  const instruction = buildImageInstruction('story', { storyState: ref, appearanceArchive: archive });
+  assert.match(instruction, /【剧情阶段/);
+  assert.match(instruction, /当前参考阶段：暧昧/);
+  assert.match(instruction, /【角色外观档案约束（生图必须遵守）】/);
+  assert.match(instruction, /当前无衣物角色：秦书瑶/);
+  assert.equal(instruction.includes('固定外貌由系统前缀提供'), false, '档案模式下不再声称固定外貌由系统前缀提供');
+  assert.equal(instruction.includes('prompt 不重复角色固定外貌'), false);
+
+  const fill = buildImageFillInstruction({ missing: 1, expected: 2, actual: 1, storyState: ref, appearanceArchive: archive });
+  assert.match(fill, /本轮剧情阶段：暧昧/);
+  assert.match(fill, /【角色外观档案约束（生图必须遵守）】/);
+  assert.match(fill, /当前无衣物角色：秦书瑶/);
+  assert.equal(fill.includes('固定外貌由系统前缀提供'), false);
+  assert.equal(fill.includes(buildStoryStageConstraint(ref)), false, '约束文本已把旧外貌边界改为档案约束');
+  assert.match(fill, /角色外观以档案约束为准/);
+
+  // 不传档案时 T33 输出保持原样（旧边界仍在，哈希基线见 test-image-rule）
+  const legacy = buildImageInstruction('story', { storyState: ref });
+  assert.equal(legacy.includes('固定外貌由系统前缀提供'), true);
+  assert.equal(legacy.includes('角色外观档案约束'), false);
+});
+
 console.log(`\n${passed} story state tests passed.`);

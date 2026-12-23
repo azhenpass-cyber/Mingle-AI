@@ -3,6 +3,7 @@ import { greetingMessage } from './characters.js';
 import { personaAuthorFields } from './sessionModel.js';
 import { stripImageBlocks } from './chatImages.js';
 import { DEFAULT_IMAGE_RULE } from './imageRule.js';
+import { normalizeAppearanceArchive } from './appearanceArchive.js';
 
 /** 从 App.jsx 顶部迁出的纯函数与常量；不依赖 React / DOM（loadStoredDrafts 仅在调用时读取 localStorage）。 */
 
@@ -26,6 +27,8 @@ export const defaults = {
   worldBooks: [],
   memories: [],
   regexRules: [],
+  // T34：角色外观档案按 personaId 持久化（跨会话保留）；旧数据没有该字段时为空对象。
+  appearanceArchives: {},
   settings: {
     activeProviderId: '', activeImageProviderId: '', activeWorkflowId: '', defaultPresetId: DEFAULT_PRESET_ID,
     temperature: 0.7, maxTokens: 2048, ttsRate: 1, autoSpeak: false,
@@ -38,6 +41,19 @@ export const defaults = {
     recentImagePresets: [], recentPrompts: [], promptSnippets: [], lastImageSeed: 0,
   },
 };
+
+/** 归一化按 personaId 保存的外观档案表；丢弃空档案与非法值，旧数据缺失时返回 {}。 */
+export function normalizeAppearanceArchives(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [personaId, value] of Object.entries(raw)) {
+    const key = String(personaId || '').trim();
+    if (!key || !value || typeof value !== 'object') continue;
+    const archive = normalizeAppearanceArchive(value);
+    if (Object.keys(archive.characters).length || archive.present.length) out[key] = archive;
+  }
+  return out;
+}
 
 export const id = () => (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : `id-${Date.now()}-${Math.random().toString(16).slice(2)}`);
 export const stamp = () => new Date().toISOString();

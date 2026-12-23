@@ -1,6 +1,7 @@
 import { buildRealismInstruction } from './imageRealism.js';
 import { DEFAULT_IMAGE_RULE, normalizeImageRule } from './imageRule.js';
 import { STORY_STAGE_MAP, buildStoryStageConstraint, buildStoryStageRulebook, normalizeStoryStage } from './storyState.js';
+import { buildAppearanceImageConstraint } from './appearanceArchive.js';
 
 /**
  * 聊天配图：解析 AI 回复中的图片请求块，并支持在正文任意位置插入。
@@ -640,18 +641,34 @@ function promptModeOption(options) {
   return { mode: 'tags', names, realism, userName };
 }
 
+/** T34：档案模式下替换 T33 阶段规则里“固定外貌由系统前缀提供”的旧边界，避免与档案约束冲突；无档案时原样保留。 */
+function adaptStoryAppearanceText(text) {
+  return String(text || '')
+    .replace(/固定外貌由系统前缀提供，prompt 不重复角色固定外貌。?/g, '角色外观以【角色外观档案约束】为准，prompt 写当前在场角色的稳定特征与当前衣服/配饰。')
+    .replace(/固定外貌由系统前缀提供/g, '角色外观以档案约束为准');
+}
+
 /** 用户/主角入画时的强制 characters 规则；没有用户外观或未传 userName 时为空。 */
-function userPresenceLine(userName) {
+function userPresenceLine(userName, archiveMode = false) {
   if (!userName) return '';
-  return `- 用户/主角「${userName}」如入画，characters 必须包含「${userName}」，并按实际左右位置排列；其固定外观由后台自动拼接。`;
+  return archiveMode
+    ? `- 用户/主角「${userName}」如入画，characters 必须包含「${userName}」，并按实际左右位置排列；其外观以【角色外观档案约束】为准。`
+    : `- 用户/主角「${userName}」如入画，characters 必须包含「${userName}」，并按实际左右位置排列；其固定外观由后台自动拼接。`;
 }
 
 /** 只给补图请求用的轻量指令：模型只输出 img 代码块，不写正文。 */
-export function buildImageFillInstruction({ missing = 1, expected = 0, actual = 0, appearances = [], realism = false, styleExamples = [], rule, userName = '', storyState = null, storyStagesEnabled = true } = {}) {
+export function buildImageFillInstruction({ missing = 1, expected = 0, actual = 0, appearances = [], realism = false, styleExamples = [], rule, userName = '', storyState = null, storyStagesEnabled = true, appearanceArchive = null } = {}) {
   const { names, userName: userLabel } = promptModeOption({ appearances, realism, userName });
   const normalizedRule = normalizeImageRule(rule);
   const storyEnabled = storyStagesEnabled !== false;
-  const storyConstraint = storyEnabled ? buildStoryStageConstraint(storyState) : '';
+  // T34：传入角色外观档案时，以档案约束替代旧的固定外观前缀（旧前缀不再拼接）。
+  // 档案里已有角色（即使字段暂缺）也走档案模式，避免旧文案声称后台会拼固定外观。
+  const archiveConstraint = buildAppearanceImageConstraint(appearanceArchive);
+  const archiveMode = Boolean(appearanceArchive && typeof appearanceArchive === 'object' && Object.keys(appearanceArchive.characters || {}).length > 0);
+  const archiveNames = archiveMode ? Object.keys(appearanceArchive?.characters || {}) : [];
+  const usableNames = archiveNames.length ? archiveNames : names;
+  const rawStoryConstraint = storyEnabled ? buildStoryStageConstraint(storyState) : '';
+  const storyConstraint = archiveMode ? adaptStoryAppearanceText(rawStoryConstraint) : rawStoryConstraint;
   const storyRefStage = storyEnabled ? normalizeStoryStage(storyState) : '';
   const exampleStageLabel = storyRefStage ? STORY_STAGE_MAP[storyRefStage].label : '日常';
   const storyRule = storyEnabled
@@ -671,24 +688,26 @@ export function buildImageFillInstruction({ missing = 1, expected = 0, actual = 
   const styleRule = examples.length
     ? `- 必须按照之前已有图片的提示词格式/风格来写（标签写法、词序、镜头与光线表达都保持一致，不要突然换风格）：\n${examples.map((item) => `  · ${item.slice(0, 400)}`).join('\n')}`
     : '- 若上下文里已有图片，必须按照之前图片的提示词格式/风格来写，不要突然换写法。';
-  const immediateAppearanceRule = normalizedRule.forbidFixedAppearance
-    ? '角色固定外观由系统自动拼在 prompt 最前面（最高优先级，后台会强制注入）；prompt 只写动作、表情、互动、场景、光线、镜头、构图、道具，不要重复角色固定外貌；如本图需要换装，再在 prompt 里补充换装描述。'
-    : '角色固定外观由系统自动拼在 prompt 最前面（最高优先级，后台会强制注入）；prompt 只写动作、表情、互动、场景、光线、镜头、构图、道具；如本图需要换装，再在 prompt 里补充换装描述。';
+  const archiveImmediateRule = '角色外观以【角色外观档案约束】为准（最高优先级）：prompt 必须写当前在场角色的稳定特征（眼睛/脸型/头发/体型）、当前衣服与配饰；无衣物角色禁止任何衣物/鞋袜/内衣标签；后台不再拼接旧固定外观前缀，也不得改用旧外观标签。';
+  const immediateAppearanceRule = archiveMode
+    ? archiveImmediateRule
+    : (normalizedRule.forbidFixedAppearance
+      ? '角色固定外观由系统自动拼在 prompt 最前面（最高优先级，后台会强制注入）；prompt 只写动作、表情、互动、场景、光线、镜头、构图、道具，不要重复角色固定外貌；如本图需要换装，再在 prompt 里补充换装描述。'
+      : '角色固定外观由系统自动拼在 prompt 最前面（最高优先级，后台会强制注入）；prompt 只写动作、表情、互动、场景、光线、镜头、构图、道具；如本图需要换装，再在 prompt 里补充换装描述。');
   const customRule = normalizedRule.customInstruction
     ? `\n- 全局补充规则（不得违反上面的格式、数量和角色规则）：${normalizedRule.customInstruction}`
     : '';
-  const userLine = userPresenceLine(userLabel);
+  const userLine = userPresenceLine(userLabel, archiveMode);
   const expectedText = expected ? `要求配 ${expected} 张图，目前只有 ${actual} 张` : `目前还缺 ${missing} 张图`;
   return `上一轮${expectedText}。请不要再写剧情正文，只补输出 ${missing} 个独立的 \`\`\`img 代码块，每个代码块一行 JSON：
 {"title":"短标题",${storyEnabled ? `"stage":"${exampleStageLabel}",` : ''}"characters":["角色名"],"prompt":"英文画面提示词"}
 - characters：按本图人物从左到右列出实际出场的角色名（可用别名）；没有人物写 []。
-${userLine ? `${userLine}\n` : ''}- ${immediateAppearanceRule}
-${storyRule ? `${storyRule}\n` : ''}- ${formatRule}；控制在约 ${normalizedRule.minWords}~${normalizedRule.maxWords} 个英文标签，不要过长；画面承接最新剧情且彼此不同。
+${userLine ? `${userLine}\n` : ''}${archiveMode ? `- ${archiveImmediateRule}\n${archiveConstraint}\n` : `- ${immediateAppearanceRule}\n`}${storyRule ? `${storyRule}\n` : ''}- ${formatRule}；控制在约 ${normalizedRule.minWords}~${normalizedRule.maxWords} 个英文标签，不要过长；画面承接最新剧情且彼此不同。
 - 每张必须是完整剧情画面：人物 + 具体动作/互动 + 场景 + 景别；不要只写大头照、正面证件照、纯单人肖像；除非剧情明确要求特写，默认用 medium shot / two-shot / full scene。
 - ${stageFieldLine}
 ${styleRule}
 ${realismRule ? `- ${realismRule}` : ''}
-${names.length ? `- 可用角色：${names.join('、')}` : ''}
+${usableNames.length ? `- 可用角色：${usableNames.join('、')}` : ''}
 只输出代码块，不要解释。${customRule}`;
 }
 
@@ -700,7 +719,14 @@ export function buildImageInstruction(count = 'auto', options = {}) {
   const storyRefStage = storyEnabled ? normalizeStoryStage(options?.storyState) : '';
   const storyRefLabel = storyRefStage ? STORY_STAGE_MAP[storyRefStage].label : '';
   const exampleStageLabel = storyRefLabel || '日常';
-  const storyRulebook = storyEnabled ? buildStoryStageRulebook() : '';
+  // T34：传入角色外观档案时，以档案约束替代旧的固定外观前缀（旧前缀不再拼接）。
+  // 档案里已有角色（即使字段暂缺）也走档案模式，避免旧文案声称后台会拼固定外观。
+  const archiveConstraint = buildAppearanceImageConstraint(options?.appearanceArchive);
+  const archiveMode = Boolean(options?.appearanceArchive && typeof options.appearanceArchive === 'object' && Object.keys(options.appearanceArchive.characters || {}).length > 0);
+  const archiveNames = archiveMode ? Object.keys(options?.appearanceArchive?.characters || {}) : [];
+  const usableNames = archiveNames.length ? archiveNames : names;
+  const rawStoryRulebook = storyEnabled ? buildStoryStageRulebook() : '';
+  const storyRulebook = archiveMode ? adaptStoryAppearanceText(rawStoryRulebook) : rawStoryRulebook;
   const storyStageLine = storyEnabled
     ? `- ${storyRefLabel ? `当前参考阶段：${storyRefLabel}（以本轮正文为准，可变化）。` : ''}先根据本轮正文判断阶段，在 img 块增加可选 "stage" 字段（中文/英文阶段名均可）；stage 不影响 title/characters/prompt 解析，只用于选词约束。`
     : '';
@@ -729,17 +755,22 @@ export function buildImageInstruction(count = 'auto', options = {}) {
   }
   const formatRule = 'prompt 用英文逗号分隔的通用标签（tag 风格），标签简短明确；写清动作、表情、互动、场景、镜头与光线，不要写成大段句子。';
   const realismRule = buildRealismInstruction(realism);
-  const characterLines = names.length
-    ? `- 可用角色（按世界书/角色卡/用户外观）：${names.join('、')}。characters 字段只能使用这些角色名或它们的别名。`
+  const characterLines = usableNames.length
+    ? `- 可用角色（${archiveMode ? '按角色外观档案' : '按世界书/角色卡/用户外观'}）：${usableNames.join('、')}。characters 字段只能使用这些角色名或它们的别名。`
     : '- 当前世界书没有配置固定角色外观；如画面有人物，characters 仍可按剧情角色名填写。';
-  const userLine = userPresenceLine(userName);
+  const userLine = userPresenceLine(userName, archiveMode);
   const positionLine = rule.forbidStacking
     ? '- 位置（最高优先级，必须遵守）：每个 img 块必须紧跟它所描写的那个剧情段落之后、下一个剧情段落之前，形成「剧情段落 → img 块 → 下一段剧情」；写完一个画面段落后立刻插入对应 img 块，再继续往下写。禁止两个以上 img 块连续堆在一起，禁止把 img 块集中放在回复末尾、选项列表之后或 NPC 状态栏之前；你想怎么做/选项列表、NPC状态栏、其他代码块必须排在所有剧情与 img 块之后。'
     : '- 位置：每个 img 块放在它所描写的剧情段落之后、下一个剧情段落之前，形成「剧情段落 → img 块 → 下一段剧情」；写完一个画面段落后插入对应 img 块，再继续往下写。';
-  const fixedAppearanceLine = rule.forbidFixedAppearance
-    ? '- 角色外观（最高优先级）：角色固定外貌由后台自动放在 prompt 最前面，你不需要在 prompt 里重复写发色/发型/瞳色/体型/常穿服饰，也不得改写这些固定特征。'
-    : '- 角色外观：角色固定外貌由后台自动放在 prompt 最前面。';
-  const noRepeat = rule.forbidFixedAppearance ? '；不要重复固定角色外貌' : '';
+  const fixedAppearanceLine = archiveMode
+    ? `- 角色外观（最高优先级）：以【角色外观档案约束】为准；prompt 必须写当前在场角色的稳定特征（眼睛/脸型/头发/体型）与当前衣服/配饰；无衣物角色禁止任何衣物/鞋袜/内衣标签；后台不再拼接旧固定外观前缀，也不要改用旧外观标签。\n${archiveConstraint}`
+    : (rule.forbidFixedAppearance
+      ? '- 角色外观（最高优先级）：角色固定外貌由后台自动放在 prompt 最前面，你不需要在 prompt 里重复写发色/发型/瞳色/体型/常穿服饰，也不得改写这些固定特征。'
+      : '- 角色外观：角色固定外貌由后台自动放在 prompt 最前面。');
+  const noRepeat = archiveMode ? '；外观按【角色外观档案约束】写入' : (rule.forbidFixedAppearance ? '；不要重复固定角色外貌' : '');
+  const charactersLine = archiveMode
+    ? '- characters：按本图人物从左到右列出实际出场的角色名（可用别名），只列本图出现的角色；没有人物写 []。后台按此顺序与【角色外观档案约束】校验外观。'
+    : '- characters：按本图人物从左到右列出实际出场的角色名（可用别名），只列本图出现的角色；没有人物写 []。后台会按这个顺序自动拼接对应固定外观。';
   const styleLine = rule.styleConsistency
     ? '- 风格一致：必须按照之前图片的提示词格式/风格来写（沿用上文已有 img 块的标签写法、词序、镜头/光线表达），不要突然换成另一种格式。'
     : '';
@@ -757,7 +788,7 @@ ${opening}
 - 数量：${countRule}如果用户在本轮消息里明确说了要几张图或说了不要配图，以用户说的为准。
 ${positionLine}
 ${fixedAppearanceLine}
-- characters：按本图人物从左到右列出实际出场的角色名（可用别名），只列本图出现的角色；没有人物写 []。后台会按这个顺序自动拼接对应固定外观。
+${charactersLine}
 ${characterLines}
 ${userLine ? `${userLine}\n` : ''}${realismRule ? `- ${realismRule}\n` : ''}${!userLine && !realismRule ? '\n' : ''}${storyEnabled ? `${storyRulebook}\n${storyStageLine}\n` : ''}- 提示词：${formatRule} 只写动作、表情、互动、场景、光线、镜头、构图、道具等${noRepeat}；如本图有换装，再在 prompt 里补充换装描述。控制在约 ${rule.minWords}~${rule.maxWords} 个英文标签，不要太长；多张图之间要变化姿势、景别、场景或光线，不要重复。
 ${styleLine}
