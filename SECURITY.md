@@ -27,7 +27,9 @@
 - 插件 ZIP 解析迁到 `security.cjs`，增加文件 64MB / 单条目 32MB / 总量 256MB / 压缩比 500 倍上限，并使用 `maxOutputLength` 兜底。
 - 移除 `plugin:install-file` 任意路径读取通道；`preload.cjs` 不再暴露 `pluginInstallFile`。
 - 新增 `scripts/test-security.mjs` 14 项无 GUI 测试，`npm test` 现为 131 项。
-- 仍待处理：插件与宿主同主世界（`window.mingle` 对插件可见）、完整 CSP、代码签名、发布 SHA-256/`--publish never`、权限知情提示、`image:save` 主进程 fetch 收紧；详见 `改动记录/2026-12-23 安全加固方案.md`。
+- 发布流程：`npm run dist:zip` 固定带 `--publish never`；`npm run release:checksum` 生成 `release-package/SHA256SUMS.txt`（ZIP 与 exe 的 SHA-256）。
+- 插件权限确认弹窗增加“插件与宿主同权限运行，可访问本机数据与已保存接口密钥”的知情提示。
+- 仍待处理：插件与宿主同主世界（`window.mingle` 对插件可见）、完整 CSP、代码签名、`image:save` 主进程 fetch 收紧、`will-frame-navigate` 子 frame 导航；详见 `改动记录/2026-12-23 安全加固方案.md`。
 
 > 重要：上述导航/IPC/CSP 属于纵深防御，**不是插件隔离**。插件代码仍与宿主页面同权限运行，请只安装可信来源的插件。
 

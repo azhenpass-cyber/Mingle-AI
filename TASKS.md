@@ -24,7 +24,7 @@
 ## 本会话进行中（其他智能体不要领取）
 
 - **T6 长会话性能**：可领取，但涉及 `App.jsx`，同一时间只允许一个智能体；领取前先看 `git status`。
-- **T11 安全加固**：第一批低风险项已完成（导航拦截、IPC sender 校验、最小 CSP、ZIP 解压上限、移除 `plugin:install-file`、安全测试 14 项）；剩余：插件隔离/密钥降敏、完整 CSP 折中、代码签名、发布 SHA-256/`--publish never`、权限知情提示、`image:save` 主进程 fetch 收紧。方案见 `改动记录/2026-12-23 安全加固方案.md`。
+- **T11 安全加固**：第一批低风险项已完成（导航拦截、IPC sender 校验、最小 CSP、ZIP 解压上限、移除 `plugin:install-file`、安全测试 14 项、发布 SHA-256/`--publish never`、权限知情提示）；剩余：插件隔离/密钥降敏、完整 CSP 折中、代码签名、`image:save` 主进程 fetch 收紧、`will-frame-navigate` 子 frame 导航。方案见 `改动记录/2026-12-23 安全加固方案.md`。
 - **T1–T5 已由其他对话完成并合并**，其他智能体不要重复领取。
 
 ## 已完成（第二批）

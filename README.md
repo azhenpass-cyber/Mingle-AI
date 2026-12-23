@@ -93,8 +93,11 @@ npm run build
 npm start
 ```
 
-生成 Windows x64 便携 ZIP：
+生成 Windows x64 便携 ZIP 并生成校验值：
 
 ```powershell
-npx electron-builder --win zip --config.directories.output=release-package
+npm run dist:zip          # vite build + electron-builder --win zip --publish never
+npm run release:checksum  # 生成 release-package/SHA256SUMS.txt（ZIP 与 exe 的 SHA-256）
 ```
+
+发布到 GitHub Releases 时，请附上 `SHA256SUMS.txt` 中的校验值，并只上传自己从可信提交构建的包。

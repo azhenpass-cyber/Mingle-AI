@@ -23,8 +23,10 @@
     "test:security": "node scripts/test-security.mjs",
     "test": "npm run test:chat-images && npm run test:models && npm run test:image-prompt && npm run test:import-compat && npm run test:app-core && npm run test:session-model && npm run test:chat-meta && npm run test:image-presets && npm run test:texttools && npm run test:provider-url && npm run test:workflows-extra && npm run test:security",
     "test:workflows": "node scripts/test-workflows.mjs",
-    "dist:dir": "vite build && electron-builder --win dir",
-    "dist:installer": "vite build && electron-builder --win nsis"
+    "dist:dir": "vite build && electron-builder --win dir --publish never",
+    "dist:installer": "vite build && electron-builder --win nsis --publish never",
+    "dist:zip": "vite build && electron-builder --win zip --config.directories.output=release-package --publish never",
+    "release:checksum": "node scripts/checksum-release.mjs"
   },
   "dependencies": {},
   "devDependencies": {

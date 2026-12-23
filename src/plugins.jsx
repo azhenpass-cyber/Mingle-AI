@@ -261,6 +261,7 @@ function buildPermissionConfirmMessage(name, info, options = {}) {
     lines.push(`${meta.highRisk ? '⚠' : '•'} ${meta.label}（${id}）${meta.description ? `—— ${meta.description}` : ''}`);
   }
   lines.push('');
+  lines.push('注意：插件代码与宿主页面同权限运行，可访问本机数据与已保存的接口密钥；请只安装可信来源的插件。');
   if (options.enabled) lines.push('同意后才会加载并运行该插件；可随时在插件详情里撤销授权。');
   else lines.push('同意后会保存授权；启用插件后才会加载运行，可随时在插件详情里撤销授权。');
   return lines.join('\n');

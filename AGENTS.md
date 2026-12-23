@@ -21,7 +21,8 @@ npm test                    # 131 项（12 个脚本：chat-images / models / im
 npm run test:workflows      # 1 项 ComfyUI 工作流测试
 npm run build               # Vite 生产构建到 dist/
 npm start                   # 启动 Electron（默认不要运行，见“隔离测试”）
-npx electron-builder --win zip --config.directories.output=release-package
+npm run dist:zip            # vite build + electron-builder --win zip --publish never
+npm run release:checksum    # 生成 release-package/SHA256SUMS.txt
 ```
 
 说明：
