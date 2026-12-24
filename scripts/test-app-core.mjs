@@ -573,4 +573,59 @@ test('T41 appCore: 成员便签归一化/更新/合并再导出 + 旧 localStora
   assert.ok(drawer.includes('不在备份/迁移中'));
 });
 
+test('T40 生图规则单一真相：来源选择器/失效灰显/真实分支预览/冲突提示源码检查', () => {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const read = (relativePath) => fs.readFileSync(path.join(repoRoot, relativePath), 'utf8');
+  const settings = read('src/settings.jsx');
+  const settingsCss = read('src/settings.css');
+  const app = read('src/App.jsx');
+  const imageRule = read('src/imageRule.js');
+  const appCore = read('src/appCore.js');
+  const chatImages = read('src/chatImages.js');
+
+  // 1) 来源选择器 + 默认/保存/加载归一化兼容（worldbook 默认）
+  assert.ok(settings.includes('聊天配图的出图规则来源'));
+  assert.ok(settings.includes('世界书优先') && settings.includes('软件规则'));
+  assert.ok(settings.includes('role="radiogroup"') && settings.includes('name="image-rule-source"'));
+  assert.ok(settings.includes('value="worldbook"') && settings.includes('value="software"'));
+  assert.ok(settings.includes('normalizeImageRuleSource(settings.imageRuleSource)'));
+  assert.ok(settings.includes('const imageRuleSource = normalizeImageRuleSource(ruleSource)'));
+  assert.ok(settings.includes('ruleSource !== savedImageRuleSource'));
+  assert.ok(settings.includes('imageRuleSource,'));
+  assert.ok(app.includes('next.settings.imageRuleSource = normalizeImageRuleSource(next.settings.imageRuleSource)'));
+  assert.ok(imageRule.includes('export function normalizeImageRuleSource(value)'));
+  assert.ok(appCore.includes('export { IMAGE_RULE_SOURCES, normalizeImageRuleSource };'));
+
+  // 2) 当前模式说明 + 无效旧规则区灰显/折叠/禁用，切到 software 才可编辑
+  assert.ok(settings.includes('当前生效：世界书优先（旧 AI 出图规则不生效）'));
+  assert.ok(settings.includes('当前生效：软件规则（使用下方 AI 出图规则与剧情阶段规则）'));
+  assert.ok(settings.includes('st-rule-inactive'));
+  assert.ok(settings.includes('st-rule-off-badge'));
+  assert.ok(settings.includes('disabled={ruleSourceIsWorldbook}'));
+  assert.ok(settings.includes('open={!ruleSourceIsWorldbook}'));
+  assert.ok(settings.includes('当前模式：{ruleSourceLabel}'));
+
+  // 3) 预览按真实 imageRuleSource 分支生成主指令与补图指令，不再固定预览 software
+  assert.ok(settings.includes('buildImageRulePreview(effectiveCount, rulePreviewOptions)'));
+  assert.ok(settings.includes('imageRuleSource: ruleSource'));
+  assert.ok(settings.includes('rulePreviewText') && settings.includes('rulePreviewFillText'));
+  assert.ok(chatImages.includes('export function buildImageRulePreview'));
+  assert.ok(chatImages.includes('buildImageFillInstruction({ missing: 1, expected: 0, actual: 0, styleExamples: [], ...shared })'));
+  assert.equal(settings.includes('buildImageInstruction(effectiveCount, {'), false, '设置页旧预览入口已替换为统一分支 helper');
+
+  // 4) 启用世界书冲突检测：调用、提示文案与一键切换软件规则
+  assert.ok(settings.includes('detectWorldbookImageRuleConflicts(state?.worldBooks'));
+  assert.ok(settings.includes('st-rule-conflict'));
+  assert.ok(settings.includes('worldbookConflicts.suggestion'));
+  assert.ok(settings.includes("setRuleSource('software')"));
+  assert.ok(imageRule.includes('当前世界书可能使用旧格式，建议切换到软件规则或适配世界书'));
+
+  // 5) 样式与 T39 预检保留
+  for (const cls of ['.st-rule-source', '.st-rule-source-options', '.st-rule-source-option.on', '.st-rule-inactive', '.st-rule-conflict', '.st-rule-preview-panel', '.st-rule-off-badge']) {
+    assert.ok(settingsCss.includes(cls), `settings.css 缺少 ${cls}`);
+  }
+  assert.ok(settingsCss.includes('.token-precheck'));
+  assert.ok(settings.includes('renderHtmlBlocks'));
+});
+
 console.log(`\n${passed} app-core tests passed.`);

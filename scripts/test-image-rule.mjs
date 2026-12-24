@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { DEFAULT_IMAGE_RULE, normalizeImageRule } from '../src/imageRule.js';
+import {
+  DEFAULT_IMAGE_RULE,
+  IMAGE_RULE_SOURCES,
+  detectWorldbookImageRuleConflicts,
+  imageRuleSourceLabel,
+  normalizeImageRule,
+  normalizeImageRuleSource,
+} from '../src/imageRule.js';
 import { buildImageFillInstruction, buildImageInstruction } from '../src/chatImages.js';
 import { defaults } from '../src/appCore.js';
 
@@ -271,6 +278,91 @@ test('imageRule: 旧设置无 imageRule 时 normalize/defaults 回退默认', ()
   assert.deepEqual(normalizeImageRule(undefined), { ...DEFAULT_IMAGE_RULE });
   assert.deepEqual(defaults.settings.imageRule, { ...DEFAULT_IMAGE_RULE });
   assert.notEqual(defaults.settings.imageRule, DEFAULT_IMAGE_RULE);
+});
+
+test('T40 imageRule: 来源归一化/标签与默认世界书优先兼容', () => {
+  assert.deepEqual([...IMAGE_RULE_SOURCES], ['worldbook', 'software']);
+  assert.equal(normalizeImageRuleSource('worldbook'), 'worldbook');
+  assert.equal(normalizeImageRuleSource('software'), 'software');
+  for (const invalid of [undefined, null, '', 'WORLDBOOK', 'SOFTWARE', 'legacy', 'soft', 0, 1, false, true, {}, []]) {
+    assert.equal(normalizeImageRuleSource(invalid), 'worldbook', `非法来源 ${String(invalid)} 应回退 worldbook`);
+  }
+  assert.equal(imageRuleSourceLabel('worldbook'), '世界书优先');
+  assert.equal(imageRuleSourceLabel('software'), '软件规则');
+  assert.equal(imageRuleSourceLabel('bogus'), '世界书优先');
+  assert.equal(defaults.settings.imageRuleSource, 'worldbook');
+});
+
+test('T40 冲突检测：旧 <image> 格式/旧张数/旧提示词规则在 worldbook 模式报告并给出建议', () => {
+  const books = [
+    {
+      id: 'b1', name: '旧世界书', enabled: true,
+      entries: [
+        { id: 'e1', name: '旧格式', enabled: true, content: '每轮必须生成 3 张图，配图格式：<image>【标题】\nimage###prompt###</image>' },
+        { id: 'e2', name: '旧词规则', enabled: true, content: '提示词规则：至少 10 个英文标签，必须填 stage 字段' },
+      ],
+    },
+  ];
+  const report = detectWorldbookImageRuleConflicts(books, { imageRuleSource: 'worldbook' });
+  assert.equal(report.hasConflict, true);
+  assert.equal(report.source, 'worldbook');
+  assert.deepEqual(report.kinds, ['format', 'count', 'prompt']);
+  assert.deepEqual(report.labels, ['旧 <image> 格式', '旧张数规则', '旧提示词规则']);
+  assert.equal(report.issues.length, 3);
+  assert.equal(report.issues.every((issue) => issue.bookName === '旧世界书'), true);
+  const formatIssue = report.issues.find((issue) => issue.entryName === '旧格式' && issue.kind === 'format');
+  assert.match(formatIssue.excerpt, /<image>/);
+  const countIssue = report.issues.find((issue) => issue.entryName === '旧格式' && issue.kind === 'count');
+  assert.match(countIssue.excerpt, /3 张图/);
+  const promptIssue = report.issues.find((issue) => issue.entryName === '旧词规则' && issue.kind === 'prompt');
+  assert.match(promptIssue.excerpt, /至少 10 个英文标签/);
+  assert.equal(report.suggestion, '当前世界书可能使用旧格式，建议切换到软件规则或适配世界书');
+  assert.match(report.message, /^当前世界书可能使用旧格式，建议切换到软件规则或适配世界书/);
+  assert.match(report.message, /检测到 3 处疑似旧规则/);
+});
+
+test('T40 冲突检测：新格式世界书不误报；停用项/software 模式/异常输入安全', () => {
+  const v2Book = [{
+    name: '适配 v2', enabled: true,
+    entries: [{
+      name: '生图规则', enabled: true,
+      content: '在剧情段落之间输出 ```img JSON：{"title":"5-12字中文画面标题","characters":["角色名"],"prompt":"英文逗号标签"}；每个 img 块紧跟对应剧情段落，禁止堆叠；无脸图一轮最多 1 张。',
+    }],
+  }];
+  const clean = detectWorldbookImageRuleConflicts(v2Book, { imageRuleSource: 'worldbook' });
+  assert.equal(clean.hasConflict, false);
+  assert.deepEqual(clean.issues, []);
+  assert.deepEqual(clean.kinds, []);
+  assert.equal(clean.message, '');
+  assert.equal(clean.suggestion, '');
+
+  const disabled = detectWorldbookImageRuleConflicts([
+    { name: '停用书', enabled: false, entries: [{ enabled: true, content: '<image>旧</image>' }] },
+    {
+      name: '启用书', enabled: true,
+      entries: [
+        { name: '停用条目', enabled: false, content: '每轮必须生成 3 张图 <image>' },
+        { name: '禁用条目', disable: true, content: '至少 10 个英文标签' },
+        { name: '空条目', enabled: true, content: '   ' },
+      ],
+    },
+    { name: '对象映射条目', enabled: true, entries: { 0: { name: '映射旧规则', content: '每轮固定 6 张图' } } },
+  ], { imageRuleSource: 'worldbook' });
+  assert.equal(disabled.hasConflict, true, '对象形式的条目映射也应被扫描');
+  assert.equal(disabled.issues.length, 1);
+  assert.equal(disabled.issues[0].entryName, '映射旧规则');
+  assert.equal(disabled.issues[0].kind, 'count');
+
+  const software = detectWorldbookImageRuleConflicts([
+    { name: '旧世界书', enabled: true, entries: [{ name: '旧', enabled: true, content: '<image>image###每轮 3 张图###</image>' }] },
+  ], { imageRuleSource: 'software' });
+  assert.equal(software.source, 'software');
+  assert.equal(software.hasConflict, false);
+  assert.deepEqual(software.issues, []);
+
+  assert.equal(detectWorldbookImageRuleConflicts(null).hasConflict, false);
+  assert.equal(detectWorldbookImageRuleConflicts({}).hasConflict, false);
+  assert.equal(detectWorldbookImageRuleConflicts([null, 1, 'x', { name: '坏书', entries: null }]).hasConflict, false);
 });
 
 console.log('\n' + passed + ' image rule tests passed.');

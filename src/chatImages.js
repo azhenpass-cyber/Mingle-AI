@@ -1,5 +1,5 @@
 import { buildRealismInstruction } from './imageRealism.js';
-import { DEFAULT_IMAGE_RULE, normalizeImageRule } from './imageRule.js';
+import { DEFAULT_IMAGE_RULE, normalizeImageRule, normalizeImageRuleSource } from './imageRule.js';
 import { STORY_STAGE_MAP, buildStoryStageConstraint, buildStoryStageRulebook, normalizeStoryStage } from './storyState.js';
 import { buildAppearanceImageConstraint } from './appearanceArchive.js';
 
@@ -907,4 +907,19 @@ ${optionalLine}
 - 正文照常写故事，不要提到“提示词”“生成”“标签”“代码块”等机制。
 ${rule.forbidStacking ? '- 位置自查：所有 img 块必须分布在对应剧情段落之后；绝不允许把多个 img 块连续堆在一起或全部放在选项/状态栏附近。位置不合格就重新调整后再输出。' : ''}
 - ${closing}${customLine}`;
+}
+
+/**
+ * T40：设置页「预览当前规则文本」统一入口。
+ * 按真实 imageRuleSource 分支（默认 worldbook，与 App 保存/加载归一化一致）同时生成主配图指令与自动补图指令，
+ * 复用 buildImageInstruction / buildImageFillInstruction，保证预览与实际聊天配图/补图走同一分支。
+ */
+export function buildImageRulePreview(count = 'auto', options = {}) {
+  const imageRuleSource = normalizeImageRuleSource(options?.imageRuleSource);
+  const shared = { ...(options || {}), imageRuleSource };
+  return {
+    imageRuleSource,
+    instruction: buildImageInstruction(count, shared),
+    fillInstruction: buildImageFillInstruction({ missing: 1, expected: 0, actual: 0, styleExamples: [], ...shared }),
+  };
 }

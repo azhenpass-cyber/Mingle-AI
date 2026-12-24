@@ -11,8 +11,14 @@ import { getDirtyStates } from './dirtyBus.js';
 import { TickCheck } from './TickCheck.jsx';
 import { normalizeProviderBaseUrl, defaultGeneratePath } from './providerUrl.js';
 import { normalizeImageLoras } from './imageOptions.js';
-import { DEFAULT_IMAGE_RULE, normalizeImageRule } from './imageRule.js';
-import { buildImageInstruction } from './chatImages.js';
+import {
+  DEFAULT_IMAGE_RULE,
+  detectWorldbookImageRuleConflicts,
+  imageRuleSourceLabel,
+  normalizeImageRule,
+  normalizeImageRuleSource,
+} from './imageRule.js';
+import { buildImageRulePreview } from './chatImages.js';
 import { collectCharacterAppearances } from './imageAppearance.js';
 import { isRealisticWorkflow } from './imageRealism.js';
 
@@ -65,7 +71,7 @@ const NAV_ITEMS = [
   { key: 'general', label: '设置', icon: Settings2 },
 ];
 const NAV_KEYWORDS = {
-  image: '生图 API 接口 生图设置 每轮 图片数 数量 配图 滑块 画布 比例 分辨率 自定义 comfyui 工作流 提示词 角色外观 通用标签 用户外观 出图规则 配图规则 提示词规则 生图规则 AI 出图规则 标签数 英文标签 补充规则',
+  image: '生图 API 接口 生图设置 每轮 图片数 数量 配图 滑块 画布 比例 分辨率 自定义 comfyui 工作流 提示词 角色外观 通用标签 用户外观 出图规则 配图规则 提示词规则 生图规则 AI 出图规则 标签数 英文标签 补充规则 规则来源 世界书优先 软件规则',
   models: '模型 接口 api 聊天 语音 朗读 tts 请求路径 模型列表 测试连接 v1',
   characters: '角色 角色卡 角色编辑器 删除角色',
   images: '图片 图片创作 生图 张数 数量 每轮 配图 滑块 画布 比例 分辨率 自定义 comfyui 工作流',
@@ -88,6 +94,11 @@ const SEARCH_FIELDS = [
     key: 'chat-image-count', label: '每轮生成图片数', badge: '生图设置', icon: ImageIcon,
     section: 'image', panel: '', anchor: 'chat-image-count',
     keywords: '图片数 每轮 每轮图片数 配图数量 数量 张数 配图 滑块 聊天配图 chatImageCount',
+  },
+  {
+    key: 'image-rule-source', label: '生图规则来源', badge: '生图设置', icon: ImageIcon,
+    section: 'image', panel: '', anchor: 'image-rule-source',
+    keywords: '规则来源 生图规则来源 世界书优先 软件规则 出图规则 配图规则 提示词规则 生图规则 imageRuleSource worldbook software 旧格式 冲突',
   },
   {
     key: 'ai-image-rule', label: 'AI 出图规则', badge: '生图设置', icon: ImageIcon,
@@ -983,6 +994,9 @@ function ImageSettingsPanel({ settings, providers, workflows, state, onUpdateSet
   const [countMode, setCountMode] = useState(initialSoft ? 'fixed_soft' : (initialFixed ? 'fixed' : initialCount));
   const [countValue, setCountValue] = useState(initialSoft ? initialSoft[1] : (initialFixed ? initialCount : '3'));
   const [promptConfirm, setPromptConfirm] = useState(settings.imagePromptConfirm === true);
+  // T35/T40：默认世界书优先；仅显式 software 时旧 T29/T33 软件规则生效。
+  const savedImageRuleSource = normalizeImageRuleSource(settings.imageRuleSource);
+  const [ruleSource, setRuleSource] = useState(savedImageRuleSource);
   // T32：出图提示词统一为标签（tags），不再暴露「角色外观提示词风格」下拉；保存时仍写 tags 兼容旧数据。
   const savedImageRule = normalizeImageRule(settings.imageRule);
   const [ruleMinWords, setRuleMinWords] = useState(String(savedImageRule.minWords));
@@ -1013,11 +1027,32 @@ function ImageSettingsPanel({ settings, providers, workflows, state, onUpdateSet
     : (countMode === 'fixed_soft' ? `soft:${fixedCount}` : countMode);
   // 滑块没有硬上限：默认覆盖到 100，输入更大的数字时滑块范围会自动跟着扩展
   const sliderMax = Math.max(100, fixedCount);
-  const rulePreviewText = buildImageInstruction(effectiveCount, {
+  const ruleSourceLabel = imageRuleSourceLabel(ruleSource);
+  const ruleSourceIsWorldbook = ruleSource === 'worldbook';
+  const ruleSourceSaved = ruleSource === savedImageRuleSource;
+  // T40：冲突检测始终按 worldbook 语义扫描启用世界书；只在当前选择世界书优先时提示。
+  const worldbookConflicts = useMemo(
+    () => detectWorldbookImageRuleConflicts(state?.worldBooks || [], { imageRuleSource: 'worldbook' }),
+    [state?.worldBooks],
+  );
+  const showRuleConflict = ruleSourceIsWorldbook && worldbookConflicts.hasConflict;
+  // 预览尽量贴近聊天实际请求：沿用当前/最近会话角色的外观档案（有档案时）；没有就不注入。
+  const previewSession = (Array.isArray(state?.sessions) ? state.sessions : [])
+    .find((item) => item?.id === state?.lastSessionId) || state?.sessions?.[0] || null;
+  const previewPersona = (Array.isArray(state?.personas) ? state.personas : [])
+    .find((item) => item?.id === previewSession?.personaId) || state?.personas?.[0] || null;
+  const previewArchive = previewPersona?.id ? (state?.appearanceArchives?.[previewPersona.id] || null) : null;
+  const rulePreviewOptions = {
     appearances: collectCharacterAppearances(state?.worldBooks || [], settings),
     realism: isRealisticWorkflow(activeWorkflow),
     rule: ruleDraft,
-  });
+    imageRuleSource: ruleSource,
+    ...(previewArchive ? { appearanceArchive: previewArchive } : {}),
+  };
+  // T40：预览必须按真实 imageRuleSource 分支生成（worldbook 不预览旧 software 文案），与聊天配图/补图保持一致。
+  const rulePreview = buildImageRulePreview(effectiveCount, rulePreviewOptions);
+  const rulePreviewText = rulePreview.instruction;
+  const rulePreviewFillText = rulePreview.fillInstruction;
   const savedCountRaw = normalizeCountSetting(settings.chatImageCount ?? 'story');
   const savedCount = savedCountRaw;
   const dirty = providerId !== (settings.activeImageProviderId || '')
@@ -1026,6 +1061,7 @@ function ImageSettingsPanel({ settings, providers, workflows, state, onUpdateSet
     || workflowId !== (settings.activeWorkflowId || '')
     || effectiveCount !== savedCount
     || promptConfirm !== (settings.imagePromptConfirm === true)
+    || ruleSource !== savedImageRuleSource
     || ruleDirty
     || upscaleEnabled !== (settings.imageUpscaleEnabled !== false)
     || workflowParamsDirty;
@@ -1044,11 +1080,13 @@ function ImageSettingsPanel({ settings, providers, workflows, state, onUpdateSet
       ? String(normalizeCount(countValue))
       : (countMode === 'fixed_soft' ? `soft:${normalizeCount(countValue)}` : countMode);
     const imageRule = normalizeImageRule(ruleDraft);
+    const imageRuleSource = normalizeImageRuleSource(ruleSource);
     const settingsPatch = {
       activeImageProviderId: providerId, defaultImageSize: size, activeWorkflowId: workflowId,
       chatImageCount, imagePromptConfirm: promptConfirm === true,
       imagePromptMode: 'tags',
       imageRule,
+      imageRuleSource,
       imageUpscaleEnabled: upscaleEnabled !== false,
     };
     if (activeWorkflow) {
@@ -1107,8 +1145,61 @@ function ImageSettingsPanel({ settings, providers, workflows, state, onUpdateSet
   const workflowAdvancedSummary = `${workflowAdvancedParts.length ? workflowAdvancedParts.join(' · ') : '使用工作流默认值'}${wfParamsInvalid ? ' · 参数超出范围' : ''}`;
 
   return <>
-    <p className="st-panel-desc">设置图片工作室默认使用的接口、画布比例与 ComfyUI 工作流，以及聊天中每轮自动配图的张数。</p>
+    <p className="st-panel-desc">设置图片工作室默认使用的接口、画布比例与 ComfyUI 工作流，以及聊天中每轮自动配图的张数、出图规则来源。</p>
     <div className="st-form">
+      <div className="st-rule-source" data-settings-anchor="image-rule-source">
+        <div className="st-rule-source-head">
+          <span className="st-field-label">聊天配图的出图规则来源</span>
+          <span className={`st-rule-source-current ${ruleSourceIsWorldbook ? 'is-worldbook' : 'is-software'}`}>
+            当前生效：{ruleSourceLabel}{ruleSourceSaved ? '' : '（未保存）'}
+          </span>
+        </div>
+        <div className="st-rule-source-options" role="radiogroup" aria-label="聊天配图的出图规则来源">
+          <label className={`st-rule-source-option ${ruleSourceIsWorldbook ? 'on' : ''}`}>
+            <input
+              type="radio"
+              name="image-rule-source"
+              value="worldbook"
+              checked={ruleSourceIsWorldbook}
+              onChange={() => setRuleSource('worldbook')}
+            />
+            <span className="st-rule-source-copy">
+              <b>世界书优先</b>
+              <small>按世界书里的生图规则写提示词；软件只补充新 img JSON 格式、数量、位置、characters 与角色外观档案约束。旧的 AI 出图规则与剧情阶段规则不生效。</small>
+            </span>
+          </label>
+          <label className={`st-rule-source-option ${ruleSourceIsWorldbook ? '' : 'on'}`}>
+            <input
+              type="radio"
+              name="image-rule-source"
+              value="software"
+              checked={!ruleSourceIsWorldbook}
+              onChange={() => setRuleSource('software')}
+            />
+            <span className="st-rule-source-copy">
+              <b>软件规则</b>
+              <small>使用下方 AI 出图规则（标签数/堆叠/风格/补充规则）与剧情阶段规则；适合旧版世界书，或不想依赖世界书内置生图规则的场景。</small>
+            </span>
+          </label>
+        </div>
+        <span className="field-hint">当前生效：{ruleSourceIsWorldbook ? '世界书优先（旧 AI 出图规则不生效）' : '软件规则（使用下方 AI 出图规则与剧情阶段规则）'}。切换后需点击下方「保存设置」；聊天配图、自动补图与「预览当前规则文本」都按这里选择的来源执行。</span>
+        {showRuleConflict && <div className="st-rule-conflict" role="status">
+          <Info size={15} aria-hidden="true" />
+          <div className="st-rule-conflict-copy">
+            <b>{worldbookConflicts.suggestion}。</b>
+            <span>检测到 {worldbookConflicts.issues.length} 处疑似旧生图规则（{worldbookConflicts.labels.join('、')}）；不会阻止生成，但旧格式可能与世界书优先模式的新 img JSON 要求冲突：</span>
+            <ul className="st-rule-conflict-list">
+              {worldbookConflicts.issues.slice(0, 3).map((issue, index) => <li key={`${issue.kind}:${issue.bookName}:${issue.entryName}:${index}`}>
+                <b>{issue.label}</b> · {issue.bookName} / {issue.entryName}：<code>{issue.excerpt}</code>
+              </li>)}
+            </ul>
+            {worldbookConflicts.issues.length > 3 && <span>另有 {worldbookConflicts.issues.length - 3} 处疑似旧规则，建议先检查已启用的世界书条目。</span>}
+            <div className="st-rule-conflict-actions">
+              <button type="button" className="test-button" onClick={() => setRuleSource('software')}>切换到软件规则</button>
+            </div>
+          </div>
+        </div>}
+      </div>
       <label className="st-field">当前生图接口
         <select value={providerId} onChange={(event) => setProviderId(event.target.value)}>
           <option value="">未选择</option>
@@ -1220,40 +1311,72 @@ function ImageSettingsPanel({ settings, providers, workflows, state, onUpdateSet
         </div>}
       </div>
       <p className="field-hint" style={{ margin: 0 }}>角色外观由「角色外观档案」统一管理：世界书条目 →「角色外观 · 通用标签」与「设置 → 用户身份 → 用户外观标签」只用于首次生成档案种子（旧版 Moss 仅在通用标签为空时回退读取）；之后每轮 AI 会在回复末尾的 &lt;appearance&gt; 数据块里更新当前在场角色的眼睛/脸型/头发/体型/衣服/配饰/特征，配图按档案约束生成。旧的固定外观前缀不再自动拼进提示词。</p>
-      <details className="st-workflow-advanced" data-settings-anchor="ai-image-rule" open>
-        <summary className="st-advanced-summary" title="展开/收起全局 AI 出图规则">
-          <span className="st-advanced-head"><SlidersHorizontal size={15} aria-hidden="true" /><b>AI 出图规则（全局）</b></span>
+      <details
+        className={`st-workflow-advanced ${ruleSourceIsWorldbook ? 'st-rule-inactive' : ''}`}
+        data-settings-anchor="ai-image-rule"
+        key={ruleSource}
+        open={!ruleSourceIsWorldbook}
+      >
+        <summary className="st-advanced-summary" title={ruleSourceIsWorldbook ? '当前为世界书优先，旧 AI 出图规则不生效；切换到软件规则后可编辑' : '展开/收起全局 AI 出图规则'}>
+          <span className="st-advanced-head">
+            <SlidersHorizontal size={15} aria-hidden="true" />
+            <b>AI 出图规则（全局）</b>
+            {ruleSourceIsWorldbook && <span className="st-rule-off-badge">当前不生效</span>}
+          </span>
           <span className="st-advanced-values">标签数 {ruleDraft.minWords}~{ruleDraft.maxWords} · {ruleDraft.forbidStacking ? '禁止堆叠' : '不强制堆叠'} · {ruleDraft.styleConsistency ? '沿用前文风格' : '不强制沿用风格'}</span>
           <ChevronUp size={15} className="st-details-chevron" aria-hidden="true" />
         </summary>
         <div className="st-advanced-body">
-          <p className="st-panel-desc" style={{ margin: 0 }}>只影响聊天配图和自动补图时 AI 生成的 img 提示词（英文逗号标签风格）；图片工作室手动提示词与 AI 改写不受影响。修改后仍需点击下方「保存设置」。</p>
+          {ruleSourceIsWorldbook && <div className="st-rule-mode-note off">
+            当前生效：世界书优先（旧 AI 出图规则不生效）。下方选项已灰显且不会发送给模型；如需使用这些旧规则，请先在上方切换到「软件规则」。
+          </div>}
+          {!ruleSourceIsWorldbook && <div className="st-rule-mode-note on">
+            当前生效：软件规则（使用下方 AI 出图规则与剧情阶段规则）。
+          </div>}
+          <p className="st-panel-desc" style={{ margin: 0 }}>只在当前生效为「软件规则」时影响聊天配图和自动补图时 AI 生成的 img 提示词（英文逗号标签风格）；图片工作室手动提示词与 AI 改写不受影响。修改后仍需点击下方「保存设置」。</p>
           <div className="st-row2">
             <label className="st-field">最小标签数（5~200）
-              <input type="number" min="5" max="200" step="1" value={ruleMinWords} onChange={(event) => setRuleMinWords(event.target.value)} />
+              <input type="number" min="5" max="200" step="1" value={ruleMinWords} disabled={ruleSourceIsWorldbook} onChange={(event) => setRuleMinWords(event.target.value)} />
             </label>
             <label className="st-field">最大标签数（5~200）
-              <input type="number" min="5" max="200" step="1" value={ruleMaxWords} onChange={(event) => setRuleMaxWords(event.target.value)} />
+              <input type="number" min="5" max="200" step="1" value={ruleMaxWords} disabled={ruleSourceIsWorldbook} onChange={(event) => setRuleMaxWords(event.target.value)} />
             </label>
           </div>
           {ruleSwapHint && <span className="field-hint" style={{ color: 'var(--t-danger, #b94a48)' }}>最小标签数大于最大标签数；保存时会自动交换为 {ruleDraft.minWords}~{ruleDraft.maxWords}。</span>}
           <div className="st-rule-checks">
-            <label className="st-check"><input type="checkbox" checked={ruleForbidStacking} onChange={(event) => setRuleForbidStacking(event.target.checked)} />禁止 img 堆叠</label>
-            <label className="st-check"><input type="checkbox" checked={ruleStyleConsistency} onChange={(event) => setRuleStyleConsistency(event.target.checked)} />沿用前文风格</label>
-            <label className="st-check"><input type="checkbox" checked={ruleForbidFixedAppearance} onChange={(event) => setRuleForbidFixedAppearance(event.target.checked)} />不重复固定外貌</label>
-            <label className="st-check"><input type="checkbox" checked={ruleAllowOptionalFields} onChange={(event) => setRuleAllowOptionalFields(event.target.checked)} />允许可选字段</label>
+            <label className="st-check"><input type="checkbox" checked={ruleForbidStacking} disabled={ruleSourceIsWorldbook} onChange={(event) => setRuleForbidStacking(event.target.checked)} />禁止 img 堆叠</label>
+            <label className="st-check"><input type="checkbox" checked={ruleStyleConsistency} disabled={ruleSourceIsWorldbook} onChange={(event) => setRuleStyleConsistency(event.target.checked)} />沿用前文风格</label>
+            <label className="st-check"><input type="checkbox" checked={ruleForbidFixedAppearance} disabled={ruleSourceIsWorldbook} onChange={(event) => setRuleForbidFixedAppearance(event.target.checked)} />不重复固定外貌</label>
+            <label className="st-check"><input type="checkbox" checked={ruleAllowOptionalFields} disabled={ruleSourceIsWorldbook} onChange={(event) => setRuleAllowOptionalFields(event.target.checked)} />允许可选字段</label>
           </div>
           <label className="st-field">补充规则（最多 600 字）
-            <textarea rows={3} maxLength={600} value={ruleCustomInstruction} onChange={(event) => setRuleCustomInstruction(event.target.value)} placeholder="例如：所有图优先使用自然光；不要出现文字水印……" />
-            <small>{ruleCustomInstruction.length}/600；会追加到聊天配图/补图规则末尾，不得违反上面的格式、数量和角色规则。</small>
+            <textarea rows={3} maxLength={600} value={ruleCustomInstruction} disabled={ruleSourceIsWorldbook} onChange={(event) => setRuleCustomInstruction(event.target.value)} placeholder="例如：所有图优先使用自然光；不要出现文字水印……" />
+            <small>{ruleCustomInstruction.length}/600；只在软件规则生效时追加到聊天配图/补图规则末尾，不得违反上面的格式、数量和角色规则。</small>
           </label>
           <div className="st-actions" style={{ justifyContent: 'flex-start' }}>
-            <button type="button" className="test-button" onClick={() => setRulePreviewOpen(true)}>预览当前规则文本</button>
-            <button type="button" className="test-button" onClick={resetImageRuleDefaults}>恢复默认</button>
+            <button type="button" className="test-button" disabled={ruleSourceIsWorldbook} onClick={resetImageRuleDefaults}>恢复默认</button>
           </div>
-          {rulePreviewOpen && <pre className="st-rule-preview">{rulePreviewText}</pre>}
         </div>
       </details>
+      <div className="st-rule-preview-panel" data-settings-anchor="image-rule-preview">
+        <div className="st-rule-preview-head">
+          <span className="st-field-label">配图规则预览</span>
+          <span className="st-rule-preview-mode">当前模式：{ruleSourceLabel}{ruleSourceSaved ? '' : '（已切换，保存后生效）'}</span>
+        </div>
+        <span className="field-hint">{ruleSourceIsWorldbook
+          ? '按「世界书优先」分支生成实际发送的规则：只包含新 img JSON 格式、数量、位置、characters、可用角色与角色外观档案约束；不包含旧 AI 出图规则、剧情阶段规则或旧固定外形前缀。'
+          : '按「软件规则」分支生成实际发送的规则：包含下方 AI 出图规则（标签数/堆叠/风格/可选字段/补充规则）与剧情阶段规则，与聊天配图、自动补图一致。'}</span>
+        <div className="st-actions" style={{ justifyContent: 'flex-start' }}>
+          <button type="button" className="test-button" onClick={() => setRulePreviewOpen(true)}>预览当前规则文本</button>
+          {rulePreviewOpen && <button type="button" className="test-button" onClick={() => setRulePreviewOpen(false)}>收起预览</button>}
+        </div>
+        {rulePreviewOpen && <div className="st-rule-preview-wrap">
+          <div className="st-rule-preview-label">主配图指令（聊天回复时注入）</div>
+          <pre className="st-rule-preview">{rulePreviewText}</pre>
+          <div className="st-rule-preview-label">自动补图指令（模型漏图时补图）</div>
+          <pre className="st-rule-preview st-rule-preview-fill">{rulePreviewFillText}</pre>
+        </div>}
+      </div>
       <div className="st-field">
         <label className="st-check"><input type="checkbox" checked={promptConfirm} onChange={(event) => setPromptConfirm(event.target.checked)} />生图前先确认提示词（默认关闭：AI 输出完直接生图）</label>
         <span className="field-hint">默认关闭：AI 输出后直接开始生图，不弹窗询问。只有手动开启后才会弹出提示词确认框，可修改标题/提示词/尺寸或让 AI 重写。</span>

@@ -2,7 +2,7 @@ import { BUILTIN_PRESETS, DEFAULT_PRESET_ID, normalizePreset } from './library.j
 import { greetingMessage } from './characters.js';
 import { personaAuthorFields } from './sessionModel.js';
 import { stripImageBlocks } from './chatImages.js';
-import { DEFAULT_IMAGE_RULE } from './imageRule.js';
+import { DEFAULT_IMAGE_RULE, IMAGE_RULE_SOURCES, normalizeImageRuleSource } from './imageRule.js';
 import { normalizeAppearanceArchive } from './appearanceArchive.js';
 import { MAX_MEMBER_NOTE_CHARS, normalizeGroupMemberNotes } from './groupChatCore.js';
 
@@ -22,14 +22,11 @@ export const worldbookOptionsOf = (st) => ({
 export const DEFAULT_QUICK_PROMPTS = ['继续推进剧情', '回顾一下前情', '切换到一个新场景', '写一段角色的内心独白', '总结当前章节'];
 
 /**
- * T35 生图指令来源：
+ * T35/T40 生图指令来源（定义已统一迁到 imageRule.js，这里保持原导出兼容）：
  * - 'worldbook'（默认）：世界书优先，软件只给新 img 格式、数量、位置、characters 与外观档案约束；
  * - 'software'：回退旧 T29 全局出图规则 + T33 阶段规则行为（测试/兼容用）。
  */
-export const IMAGE_RULE_SOURCES = Object.freeze(['worldbook', 'software']);
-export function normalizeImageRuleSource(value) {
-  return value === 'software' ? 'software' : 'worldbook';
-}
+export { IMAGE_RULE_SOURCES, normalizeImageRuleSource };
 
 export const defaults = {
   providers: [],

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import {
   buildImageFillInstruction,
   buildImageInstruction,
+  buildImageRulePreview,
   buildWorldbookImageFillInstruction,
   buildWorldbookImageInstruction,
   parseImageBlocks,
@@ -420,6 +421,50 @@ test('T35 边界：空档案/空角色名单不写“世界书没有”的规则
   assert.equal(emptyFill.includes('用户/主角'), false);
   assert.equal(emptyFill.includes('如入画'), false);
   assert.equal(emptyFill.includes('按世界书/角色卡中实际出场的角色名填写'), true);
+});
+
+test('T40 规则预览：按真实 imageRuleSource 分支生成主图/补图指令，worldbook 不预览旧 software 文案', () => {
+  const previewOpts = { appearances: userAppearances, appearanceArchive: userArchive, rule: customRule, storyState: '进行中' };
+
+  const wbPreview = buildImageRulePreview('6', { ...previewOpts, imageRuleSource: 'worldbook' });
+  assert.equal(wbPreview.imageRuleSource, 'worldbook');
+  assert.equal(wbPreview.instruction, buildWorldbookImageInstruction('6', previewOpts));
+  assert.equal(wbPreview.fillInstruction, buildWorldbookImageFillInstruction({
+    missing: 1, expected: 0, actual: 0, styleExamples: [], ...previewOpts,
+  }));
+  for (const token of ['【本轮配图要求（必须遵守）】', '5-12字中文画面标题', '硬性要求：本轮回复正文中必须插入 6 个', '【角色外观档案约束（生图必须遵守）】']) {
+    assert.equal(wbPreview.instruction.includes(token), true, `worldbook 预览主指令应包含 ${token}`);
+  }
+  for (const token of ['5-12字中文画面标题', '只补输出 1 个独立的 ```img 代码块', '【角色外观档案约束（生图必须遵守）】']) {
+    assert.equal(wbPreview.fillInstruction.includes(token), true, `worldbook 预览补图指令应包含 ${token}`);
+  }
+  for (const token of ['CUSTOM_RULE_MARKER_不能出现', '约 12~34 个英文标签', '剧情阶段', '【剧情阶段与用词约束】', '如入画', '"stage"', '<image>', '旧固定外观前缀']) {
+    assert.equal(wbPreview.instruction.includes(token), false, `worldbook 预览主指令不应包含 ${token}`);
+    assert.equal(wbPreview.fillInstruction.includes(token), false, `worldbook 预览补图指令不应包含 ${token}`);
+  }
+
+  const swPreview = buildImageRulePreview('6', { ...previewOpts, imageRuleSource: 'software' });
+  assert.equal(swPreview.imageRuleSource, 'software');
+  assert.equal(swPreview.instruction, buildImageInstruction('6', { ...previewOpts, imageRuleSource: 'software' }));
+  assert.equal(swPreview.fillInstruction, buildImageFillInstruction({
+    missing: 1, expected: 0, actual: 0, styleExamples: [], ...previewOpts, imageRuleSource: 'software',
+  }));
+  for (const token of ['CUSTOM_RULE_MARKER_不能出现', '约 12~34 个英文标签', '剧情阶段', '【剧情阶段与用词约束】', '如入画', '【角色外观档案约束（生图必须遵守）】']) {
+    assert.equal(swPreview.instruction.includes(token), true, `software 预览主指令应包含 ${token}`);
+  }
+  for (const token of ['CUSTOM_RULE_MARKER_不能出现', '约 12~34 个英文标签', '剧情阶段', '如入画', '【角色外观档案约束（生图必须遵守）】']) {
+    assert.equal(swPreview.fillInstruction.includes(token), true, `software 预览补图指令应包含 ${token}`);
+  }
+  assert.equal(swPreview.instruction.includes('5-12字中文画面标题'), false);
+
+  // 设置预览默认/非法来源按 App 默认 worldbook 归一，不落入旧 buildImageInstruction 的 software 默认行为。
+  const defaultPreview = buildImageRulePreview('6', previewOpts);
+  assert.equal(defaultPreview.imageRuleSource, 'worldbook');
+  assert.equal(defaultPreview.instruction, buildWorldbookImageInstruction('6', previewOpts));
+  const invalidPreview = buildImageRulePreview('6', { ...previewOpts, imageRuleSource: 'legacy' });
+  assert.equal(invalidPreview.imageRuleSource, 'worldbook');
+  assert.equal(invalidPreview.instruction.includes('5-12字中文画面标题'), true);
+  assert.equal(invalidPreview.instruction.includes('【剧情阶段与用词约束】'), false);
 });
 
 console.log(`\n${passed} worldbook image tests passed.`);
