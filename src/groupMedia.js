@@ -261,7 +261,8 @@ function appearanceFromTags(tagsText) {
  * 派生单个群成员的展示资料。
  * member.profile 优先；缺省从角色卡、世界书角色条目或外观档案派生。
  */
-export function deriveMemberProfile({ group, member, state } = {}) {
+export function deriveMemberProfile({ group, member, state } = {}, options = {}) {
+  const allowArchiveFallback = options?.allowArchiveFallback !== false;
   const target = resolveMember(group, member);
   const persona = resolvePersona(state, group, target);
   const profile = normalizeGroupProfile(target?.profile);
@@ -289,7 +290,7 @@ export function deriveMemberProfile({ group, member, state } = {}) {
   const tags = profile.tags.length ? profile.tags : roleTags.slice();
 
   const sharedMode = isSharedWorldbookMember(group, target);
-  let appearance = appearanceFromArchive(archive, ownNames, !sharedMode);
+  let appearance = appearanceFromArchive(archive, ownNames, !sharedMode && allowArchiveFallback);
   if (!appearance.length) {
     const tagsText = cleanInline(
       matchedEntry?.appearanceTags
@@ -654,6 +655,354 @@ function resolveCooldownTurns(settings) {
   return Math.min(20, Math.max(0, Math.round(parsed)));
 }
 
+/* ------------------------------------------------------------------ */
+/* 群成员发图策略（每轮许可 + 冷却 + 明确要图 + 兜底）                    */
+/* ------------------------------------------------------------------ */
+
+const EXPLICIT_IMAGE_REQUEST_PATTERNS = [
+  /(?:发|来|给|拍|晒|传|爆)(?:我)?(?:一|两|三|几|1|2|3)?(?:张|个|些)?(?:图|照片|相片|自拍|写真|照)/,
+  /(?:发|来|给|拍|晒|传|爆)(?:一|两|三|几|1|2|3)?(?:张|个|些)?(?:自拍|照片|相片|写真|图|照)/,
+  /爆照/,
+  /(?:发|来|给|拍|晒|传)(?:我)?(?:看看|看一下|瞧瞧)(?:你的)?(?:照片|自拍|相片|写真|图|样子|长相)/,
+  /(?:想|要|让|给我|来)?(?:看看|看一下)你的?(?:照片|自拍|相片|写真|样子|本人|真人|长什么样|长啥样|脸|穿搭|长相)/,
+  /(?:^|[，,。！!？?\s])看看你(?:吗|嘛|呗)?(?:[。！!？?~～\s]|$)/,
+  /(?:想看|想看看|要看|要看看|让我看|给我看|发|来|晒)(?:一下|下)?你的?(?:照片|自拍|相片|写真|真人照|样子|长相)/,
+  /(?:^|[，,。！!？?\s])你的?(?:照片|自拍|相片|写真|真人照)(?:呢|发|来|给我|看看)(?:[。！!？?~～\s]|$)/,
+  /长什么样|长啥样/,
+  /真人照/,
+  /拍一张|拍张/,
+  /\b(?:send|show|share|take)\b.{0,24}\b(?:me\b.{0,12})?(?:a\s+)?(?:photo|pic|picture|selfie)\b/i,
+  /\b(?:can\s+i|may\s+i|let\s+me|i\s+want\s+to|wanna|want\s+to)\s+see\b.{0,20}\b(?:your\s+)?(?:photo|pic|picture|selfie)\b/i,
+  /\b(?:see|show|send|share)\b.{0,20}\byour\s+(?:photo|pic|picture|selfie)\b/i,
+];
+
+const GROUP_IMAGE_SCENE_KEYWORDS = Object.freeze([
+  '拍照', '自拍', '风景', '吃', '饭', '奶茶', '天气', '出门', '图书馆', '教室', '宿舍',
+  '活动', '猫', '狗', '花', '夕阳', '穿搭', '周末',
+]);
+const AUTO_ROLL_BASE_PROBABILITY = 0.35;
+const AUTO_ROLL_SCENE_PROBABILITY = 0.65;
+const COOLDOWN_SKIPPED_STATUSES = new Set(['streaming', 'skipped', 'error', 'pending', 'queued', 'pass']);
+const COOLDOWN_PRIVATE_VISIBILITY = new Set(['private', 'whisper', 'dm', 'direct', 'secret', 'self', 'self-only']);
+const IMAGE_ERROR_STATUSES = new Set(['error', 'failed', 'failure', 'cancelled', 'canceled']);
+const ALL_MENTION_TOKENS = new Set(['all', 'everyone', '全体成员', '全体']);
+
+function contentText(value) {
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) {
+    return value.map((part) => {
+      if (typeof part === 'string') return part;
+      if (isObject(part)) return contentText(part.text ?? part.content ?? '');
+      return '';
+    }).join('');
+  }
+  if (isObject(value)) return contentText(value.text ?? value.content ?? '');
+  return safeText(value);
+}
+
+function triggerText(trigger) {
+  if (typeof trigger === 'string') return trigger;
+  if (Array.isArray(trigger)) return contentText(trigger);
+  if (isObject(trigger)) return contentText(trigger.content ?? trigger.text ?? '');
+  return '';
+}
+
+function isTriggerFromUser(trigger) {
+  if (typeof trigger === 'string' || Array.isArray(trigger)) return true;
+  if (!isObject(trigger)) return false;
+  const role = cleanInline(trigger.senderType ?? trigger.sender_type ?? trigger.role, 20).toLowerCase();
+  const senderId = cleanInline(trigger.senderId ?? trigger.sender_id, 80).toLowerCase();
+  if (role) {
+    if (role !== 'user' && role !== 'human' && role !== 'owner') return false;
+    if (senderId && senderId !== 'user') return false;
+    return true;
+  }
+  if (senderId) return senderId === 'user';
+  return true;
+}
+
+function mentionTokensOf(trigger) {
+  if (!isObject(trigger) || !Array.isArray(trigger.mentions)) return [];
+  return trigger.mentions
+    .map((item) => (isObject(item)
+      ? cleanInline(item.id ?? item.memberId ?? item.name, 80)
+      : cleanInline(item, 80)))
+    .filter(Boolean);
+}
+
+function memberMentionNames(member) {
+  if (!isObject(member)) return [];
+  return uniqueStrings([
+    member.id,
+    member.memberId,
+    member.name,
+    member.personaName,
+    member.characterName,
+    ...(Array.isArray(member.aliases) ? member.aliases : []),
+  ]).map((item) => item.toLowerCase());
+}
+
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function triggerTargetsMember(trigger, text, member) {
+  if (!isObject(member)) return true;
+  const tokens = mentionTokensOf(trigger);
+  const lowerText = text.toLowerCase();
+  const names = memberMentionNames(member);
+  const all = tokens.some((token) => ALL_MENTION_TOKENS.has(token.toLowerCase()))
+    || /@(?:all|everyone)\b/i.test(text)
+    || text.includes('@全体成员')
+    || text.includes('@全体');
+  const tokenHit = tokens.some((token) => names.includes(token.toLowerCase()));
+  const atHit = names.some((name) => {
+    if (!name) return false;
+    if (lowerText.includes(`@${name}`)) return true;
+    if (/^[a-z0-9_-]+$/i.test(name)) {
+      const pattern = new RegExp(`(?<![A-Za-z0-9._%+-])@${escapeRegExp(name)}(?![A-Za-z0-9_-])`, 'i');
+      return pattern.test(text);
+    }
+    return false;
+  });
+  const hasMention = tokens.length > 0 || /@[^\s@]+/.test(text);
+  if (!hasMention) return true;
+  return all || tokenHit || atHit;
+}
+
+const EXPLICIT_IMAGE_SEND_VERB = /(?:发|来|给|拍|晒|传|爆)(?:我)?(?:一|两|三|几|1|2|3)?(?:张|个|些)?(?:图|照片|相片|自拍|写真|照)/;
+
+/**
+ * 判断用户本轮消息是否明确要图/要照片/要自拍。
+ * trigger 可为字符串或消息对象（读 content/text）；trigger 若来自 bot/system 或非 user 发送者一律不算。
+ * 当 trigger.mentions 非空（或内容含 @名字）且传入 member 时，只对目标成员生效。
+ * 普通聊天（“这张照片拍得真好”“自拍杆坏了”“帮我拍一张合照”“图片里是什么”）不会被误判。
+ */
+export function isExplicitImageRequest(trigger, options = {}) {
+  if (!isTriggerFromUser(trigger)) return false;
+  const raw = triggerText(trigger);
+  const text = cleanInline(raw, 2000);
+  if (!text) return false;
+  const member = isObject(options) ? options.member : null;
+  if (member && !triggerTargetsMember(trigger, text, member)) return false;
+  const hasSendVerb = EXPLICIT_IMAGE_SEND_VERB.test(text);
+  if (!hasSendVerb && /(?:图片|图像)里|(?:照片|相片)里|照片中/.test(text)) return false;
+  if (!hasSendVerb && /(?:这是|那是|谁的|哪张|什么|怎么|为什么|是不是).{0,8}(?:照片|相片|写真|自拍|真人照)/.test(text)) return false;
+  if (/(?:不喜欢|讨厌|不拍|别拍|不要|别再|别|不用|不想)(?:再)?(?:发|来|给|拍|晒|传)?(?:我)?(?:一|两|三|几|张|个|些)?(?:自拍|照片|相片|写真|图|照)/.test(text) && !/想看|发给我|给我发/.test(text)) return false;
+  if (/(?:拍|照|发|来|给|晒|传).{0,6}(?:合照|合影|风景照|风景|全家福|证件照)/.test(text) && !/(?:自拍|你的照片|你自己的)/.test(text)) return false;
+  return EXPLICIT_IMAGE_REQUEST_PATTERNS.some((pattern) => pattern.test(text));
+}
+
+/** 校验 imagePolicy 形状是否完整合法（缺字段/空对象不应当作禁止策略或触发随机）。 */
+export function isValidGroupImagePolicy(policy) {
+  if (!isObject(policy)) return false;
+  const mode = cleanInline(policy.mode, 20).toLowerCase();
+  return GROUP_MEMBER_IMAGE_MODES.includes(mode)
+    && typeof policy.allow === 'boolean'
+    && typeof policy.must === 'boolean'
+    && typeof policy.fallback === 'boolean';
+}
+
+function hasSceneKeyword(trigger) {
+  const text = cleanInline(triggerText(trigger), 2000);
+  if (!text) return false;
+  return GROUP_IMAGE_SCENE_KEYWORDS.some((keyword) => text.includes(keyword));
+}
+
+function isValidImagePlaceholder(item) {
+  if (typeof item === 'string') return item.trim().length > 0;
+  if (!isObject(item)) return Boolean(item);
+  const status = cleanInline(item.status ?? item.state, 20).toLowerCase();
+  if (!status) return true;
+  return !IMAGE_ERROR_STATUSES.has(status);
+}
+
+function hasImageAttachment(message) {
+  if (!isObject(message)) return false;
+  if (Array.isArray(message.images)) {
+    // 已有 images 条目时以其状态为准：全部失败/错误占位不算已发图。
+    if (message.images.length > 0) return message.images.some(isValidImagePlaceholder);
+  } else if (message.images !== undefined && message.images !== null && message.images !== '') {
+    return isValidImagePlaceholder(message.images);
+  }
+  const requests = message.meta?.imageRequests;
+  return Array.isArray(requests) && requests.some(Boolean);
+}
+
+function isPublicCooldownMessage(message) {
+  if (!isObject(message)) return false;
+  if (message.private === true || message.hidden === true || message.visible === false) return false;
+  if (message.pass === true || message.deleted === true || message.retracted === true) return false;
+  if (message.privateTo !== undefined && message.privateTo !== null && message.privateTo !== '') return false;
+  const meta = isObject(message.meta) ? message.meta : {};
+  if (meta.private === true || meta.hidden === true || meta.visible === false) return false;
+  if (meta.pass === true || meta.skipped === true || meta.deleted === true || meta.streaming === true) return false;
+  if (meta.retracted === true) return false;
+  if (meta.privateTo !== undefined && meta.privateTo !== null && meta.privateTo !== '') return false;
+  if (meta.privateThreadId || meta.whisperId || meta.directChatId || meta.privateChatId) return false;
+  for (const key of ['visibility', 'scope', 'channel', 'audience']) {
+    if (COOLDOWN_PRIVATE_VISIBILITY.has(cleanInline(message[key] ?? meta[key], 40).toLowerCase())) return false;
+  }
+  const status = cleanInline(message.status ?? meta.status, 20).toLowerCase();
+  if (status && COOLDOWN_SKIPPED_STATUSES.has(status)) return false;
+  return true;
+}
+
+function isBotSenderMessage(message) {
+  const role = cleanInline(message?.senderType ?? message?.sender_type ?? message?.role, 20).toLowerCase();
+  return role === 'bot' || role === 'assistant' || role === 'ai' || role === 'member';
+}
+
+function computeImageCooldown(group, cooldown) {
+  const messages = Array.isArray(group?.messages) ? group.messages : [];
+  let lastImageIndex = -1;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const message = messages[i];
+    if (!isObject(message)) continue;
+    if (!isPublicCooldownMessage(message)) continue;
+    if (hasImageAttachment(message)) {
+      lastImageIndex = i;
+      break;
+    }
+  }
+  if (lastImageIndex < 0) return { cooldownElapsed: true, turnsSince: Infinity };
+  let botMessages = 0;
+  for (let i = lastImageIndex + 1; i < messages.length; i += 1) {
+    const message = messages[i];
+    if (!isObject(message)) continue;
+    if (cleanInline(message.senderType ?? message.role, 20).toLowerCase() === 'system') continue;
+    if (!isPublicCooldownMessage(message)) continue;
+    if (isBotSenderMessage(message)) botMessages += 1;
+  }
+  return { cooldownElapsed: botMessages >= cooldown, turnsSince: botMessages };
+}
+
+/**
+ * 计算某成员本轮的发图策略：
+ * - off：全面禁止；
+ * - asked：仅用户明确要图时允许；
+ * - auto：用户明确要图必发（不受冷却阻止）；否则按冷却与随机概率决定是否主动发图；
+ * - fallback=true 表示模型漏图时 runner 应补 1 条兜底图片请求。
+ * - random：undefined 时使用 Math.random（生产）；数字/函数用于测试；null/非法值按不随机（不主动发图）。
+ */
+export function resolveGroupImagePolicy({ group, member, settings, trigger, random } = {}) {
+  const srcSettings = isObject(settings) ? settings : (isObject(group?.settings) ? group.settings : {});
+  const mode = resolveImageMode(srcSettings);
+  const maxPerTurn = resolveMaxImagesPerTurn(srcSettings);
+  const cooldown = resolveCooldownTurns(srcSettings);
+  const explicit = isExplicitImageRequest(trigger, { member });
+  const cooldownInfo = computeImageCooldown(group, cooldown);
+  const base = {
+    mode,
+    allow: false,
+    must: false,
+    fallback: false,
+    reason: '',
+    cooldownElapsed: cooldownInfo.cooldownElapsed,
+    turnsSince: cooldownInfo.turnsSince,
+    cooldown,
+    maxPerTurn,
+    explicit,
+  };
+  if (mode === 'off') return { ...base, reason: 'off' };
+  if (explicit) {
+    return { ...base, allow: true, must: true, fallback: true, reason: 'explicit' };
+  }
+  if (mode === 'asked') return { ...base, reason: 'asked' };
+  if (!cooldownInfo.cooldownElapsed) return { ...base, reason: 'cooldown' };
+  const probability = hasSceneKeyword(trigger) ? AUTO_ROLL_SCENE_PROBABILITY : AUTO_ROLL_BASE_PROBABILITY;
+  let roll;
+  if (typeof random === 'function') {
+    try { roll = Number(random()); } catch { roll = NaN; }
+  } else if (typeof random === 'number' && Number.isFinite(random)) {
+    roll = random;
+  } else if (random === undefined) {
+    roll = Math.random();
+  } else {
+    // null 或非法值：不随机、不主动发图，保证确定性。
+    roll = 1;
+  }
+  if (!Number.isFinite(roll)) roll = 1;
+  roll = Math.min(1, Math.max(0, roll));
+  if (roll < probability) {
+    return { ...base, allow: true, fallback: true, reason: 'auto-roll', probability };
+  }
+  return { ...base, reason: 'skip', probability };
+}
+
+const FALLBACK_SCENE_RULES = [
+  { test: /自拍|拍照|拍一张|拍张/, tags: ['selfie'], title: '随手一张自拍' },
+  { test: /吃|饭|奶茶|咖啡|甜点|零食/, tags: ['eating', 'cafe'], title: '吃饭随手拍' },
+  { test: /图书馆|看书|自习/, tags: ['library', 'reading'], title: '图书馆随手拍' },
+  { test: /教室|上课|课桌/, tags: ['classroom', 'school'], title: '教室随手拍' },
+  { test: /宿舍|房间|床/, tags: ['dormitory', 'cozy'], title: '宿舍随手拍' },
+  { test: /风景|夕阳|日落|花|猫|狗|天气|出门|周末|活动/, tags: ['outdoors', 'natural light'], title: '出门随手一张' },
+  { test: /穿搭|衣服|新衣/, tags: ['outfit', 'full body'], title: '今日穿搭随手拍' },
+];
+
+function fallbackSceneOf(trigger) {
+  const text = cleanInline(triggerText(trigger), 200);
+  const tags = [];
+  let title = '';
+  if (!text) return { tags, title };
+  for (const rule of FALLBACK_SCENE_RULES) {
+    if (!rule.test.test(text)) continue;
+    if (!title) title = rule.title;
+    tags.push(...rule.tags);
+  }
+  return { tags: uniqueStrings(tags), title };
+}
+
+/**
+ * 模型漏图时的兜底图片请求：只依据当前成员自己的资料/外观档案生成英文逗号标签。
+ * - 严格只取当前成员自己的 archive 条目，不在非共享模式回退到其他人的档案；
+ * - 画风复用头像的 detectAvatarStyle（写实/二次元按资料推断，无资料时写实）；
+ * - 不读取其他成员私密资料或任何 API Key，不修改入参。
+ * 返回 { title, characters:[成员群名片], prompt, fallback:true, reason:'fallback' }。
+ */
+export function buildFallbackGroupImageRequest({ group, member, state, trigger } = {}) {
+  const target = resolveMember(group, member);
+  const profile = deriveMemberProfile(
+    { group, member: target, state },
+    { allowArchiveFallback: false },
+  );
+  const name = cleanInline(target?.name ?? profile?.name, 80) || '成员';
+  const style = detectAvatarStyle({
+    styleHint: '',
+    profile,
+    extraText: target ? safeText(target.appearanceTags || target.appearanceMoss || '') : '',
+  });
+  const styleParts = String(style || '')
+    .split(',')
+    .map((part) => cleanInline(part, 80))
+    .filter(Boolean);
+  const appearanceValues = memberAppearanceValues(profile);
+  const scene = fallbackSceneOf(trigger);
+  const title = scene.title || '随手一张日常照';
+  const parts = [
+    ...styleParts,
+    scene.tags.includes('selfie') ? 'selfie' : 'portrait',
+    ...scene.tags.filter((tag) => tag !== 'selfie'),
+    'upper body',
+    'looking at viewer',
+    'natural light',
+    'casual',
+    ...appearanceValues,
+    'clean simple background',
+    'soft lighting',
+    'no text',
+    'no watermark',
+    'no logo',
+  ];
+  return {
+    title,
+    characters: [name],
+    prompt: uniqueStrings(parts).join(', '),
+    fallback: true,
+    reason: 'fallback',
+  };
+}
+
 function usableImageCharacters({ appearanceArchive, appearances, members, memberName }) {
   const names = [];
   if (memberName) names.push(memberName);
@@ -683,12 +1032,17 @@ function usableImageCharacters({ appearanceArchive, appearances, members, member
  * memberImageMode='off' 时返回空串。
  */
 export function buildGroupImageInstruction({
-  memberName, settings, appearanceArchive, appearances, members,
+  memberName, settings, appearanceArchive, appearances, members, policy,
 } = {}) {
-  const mode = resolveImageMode(settings);
+  const policyModeRaw = isObject(policy) ? cleanInline(policy.mode, 20).toLowerCase() : '';
+  const mode = GROUP_MEMBER_IMAGE_MODES.includes(policyModeRaw) ? policyModeRaw : resolveImageMode(settings);
   if (mode === 'off') return '';
+  const policyValid = isValidGroupImagePolicy(policy);
   const name = cleanInline(memberName, 80) || '成员';
-  const maxPerTurn = resolveMaxImagesPerTurn(settings);
+  const policyMax = policyValid ? finiteNumber(policy.maxPerTurn) : null;
+  const maxPerTurn = policyMax === null
+    ? resolveMaxImagesPerTurn(settings)
+    : Math.min(4, Math.max(1, Math.round(policyMax)));
   const cooldown = resolveCooldownTurns(settings);
   const usableNames = usableImageCharacters({ appearanceArchive, appearances, members, memberName: name });
   let constraint = '';
@@ -699,12 +1053,30 @@ export function buildGroupImageInstruction({
   } catch {
     constraint = '';
   }
-  const timingRule = mode === 'asked'
-    ? '- 发图时机：只有用户在这轮明确要求你发图、要照片/自拍/表情包时才可以发图；用户没有明确要求时不要发图。'
-    : `- 发图时机：可以主动发图，但要控制频率，不要每轮都发；只有出现值得配图的画面、场景或互动时才发${cooldown > 0 ? `，连续发图尽量间隔约 ${cooldown} 轮以上` : ''}。`;
+  let timingRule;
+  if (policyValid) {
+    if (policy.allow === true) {
+      timingRule = policy.must === true
+        ? '- 发图时机：用户这轮明确要图，本轮必须发图；正文保持 1–3 句短口语，并在正文之后另起一行输出完整 ```img 代码块。'
+        : `- 发图时机：本轮已获准主动发图（最多 ${maxPerTurn} 张），请输出完整 \`\`\`img 代码块；漏写时系统会按你的外观补 1 张兜底图。`;
+    } else if (policy.reason === 'cooldown') {
+      timingRule = '- 发图时机：本轮还在发图冷却中，不发图；不要输出 ```img 代码块。';
+    } else if (mode === 'asked') {
+      timingRule = '- 发图时机：本轮用户没有明确要图，不发图；不要输出 ```img 代码块。';
+    } else {
+      timingRule = '- 发图时机：本轮不发图；不要输出 ```img 代码块。';
+    }
+  } else {
+    timingRule = mode === 'asked'
+      ? '- 发图时机：只有用户在这轮明确要求你发图、要照片/自拍/表情包时才可以发图；用户没有明确要求时不要发图。'
+      : `- 发图时机：可以主动发图，但要控制频率，不要每轮都发；只有出现值得配图的画面、场景或互动时才发${cooldown > 0 ? `，连续发图尽量间隔约 ${cooldown} 轮以上` : ''}。`;
+  }
+  const introRule = policyValid && policy.allow !== true
+    ? `- 你是群成员「${name}」。本轮不发图，正常短口语聊天即可。`
+    : `- 你是群成员「${name}」。只在合适、有画面感的时候发图，不要为了发图打断正常聊天。`;
   const lines = [
     '【群聊发图规则（仅你可见；以下是输出格式说明，不是角色台词）】',
-    `- 你是群成员「${name}」。只在合适、有画面感的时候发图，不要为了发图打断正常聊天。`,
+    introRule,
     '- 需要发图时，在对应的剧情段落后面单独放一个 ```img 代码块，块内只有一行 JSON：',
     '```img',
     '{"title":"5-12字中文画面标题","characters":["角色名"],"prompt":"英文逗号标签"}',
@@ -720,6 +1092,16 @@ export function buildGroupImageInstruction({
     ? `- 可用角色（characters 只能使用这些名字或角色别名）：${usableNames.join('、')}。`
     : '- characters 使用本群成员群名片或画面中实际出场的角色名。');
   lines.push(timingRule);
+  if (policyValid) {
+    if (policy.allow === true && policy.must === true) {
+      lines.push('- 本轮许可：用户这轮明确要图——正文保持 1–3 句短口语，并在正文之后另起一行输出 1 个完整 ```img 代码块；代码块不算正文，不要只口头答应，也不要只回 PASS。');
+    } else if (policy.allow === true) {
+      lines.push(`- 本轮许可：本轮已获准主动发图（最多 ${maxPerTurn} 张）——正文保持 1–3 句短口语；请另起一行输出完整 \`\`\`img 代码块，漏写时系统会按你的外观补 1 张兜底图。`);
+    } else {
+      lines.push('- 本轮限制：本轮不要输出 ```img 代码块，只发 1–3 句短口语正文。');
+    }
+    lines.push('- 发图时正文仍保持 1–3 句短口语；代码块不算正文；在正文之后另起一行输出。');
+  }
   lines.push('- 正文里不要提到“提示词”“生成”“标签”“代码块”等机制，也不要提及本规则。');
   return lines.join('\n');
 }

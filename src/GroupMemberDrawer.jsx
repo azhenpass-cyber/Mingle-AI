@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AtSign, CircleAlert, Image as ImageIcon, ImageOff, Images, Lock, LoaderCircle, MessageCircle, Pencil,
-  Save, Send, Sparkles, Square, Trash2, X,
+  AtSign, BatteryFull, Bell, CalendarDays, ChevronLeft, ChevronRight, ChevronUp, CircleAlert,
+  IdCard, Image as ImageIcon, ImageOff, Images, Lock, LoaderCircle, MessageCircle, Pencil,
+  Save, Send, Settings, Signal, Sparkles, Square, StickyNote, Trash2, Wifi, X,
 } from 'lucide-react';
 import { Markdown } from './markdown.jsx';
 import { confirmDialog } from './confirm.js';
@@ -10,26 +11,122 @@ import { imageSrc } from './imageModel.js';
 import { timeLabel } from './appCore.js';
 import { collectMemberImages, collectMemberMoments, deriveMemberProfile } from './groupMedia.js';
 import { countMemberUnread, findDirectThread, findWhisperThreadsForMember } from './groupPrivate.js';
+import { GROUP_CHAT_PRESET } from './groupPreset.js';
 import './groupMemberDrawer.css';
 
 /**
- * 群成员「小手机」右侧抽屉。
+ * 群成员「小手机」——真实手机外壳交互。
  *
  * 结构：
- * - 头部：封面（profile.coverImageId / 成员色渐变）、大头像（点击放大预览，生成中显示 spinner）、
- *   群名片、角色卡名、身份标签、个性签名；
- * - 页签：资料 / 相册 / 动态 / 私聊 / 密语（密语仅当 settings.whisperEnabled !== false）；
+ * - 全屏覆盖层 + 手机壳（深色圆角边框、状态栏、灵动岛、底部 Home 指示条）+ 右上角关闭按钮；
+ * - 锁屏页：大时钟/日期/星期、成员头像/名字/签名、未读通知摘要；支持上滑（>60px）、点击、
+ *   Enter/Space 解锁；打开时显示锁屏，解锁后按 initialTab 进入对应 app 或主屏；
+ * - 主屏：成员小组件 + App 网格（私聊/相册/动态/密语/资料/便签/日历/设置）+ 底部 Dock；
+ * - App 页：顶部返回主屏/标题/锁屏按钮，内容区滚动，复用原有资料/相册/动态/私聊/密语渲染；
  * - 资料：外观、简介、标签、发言数/加入时间、模型（只显示接口名与模型名，不显示任何密钥）；
  *   私聊、@TA、生成/重新生成头像、编辑资料（签名/简介/标签，保存交回 onSaveProfile）；
  * - 相册：collectMemberImages 网格；动态：collectMemberMoments 时间线；
  * - 私聊：direct 线程消息、发送/停止/清空/公开到群里、仅你与 TA 可见提示；
- * - 密语：findWhisperThreadsForMember 线程列表与消息，可查看/公开到群里。
+ * - 密语：findWhisperThreadsForMember 线程列表与消息，可查看/公开到群里；
+ * - 便签：成员摘要 + 本机 localStorage 备注（按群/成员隔离，容错读写）；
+ * - 日历：真实当月日历网格，今天高亮，可切上/下月；
+ * - 设置：群聊专用预设信息卡（GROUP_CHAT_PRESET，只读展示）+ 成员/手机信息。
  *
- * 所有本地状态（activeTab / 编辑态 / 输入框 / 预览图）都由本组件管理；
- * 数据修改通过 props 回调交回 GroupChat / App，不直接读写持久化存储，也不访问接口密钥。
+ * 所有本地状态（当前 app / 锁屏 / 编辑态 / 输入框 / 预览图 / 便签 / 日历月份）都由本组件管理；
+ * 数据修改通过 props 回调交回 GroupChat / App，不访问接口密钥。
  */
 
 const PROFILE_TAG_SPLIT = /[，,、;；\n]/;
+const LOCK_SWIPE_THRESHOLD = 60;
+const NOTE_MAX_CHARS = 2000;
+const NOTE_STORAGE_PREFIX = 'mingle:group-member-note:v1';
+const WEEKDAYS = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+const CAL_WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
+
+const PHONE_APPS = [
+  { id: 'private', label: '私聊', icon: MessageCircle, hint: '和 TA 私聊' },
+  { id: 'album', label: '相册', icon: Images, hint: 'TA 发过的图片' },
+  { id: 'moments', label: '动态', icon: ImageIcon, hint: 'TA 的朋友圈' },
+  { id: 'whisper', label: '密语', icon: Lock, hint: 'AI 成员之间的悄悄话' },
+  { id: 'profile', label: '资料', icon: IdCard, hint: '外观、简介、标签与头像' },
+  { id: 'notes', label: '便签', icon: StickyNote, hint: '成员摘要与我的备注' },
+  { id: 'calendar', label: '日历', icon: CalendarDays, hint: '当月日历' },
+  { id: 'settings', label: '设置', icon: Settings, hint: '群聊专用预设与手机信息' },
+];
+const PHONE_APP_IDS = new Set(PHONE_APPS.map((app) => app.id));
+const DOCK_APP_IDS = ['private', 'album', 'moments', 'profile'];
+
+function pad2(value) {
+  return String(value).padStart(2, '0');
+}
+
+function formatClock(date) {
+  return `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+}
+
+function formatLockDate(date) {
+  return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日 ${WEEKDAYS[date.getDay()] || ''}`.trim();
+}
+
+/** 打开小手机时：非 profile 的 app 直接进入，否则回主屏；关闭的 app 回退主屏。 */
+function resolveInitialApp(initialTab, { whisperEnabled = true, privateEnabled = true, momentsEnabled = true } = {}) {
+  const wanted = String(initialTab || '').trim();
+  if (!wanted || wanted === 'profile' || wanted === 'home') return 'home';
+  if (!PHONE_APP_IDS.has(wanted)) return 'home';
+  if (wanted === 'whisper' && !whisperEnabled) return 'home';
+  if (wanted === 'private' && !privateEnabled) return 'home';
+  if (wanted === 'moments' && !momentsEnabled) return 'home';
+  return wanted;
+}
+
+function buildMonthCells(year, month) {
+  const firstWeekday = new Date(year, month, 1).getDay();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const cells = [];
+  for (let i = 0; i < firstWeekday; i += 1) {
+    cells.push({ empty: true, key: `empty-start-${i}` });
+  }
+  for (let day = 1; day <= daysInMonth; day += 1) {
+    cells.push({
+      empty: false,
+      key: `${year}-${month}-${day}`,
+      day,
+      dateKey: `${year}-${month}-${day}`,
+    });
+  }
+  let trailing = 0;
+  while (cells.length % 7 !== 0) {
+    cells.push({ empty: true, key: `empty-end-${trailing}` });
+    trailing += 1;
+  }
+  return cells;
+}
+
+function noteStorageKey(groupId, memberId) {
+  return `${NOTE_STORAGE_PREFIX}:${encodeURIComponent(String(groupId || ''))}:${encodeURIComponent(String(memberId || ''))}`;
+}
+
+function loadMemberNote(key) {
+  try {
+    if (!key || typeof window === 'undefined' || !window.localStorage) return '';
+    const raw = window.localStorage.getItem(key);
+    if (typeof raw !== 'string') return '';
+    return raw.slice(0, NOTE_MAX_CHARS);
+  } catch {
+    return '';
+  }
+}
+
+function saveMemberNote(key, value) {
+  try {
+    if (!key || typeof window === 'undefined' || !window.localStorage) return;
+    const clean = String(value || '').slice(0, NOTE_MAX_CHARS);
+    if (clean) window.localStorage.setItem(key, clean);
+    else window.localStorage.removeItem(key);
+  } catch {
+    // localStorage 不可用时只保留当前会话内的编辑，不影响其它功能。
+  }
+}
 
 /** 私聊/密语消息是否已公开到群里（与 groupPrivate.publishPrivateToGroup 的标记一致）。 */
 function isMessagePublished(message) {
@@ -133,11 +230,22 @@ export default function GroupMemberDrawer({
   const whisperEnabled = groupSettings.whisperEnabled !== false;
   const privateEnabled = groupSettings.privateChatEnabled !== false;
   const momentsEnabled = groupSettings.momentsEnabled !== false;
-  const [activeTab, setActiveTab] = useState(() => {
-    const wanted = initialTab || 'profile';
-    if (wanted === 'whisper' && !whisperEnabled) return 'profile';
-    return wanted;
+  // 当前打开的 app（'home' 表示主屏）；锁屏由 locked 单独控制。
+  const [activeTab, setActiveTab] = useState(() => resolveInitialApp(initialTab, {
+    whisperEnabled,
+    privateEnabled,
+    momentsEnabled,
+  }));
+  const [locked, setLocked] = useState(true);
+  const [now, setNow] = useState(() => new Date());
+  const [lockPull, setLockPull] = useState(0);
+  const [lockDragging, setLockDragging] = useState(false);
+  const [calendarCursor, setCalendarCursor] = useState(() => {
+    const today = new Date();
+    return { year: today.getFullYear(), month: today.getMonth() };
   });
+  const [noteKey, setNoteKey] = useState('');
+  const [noteText, setNoteText] = useState('');
   const [editing, setEditing] = useState(false);
   const [draftSignature, setDraftSignature] = useState('');
   const [draftBio, setDraftBio] = useState('');
@@ -154,6 +262,10 @@ export default function GroupMemberDrawer({
   const whisperListRef = useRef(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const lockDragRef = useRef({ active: false, startY: 0, moved: false, pointerId: null });
+  const lockSuppressClickRef = useRef(false);
+  const noteGroupId = String(group?.id || '').trim();
+  const noteMemberId = String(member?.id || '').trim();
 
   useModalA11y({
     onClose: () => onCloseRef.current?.(),
@@ -282,34 +394,105 @@ export default function GroupMemberDrawer({
   const directUnread = Number(directThread?.unread) || 0;
   const whisperUnread = whisperThreads.reduce((sum, item) => sum + (Number(item?.unread) || 0), 0);
 
-  const tabs = useMemo(() => {
-    const list = [
-      { id: 'profile', label: '资料' },
-      { id: 'album', label: '相册', count: album.length },
-      { id: 'moments', label: '动态', count: moments.length },
-      { id: 'private', label: '私聊', badge: directUnread },
-    ];
-    if (whisperEnabled) {
-      list.push({ id: 'whisper', label: '密语', badge: whisperUnread, count: whisperThreads.length });
+  const clockText = formatClock(now);
+  const lockDateText = formatLockDate(now);
+  const todayKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`;
+  const calendarCells = useMemo(
+    () => buildMonthCells(calendarCursor.year, calendarCursor.month),
+    [calendarCursor.year, calendarCursor.month],
+  );
+
+  const wallpaperStyle = coverSrc
+    ? {
+      backgroundImage: `linear-gradient(180deg, rgba(20,16,12,.34), rgba(20,16,12,.16) 36%, rgba(20,16,12,.62)), url("${coverSrc}")`,
     }
-    return list;
-  }, [album.length, moments.length, directUnread, whisperEnabled, whisperUnread, whisperThreads.length]);
+    : {
+      backgroundImage: `linear-gradient(160deg, color-mix(in srgb, ${accent} 78%, #14120f) 0%, ${accent} 44%, color-mix(in srgb, ${accent} 42%, #14120f) 100%)`,
+    };
+
+  const notifications = [];
+  if (directUnread > 0) notifications.push({ key: 'private', icon: MessageCircle, text: `${directUnread} 条私聊未读` });
+  if (whisperUnread > 0) notifications.push({ key: 'whisper', icon: Lock, text: `${whisperUnread} 条密语未读` });
+  if (moments.length > 0) notifications.push({ key: 'moments', icon: ImageIcon, text: `${moments.length} 条动态` });
+  if (album.length > 0) notifications.push({ key: 'album', icon: Images, text: `${album.length} 张照片` });
+
+  const widgetChips = [];
+  if (directUnread > 0) widgetChips.push({ key: 'direct', text: `${directUnread} 条私聊未读` });
+  if (whisperUnread > 0) widgetChips.push({ key: 'whisper', text: `${whisperUnread} 条密语未读` });
+  if (moments.length > 0) widgetChips.push({ key: 'moments', text: `${moments.length} 条动态` });
+  if (album.length > 0) widgetChips.push({ key: 'album', text: `${album.length} 张照片` });
+
+  const statusLine = directUnread > 0
+    ? `有 ${directUnread} 条私聊在等你回复`
+    : whisperUnread > 0
+      ? `有 ${whisperUnread} 条悄悄话还没看过`
+      : (signature || '在线，随时可以聊两句');
+
+  const appBadges = {};
+  if (directUnread > 0) appBadges.private = { text: directUnread > 99 ? '99+' : String(directUnread), unread: true };
+  if (whisperUnread > 0) appBadges.whisper = { text: whisperUnread > 99 ? '99+' : String(whisperUnread), unread: true };
+  if (album.length > 0) appBadges.album = { text: album.length > 99 ? '99+' : String(album.length), unread: false };
+  if (moments.length > 0) appBadges.moments = { text: moments.length > 99 ? '99+' : String(moments.length), unread: false };
+
+  const visibleApps = PHONE_APPS
+    .filter((app) => (app.id === 'whisper' ? whisperEnabled : true))
+    .map((app) => ({
+      ...app,
+      disabled: (app.id === 'private' && privateEnabled === false)
+        || (app.id === 'moments' && momentsEnabled === false),
+    }));
+  const dockApps = PHONE_APPS
+    .filter((app) => DOCK_APP_IDS.includes(app.id))
+    .filter((app) => !(app.id === 'private' && privateEnabled === false))
+    .filter((app) => !(app.id === 'moments' && momentsEnabled === false));
+
+  /* ---------- 时钟 / 便签 / 锁屏键盘 ---------- */
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 30000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    const nextKey = noteStorageKey(noteGroupId, noteMemberId);
+    setNoteKey(nextKey);
+    setNoteText(loadMemberNote(nextKey));
+  }, [noteGroupId, noteMemberId]);
+
+  useEffect(() => {
+    if (!noteKey) return;
+    saveMemberNote(noteKey, noteText);
+  }, [noteKey, noteText]);
+
+  useEffect(() => {
+    if (!locked) return undefined;
+    const handleLockKey = (event) => {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && active.closest('button, a, input, textarea, select')) return;
+      event.preventDefault();
+      unlockPhone();
+    };
+    window.addEventListener('keydown', handleLockKey);
+    return () => window.removeEventListener('keydown', handleLockKey);
+  }, [locked]);
 
   /* ---------- 已读 / 滚动 ---------- */
 
   useEffect(() => {
-    if (activeTab !== 'private') return;
+    if (locked || activeTab !== 'private') return;
     if (directThread?.id && directThread.unread > 0 && typeof onMarkPrivateRead === 'function') {
       onMarkPrivateRead(directThread.id);
     }
-  }, [activeTab, directThread?.id, directThread?.unread, onMarkPrivateRead]);
+  }, [locked, activeTab, directThread?.id, directThread?.unread, onMarkPrivateRead]);
 
   useEffect(() => {
-    if (activeTab !== 'whisper') return;
+    if (locked || activeTab !== 'whisper') return;
     if (activeWhisper?.id && activeWhisper.unread > 0 && typeof onMarkPrivateRead === 'function') {
       onMarkPrivateRead(activeWhisper.id);
     }
-  }, [activeTab, activeWhisper?.id, activeWhisper?.unread, onMarkPrivateRead]);
+  }, [locked, activeTab, activeWhisper?.id, activeWhisper?.unread, onMarkPrivateRead]);
 
   const directMessageCount = directThread?.messages?.length || 0;
   const whisperMessageCount = activeWhisper?.messages?.length || 0;
@@ -332,6 +515,139 @@ export default function GroupMemberDrawer({
   }, [safeMember]);
 
   if (!safeGroup || !safeMember) return null;
+
+  /* ---------- 手机锁屏 / 主屏 / 日历 ---------- */
+
+  function unlockPhone() {
+    lockDragRef.current = { active: false, startY: 0, moved: false, pointerId: null };
+    lockSuppressClickRef.current = false;
+    setLockPull(0);
+    setLockDragging(false);
+    setLocked(false);
+  }
+
+  function lockPhone() {
+    setEditing(false);
+    setLockPull(0);
+    setLockDragging(false);
+    setLocked(true);
+  }
+
+  function handleLockPointerDown(event) {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    lockDragRef.current = {
+      active: true,
+      startY: event.clientY,
+      moved: false,
+      pointerId: event.pointerId,
+    };
+    try {
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+    } catch {
+      // 某些环境不支持 pointer capture，退化为普通上滑。
+    }
+  }
+
+  function handleLockPointerMove(event) {
+    const drag = lockDragRef.current;
+    if (!drag.active) return;
+    const dy = event.clientY - drag.startY;
+    if (Math.abs(dy) > 6) drag.moved = true;
+    if (dy < 0) {
+      setLockDragging(true);
+      setLockPull(Math.min(160, -dy));
+    } else {
+      setLockPull(0);
+    }
+  }
+
+  function handleLockPointerUp(event) {
+    const drag = lockDragRef.current;
+    if (!drag.active) return;
+    const upDistance = drag.startY - event.clientY;
+    lockDragRef.current = { active: false, startY: 0, moved: false, pointerId: null };
+    try {
+      event.currentTarget.releasePointerCapture?.(event.pointerId);
+    } catch {
+      // 忽略不支持 capture 的环境。
+    }
+    setLockDragging(false);
+    setLockPull(0);
+    if (upDistance >= LOCK_SWIPE_THRESHOLD) {
+      unlockPhone();
+      return;
+    }
+    if (drag.moved) {
+      // 拖动距离不够时，松手后的 click 不应误触解锁（触屏 click 可能延迟）。
+      lockSuppressClickRef.current = true;
+      window.setTimeout(() => { lockSuppressClickRef.current = false; }, 400);
+    }
+  }
+
+  function handleLockPointerCancel() {
+    lockDragRef.current = { active: false, startY: 0, moved: false, pointerId: null };
+    setLockDragging(false);
+    setLockPull(0);
+  }
+
+  function handleLockClick() {
+    if (lockSuppressClickRef.current) {
+      lockSuppressClickRef.current = false;
+      return;
+    }
+    unlockPhone();
+  }
+
+  function handleUnlockButtonClick(event) {
+    event.stopPropagation();
+    if (lockSuppressClickRef.current) {
+      lockSuppressClickRef.current = false;
+      return;
+    }
+    unlockPhone();
+  }
+
+  function handleUnlockKeyDown(event) {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    event.stopPropagation();
+    unlockPhone();
+  }
+
+  function handleHomeBar() {
+    if (locked) {
+      unlockPhone();
+      return;
+    }
+    setActiveTab('home');
+  }
+
+  function openApp(appId) {
+    const meta = PHONE_APPS.find((app) => app.id === appId);
+    if (!meta) return;
+    if (appId === 'whisper' && !whisperEnabled) return;
+    if (appId === 'private' && privateEnabled === false) {
+      notify('群主已关闭私聊。', 'info');
+      return;
+    }
+    if (appId === 'moments' && momentsEnabled === false) {
+      notify('成员动态已关闭。', 'info');
+      return;
+    }
+    setActiveTab(appId);
+  }
+
+  function shiftCalendar(delta) {
+    setCalendarCursor((prev) => {
+      const next = new Date(prev.year, prev.month + delta, 1);
+      return { year: next.getFullYear(), month: next.getMonth() };
+    });
+  }
+
+  function goToday() {
+    const today = new Date();
+    setCalendarCursor({ year: today.getFullYear(), month: today.getMonth() });
+  }
 
   /* ---------- 辅助函数 ---------- */
 
@@ -997,6 +1313,423 @@ export default function GroupMemberDrawer({
     );
   }
 
+  /* ---------- 成员头部（资料 app 内复用） ---------- */
+
+  function renderMemberHead() {
+    return (
+      <header className="gmd-head">
+        <div
+          className={`gmd-cover${coverSrc ? ' has-image' : ''}`}
+          style={coverSrc
+            ? { backgroundImage: `linear-gradient(180deg, rgba(20,16,12,.10), rgba(20,16,12,.34)), url("${coverSrc}")` }
+            : { backgroundImage: `linear-gradient(135deg, ${accent} 0%, color-mix(in srgb, ${accent} 35%, var(--t-surface-2, #f6f2e9)) 100%)` }}
+          aria-hidden="true"
+        />
+        <div className="gmd-head-main">
+          <button
+            type="button"
+            className={`gmd-avatar-btn${safeMember.avatar ? ' has-avatar' : ''}`}
+            title={safeMember.avatar ? '点击查看头像大图' : '还没有头像，可生成头像'}
+            aria-label={safeMember.avatar ? `${displayName} 的头像，点击放大` : `${displayName} 还没有头像`}
+            onClick={openAvatarPreview}
+            disabled={!safeMember.avatar}
+          >
+            {safeMember.avatar ? (
+              <img src={safeMember.avatar} alt={`${displayName} 的头像`} />
+            ) : (
+              <span className="gmd-avatar-fallback" style={{ background: accent }} aria-hidden="true">
+                {displayName.slice(0, 1) || '?'}
+              </span>
+            )}
+            {generatingAvatar ? (
+              <span className="gmd-avatar-spin" role="status" aria-label="头像生成中">
+                <LoaderCircle className="spin" size={24} aria-hidden="true" />
+              </span>
+            ) : null}
+            {safeMember.avatar && !generatingAvatar ? (
+              <span className="gmd-avatar-zoom" aria-hidden="true"><ImageIcon size={13} /></span>
+            ) : null}
+          </button>
+          <div className="gmd-head-copy">
+            <h2 title="群名片">{displayName}</h2>
+            <div className="gmd-head-tags">
+              {cardName && cardName !== displayName ? (
+                <span className="gmd-card-chip" title="角色卡名">角色卡：{cardName}</span>
+              ) : null}
+              {roleTags.slice(0, 4).map((tag) => <span className="gmd-role-tag" key={tag}>{tag}</span>)}
+              {safeMember.muted ? <span className="gmd-role-tag is-muted">已静音</span> : null}
+              {safeMember.enabled === false ? <span className="gmd-role-tag is-off">已停用</span> : null}
+              {directUnread > 0 ? <span className="gmd-role-tag is-unread">{directUnread} 条私聊未读</span> : null}
+            </div>
+            {signature ? <p className="gmd-signature">{signature}</p> : (
+              <p className="gmd-signature is-empty">还没有个性签名</p>
+            )}
+          </div>
+        </div>
+      </header>
+    );
+  }
+
+  /* ---------- 锁屏 ---------- */
+
+  function renderLockScreen() {
+    return (
+      <div
+        className="gmd-lock"
+        role="region"
+        aria-label={`${displayName} 的锁屏，上滑解锁`}
+        onPointerDown={handleLockPointerDown}
+        onPointerMove={handleLockPointerMove}
+        onPointerUp={handleLockPointerUp}
+        onPointerCancel={handleLockPointerCancel}
+        onClick={handleLockClick}
+      >
+        <div
+          className="gmd-lock-inner"
+          style={{
+            transform: `translateY(${-lockPull}px)`,
+            transition: lockDragging ? 'none' : 'transform .22s ease',
+          }}
+        >
+          <div className="gmd-lock-clock">{clockText}</div>
+          <div className="gmd-lock-date">{lockDateText}</div>
+          <div className="gmd-lock-member">
+            <div className="gmd-lock-avatar">
+              {safeMember.avatar ? (
+                <img src={safeMember.avatar} alt={`${displayName} 的头像`} />
+              ) : (
+                <span className="gmd-lock-avatar-fallback" style={{ background: accent }} aria-hidden="true">
+                  {displayName.slice(0, 1) || '?'}
+                </span>
+              )}
+            </div>
+            <b className="gmd-lock-name">{displayName}</b>
+            <span className="gmd-lock-sign">{signature || '还没有个性签名'}</span>
+          </div>
+          <div className="gmd-lock-notifs" aria-label="未读通知摘要">
+            {notifications.length > 0 ? notifications.map((item) => {
+              const NotifIcon = item.icon;
+              return (
+                <div className="gmd-lock-notif" key={item.key}>
+                  <span className="gmd-lock-notif-icon" aria-hidden="true"><NotifIcon size={13} /></span>
+                  <span className="gmd-lock-notif-text">{item.text}</span>
+                </div>
+              );
+            }) : (
+              <div className="gmd-lock-notif is-empty">
+                <span className="gmd-lock-notif-icon" aria-hidden="true"><Bell size={13} /></span>
+                <span className="gmd-lock-notif-text">暂时没有新消息</span>
+              </div>
+            )}
+          </div>
+        </div>
+        <div className="gmd-lock-unlock-wrap">
+          <button
+            type="button"
+            className="gmd-lock-unlock"
+            title="点击或按 Enter 解锁"
+            aria-label="上滑解锁"
+            onClick={handleUnlockButtonClick}
+            onKeyDown={handleUnlockKeyDown}
+          >
+            <ChevronUp className="gmd-lock-chevron" size={18} aria-hidden="true" />
+            <span>上滑解锁</span>
+          </button>
+          <span className="gmd-lock-hint">向上滑动，或点击 / 按 Enter 解锁</span>
+        </div>
+      </div>
+    );
+  }
+
+  /* ---------- 主屏 ---------- */
+
+  function renderHomeScreen() {
+    return (
+      <div className="gmd-home">
+        <div className="gmd-home-scroll">
+          <section className="gmd-home-widget" aria-label="成员小组件">
+            <div className="gmd-widget-top">
+              <button
+                type="button"
+                className="gmd-widget-avatar"
+                title="打开资料"
+                aria-label={`打开 ${displayName} 的资料`}
+                onClick={() => openApp('profile')}
+              >
+                {safeMember.avatar ? (
+                  <img src={safeMember.avatar} alt={`${displayName} 的头像`} />
+                ) : (
+                  <span className="gmd-widget-fallback" style={{ background: accent }} aria-hidden="true">
+                    {displayName.slice(0, 1) || '?'}
+                  </span>
+                )}
+              </button>
+              <div className="gmd-widget-copy">
+                <b>{displayName}</b>
+                <span>{signature || '还没有个性签名'}</span>
+              </div>
+              <button
+                type="button"
+                className="gmd-icon-btn gmd-lock-btn"
+                title="锁屏"
+                aria-label="锁屏"
+                onClick={lockPhone}
+              >
+                <Lock size={15} aria-hidden="true" />
+              </button>
+            </div>
+            <p className="gmd-widget-status">{statusLine}</p>
+            {widgetChips.length > 0 ? (
+              <div className="gmd-widget-chips">
+                {widgetChips.map((chip) => <span className="gmd-widget-chip" key={chip.key}>{chip.text}</span>)}
+              </div>
+            ) : null}
+          </section>
+
+          <div className="gmd-app-grid" aria-label="应用">
+            {visibleApps.map((app) => {
+              const AppIcon = app.icon;
+              const badge = appBadges[app.id];
+              return (
+                <button
+                  key={app.id}
+                  type="button"
+                  className={`gmd-app-tile${app.disabled ? ' is-disabled' : ''}`}
+                  disabled={app.disabled}
+                  title={app.disabled ? `${app.label}已关闭` : app.hint}
+                  onClick={() => openApp(app.id)}
+                >
+                  <span className="gmd-app-icon-wrap">
+                    <span
+                      className="gmd-app-icon"
+                      style={{ background: `color-mix(in srgb, ${accent} 34%, rgba(255,255,255,.16))` }}
+                    >
+                      <AppIcon size={22} aria-hidden="true" />
+                    </span>
+                    {badge ? (
+                      <em className={`gmd-app-badge${badge.unread ? '' : ' is-count'}`}>{badge.text}</em>
+                    ) : null}
+                  </span>
+                  <span className="gmd-app-name">{app.label}</span>
+                  {app.disabled ? <span className="gmd-app-sub">已关闭</span> : null}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <nav className="gmd-dock" aria-label="常用应用">
+          {dockApps.map((app) => {
+            const DockIcon = app.icon;
+            const badge = appBadges[app.id];
+            return (
+              <button
+                key={app.id}
+                type="button"
+                className="gmd-dock-item"
+                title={app.hint}
+                onClick={() => openApp(app.id)}
+              >
+                <span className="gmd-dock-icon-wrap">
+                  <span className="gmd-dock-icon"><DockIcon size={20} aria-hidden="true" /></span>
+                  {badge && badge.unread ? <em className="gmd-dock-badge">{badge.text}</em> : null}
+                </span>
+                <span className="gmd-dock-name">{app.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+    );
+  }
+
+  /* ---------- 便签 / 日历 / 设置 ---------- */
+
+  function renderNotesTab() {
+    return (
+      <div className="gmd-notes">
+        <section className="gmd-notes-card">
+          <div className="gmd-notes-head">
+            <StickyNote size={15} aria-hidden="true" />
+            <span>{displayName} 的便签</span>
+          </div>
+          {signature ? <p className="gmd-notes-sign">{signature}</p> : <p className="gmd-notes-sign is-empty">还没有个性签名</p>}
+          {tags.length > 0 ? (
+            <div className="gmd-tags">
+              {tags.map((tag) => <span className="gmd-tag" key={tag}>{tag}</span>)}
+            </div>
+          ) : null}
+          {bio ? <p className="gmd-bio">{bio}</p> : <p className="gmd-muted">还没有简介，可以在资料页补充。</p>}
+        </section>
+        <section className="gmd-section">
+          <h3 className="gmd-section-title">我的备注</h3>
+          <textarea
+            className="gmd-note-input"
+            value={noteText}
+            rows={7}
+            maxLength={NOTE_MAX_CHARS}
+            placeholder="写下只有自己看的备注…"
+            aria-label={`${displayName} 的便签备注`}
+            onChange={(event) => setNoteText(event.target.value)}
+          />
+          <div className="gmd-notes-foot">
+            <span>自动保存在本机，不会发送给模型</span>
+            <span>{noteText.length}/{NOTE_MAX_CHARS}</span>
+          </div>
+        </section>
+      </div>
+    );
+  }
+
+  function renderCalendarTab() {
+    return (
+      <div className="gmd-calendar">
+        <div className="gmd-cal-head">
+          <button
+            type="button"
+            className="gmd-cal-nav"
+            title="上个月"
+            aria-label="上个月"
+            onClick={() => shiftCalendar(-1)}
+          >
+            <ChevronLeft size={16} aria-hidden="true" />
+          </button>
+          <b>{calendarCursor.year}年{calendarCursor.month + 1}月</b>
+          <button
+            type="button"
+            className="gmd-cal-nav"
+            title="下个月"
+            aria-label="下个月"
+            onClick={() => shiftCalendar(1)}
+          >
+            <ChevronRight size={16} aria-hidden="true" />
+          </button>
+        </div>
+        <div className="gmd-cal-weekdays" aria-hidden="true">
+          {CAL_WEEKDAYS.map((weekday) => <span key={weekday}>{weekday}</span>)}
+        </div>
+        <div className="gmd-cal-grid" aria-label={`${calendarCursor.year}年${calendarCursor.month + 1}月日历`}>
+          {calendarCells.map((cell) => (
+            cell.empty ? (
+              <span key={cell.key} className="gmd-cal-cell is-empty" aria-hidden="true" />
+            ) : (
+              <span
+                key={cell.key}
+                className={`gmd-cal-cell${cell.dateKey === todayKey ? ' is-today' : ''}`}
+                title={cell.dateKey === todayKey ? '今天' : undefined}
+              >
+                {cell.day}
+              </span>
+            )
+          ))}
+        </div>
+        <div className="gmd-cal-foot">
+          <span>今天：{now.getFullYear()}年{now.getMonth() + 1}月{now.getDate()}日 {WEEKDAYS[now.getDay()]}</span>
+          <button type="button" className="gmd-link-btn" onClick={goToday}>回到今天</button>
+        </div>
+      </div>
+    );
+  }
+
+  function renderSettingsTab() {
+    const presetName = String(GROUP_CHAT_PRESET?.name || '群聊专用预设').trim();
+    const presetDescription = String(GROUP_CHAT_PRESET?.description || '').trim();
+    const presetPrompt = String(GROUP_CHAT_PRESET?.systemPrompt || '').trim();
+    const promptSummary = presetPrompt
+      ? `${presetPrompt.slice(0, 240)}${presetPrompt.length > 240 ? '…' : ''}`
+      : '未提供预设提示词内容。';
+    return (
+      <div className="gmd-settings">
+        <section className="gmd-section gmd-settings-card">
+          <h3 className="gmd-section-title">群聊专用预设</h3>
+          <div className="gmd-preset-head">
+            <b>{presetName}</b>
+            <span className="gmd-role-tag">手机专用</span>
+          </div>
+          {presetDescription ? <p className="gmd-preset-desc">{presetDescription}</p> : null}
+          <pre className="gmd-preset-prompt" aria-label="预设提示词摘要">{promptSummary}</pre>
+          <p className="gmd-preset-note">群聊专用预设只在手机中显示，不会出现在单聊/外部预设列表。</p>
+        </section>
+        <section className="gmd-section">
+          <h3 className="gmd-section-title">成员与手机信息</h3>
+          <dl className="gmd-phone-meta">
+            <div className="gmd-phone-meta-row">
+              <dt>群聊</dt>
+              <dd>{String(safeGroup?.name || '未命名群聊')}</dd>
+            </div>
+            <div className="gmd-phone-meta-row">
+              <dt>成员</dt>
+              <dd>{displayName}</dd>
+            </div>
+            <div className="gmd-phone-meta-row">
+              <dt>接口</dt>
+              <dd>{providerName}</dd>
+            </div>
+            <div className="gmd-phone-meta-row">
+              <dt>模型</dt>
+              <dd>{modelText || '未配置模型'}</dd>
+            </div>
+            <div className="gmd-phone-meta-row">
+              <dt>系统</dt>
+              <dd>Mingle 小手机 · 只在本机显示</dd>
+            </div>
+          </dl>
+        </section>
+      </div>
+    );
+  }
+
+  /* ---------- App 页面 ---------- */
+
+  function renderAppPage() {
+    const appMeta = PHONE_APPS.find((app) => app.id === activeTab) || { id: activeTab, label: '小手机' };
+    return (
+      <div className="gmd-app-page">
+        <header className="gmd-app-head">
+          <button
+            type="button"
+            className="gmd-icon-btn gmd-back-btn"
+            title="返回主屏"
+            aria-label="返回主屏"
+            onClick={() => setActiveTab('home')}
+          >
+            <ChevronLeft size={20} aria-hidden="true" />
+          </button>
+          <h3 className="gmd-app-title">{appMeta.label}</h3>
+          <button
+            type="button"
+            className="gmd-icon-btn gmd-lock-btn"
+            title="锁屏"
+            aria-label="锁屏"
+            onClick={lockPhone}
+          >
+            <Lock size={15} aria-hidden="true" />
+          </button>
+        </header>
+        <div
+          className="gmd-body"
+          role="tabpanel"
+          id={`gmd-panel-${activeTab}`}
+          aria-label={`${appMeta.label}应用`}
+        >
+          {activeTab === 'profile' ? (
+            <>
+              {renderMemberHead()}
+              {renderProfileTab()}
+            </>
+          ) : null}
+          {activeTab === 'album' ? renderAlbumTab() : null}
+          {activeTab === 'moments' ? renderMomentsTab() : null}
+          {activeTab === 'private' ? renderPrivateTab() : null}
+          {activeTab === 'whisper' && whisperEnabled ? renderWhisperTab() : null}
+          {activeTab === 'notes' ? renderNotesTab() : null}
+          {activeTab === 'calendar' ? renderCalendarTab() : null}
+          {activeTab === 'settings' ? renderSettingsTab() : null}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <>
       <button
@@ -1006,7 +1739,7 @@ export default function GroupMemberDrawer({
         tabIndex={-1}
         onClick={() => onClose?.()}
       />
-      <aside
+      <div
         className="gmd-drawer"
         role="dialog"
         aria-modal="true"
@@ -1014,101 +1747,42 @@ export default function GroupMemberDrawer({
         ref={drawerRef}
         tabIndex={-1}
       >
-        <header className="gmd-head">
-          <div
-            className={`gmd-cover${coverSrc ? ' has-image' : ''}`}
-            style={coverSrc
-              ? { backgroundImage: `linear-gradient(180deg, rgba(20,16,12,.10), rgba(20,16,12,.34)), url("${coverSrc}")` }
-              : { backgroundImage: `linear-gradient(135deg, ${accent} 0%, color-mix(in srgb, ${accent} 35%, var(--t-surface-2, #f6f2e9)) 100%)` }}
-            aria-hidden="true"
-          />
-          <button
-            type="button"
-            className="gmd-close"
-            title="关闭小手机"
-            aria-label="关闭小手机"
-            onClick={() => onClose?.()}
-          >
-            <X size={16} aria-hidden="true" />
-          </button>
-          <div className="gmd-head-main">
-            <button
-              type="button"
-              className={`gmd-avatar-btn${safeMember.avatar ? ' has-avatar' : ''}`}
-              title={safeMember.avatar ? '点击查看头像大图' : '还没有头像，可生成头像'}
-              aria-label={safeMember.avatar ? `${displayName} 的头像，点击放大` : `${displayName} 还没有头像`}
-              onClick={openAvatarPreview}
-              disabled={!safeMember.avatar}
-            >
-              {safeMember.avatar ? (
-                <img src={safeMember.avatar} alt={`${displayName} 的头像`} />
-              ) : (
-                <span className="gmd-avatar-fallback" style={{ background: accent }} aria-hidden="true">
-                  {displayName.slice(0, 1) || '?'}
-                </span>
-              )}
-              {generatingAvatar ? (
-                <span className="gmd-avatar-spin" role="status" aria-label="头像生成中">
-                  <LoaderCircle className="spin" size={24} aria-hidden="true" />
-                </span>
-              ) : null}
-              {safeMember.avatar && !generatingAvatar ? (
-                <span className="gmd-avatar-zoom" aria-hidden="true"><ImageIcon size={13} /></span>
-              ) : null}
-            </button>
-            <div className="gmd-head-copy">
-              <h2 title="群名片">{displayName}</h2>
-              <div className="gmd-head-tags">
-                {cardName && cardName !== displayName ? (
-                  <span className="gmd-card-chip" title="角色卡名">角色卡：{cardName}</span>
-                ) : null}
-                {roleTags.slice(0, 4).map((tag) => <span className="gmd-role-tag" key={tag}>{tag}</span>)}
-                {safeMember.muted ? <span className="gmd-role-tag is-muted">已静音</span> : null}
-                {safeMember.enabled === false ? <span className="gmd-role-tag is-off">已停用</span> : null}
-                {directUnread > 0 ? <span className="gmd-role-tag is-unread">{directUnread} 条私聊未读</span> : null}
-              </div>
-              {signature ? <p className="gmd-signature">{signature}</p> : (
-                <p className="gmd-signature is-empty">还没有个性签名</p>
-              )}
-            </div>
-          </div>
-        </header>
-
-        <nav className="gmd-tabs" role="tablist" aria-label="成员小手机分页">
-          {tabs.map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              id={`gmd-tab-${tab.id}`}
-              aria-selected={activeTab === tab.id}
-              aria-controls={`gmd-panel-${tab.id}`}
-              className={`gmd-tab${activeTab === tab.id ? ' is-active' : ''}`}
-              onClick={() => setActiveTab(tab.id)}
-            >
-              <span>{tab.label}</span>
-              {tab.badge > 0 ? (
-                <em className="gmd-tab-badge">{tab.badge > 99 ? '99+' : tab.badge}</em>
-              ) : (tab.count > 0 ? (
-                <em className="gmd-tab-count">{tab.count > 99 ? '99+' : tab.count}</em>
-              ) : null)}
-            </button>
-          ))}
-        </nav>
-
-        <div
-          className="gmd-body"
-          role="tabpanel"
-          id={`gmd-panel-${activeTab}`}
-          aria-labelledby={`gmd-tab-${activeTab}`}
+        <button
+          type="button"
+          className="gmd-close"
+          title="关闭小手机"
+          aria-label="关闭小手机"
+          onClick={() => onClose?.()}
         >
-          {activeTab === 'profile' ? renderProfileTab() : null}
-          {activeTab === 'album' ? renderAlbumTab() : null}
-          {activeTab === 'moments' ? renderMomentsTab() : null}
-          {activeTab === 'private' ? renderPrivateTab() : null}
-          {activeTab === 'whisper' && whisperEnabled ? renderWhisperTab() : null}
+          <X size={16} aria-hidden="true" />
+        </button>
+        <div className="gmd-phone">
+          <div className={`gmd-phone-screen ${locked ? 'is-locked' : (activeTab === 'home' ? 'is-home' : 'is-app')}`}>
+            <div className="gmd-wallpaper" style={wallpaperStyle} aria-hidden="true" />
+            <div className="gmd-statusbar">
+              <span className="gmd-status-time">{clockText}</span>
+              <span className="gmd-island" aria-hidden="true" />
+              <span className="gmd-status-icons" aria-hidden="true">
+                <Signal size={14} />
+                <Wifi size={15} />
+                <BatteryFull size={18} />
+              </span>
+            </div>
+            <div className="gmd-screen-content">
+              {locked ? renderLockScreen() : (activeTab === 'home' ? renderHomeScreen() : renderAppPage())}
+            </div>
+            <button
+              type="button"
+              className="gmd-homebar"
+              title={locked ? '上滑解锁' : (activeTab === 'home' ? '主屏' : '回到主屏')}
+              aria-label={locked ? '解锁小手机' : (activeTab === 'home' ? '主屏' : '回到主屏')}
+              onClick={handleHomeBar}
+            >
+              <span className="gmd-homebar-bar" aria-hidden="true" />
+            </button>
+          </div>
         </div>
-      </aside>
+      </div>
       {preview ? (
         <GroupImageLightbox
           image={preview.image}

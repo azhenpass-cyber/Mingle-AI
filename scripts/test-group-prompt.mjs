@@ -16,6 +16,14 @@ import {
 } from '../src/groupPrompt.js';
 import { buildRoleGuardMessage } from '../src/roleGuard.js';
 import { addMember, createGroup, detectGroupCharacters } from '../src/groupChatCore.js';
+import {
+  GROUP_CHAT_PRESET,
+  GROUP_CHAT_PRESET_ID,
+  GROUP_CHAT_PRIVATE_PRESET,
+  GROUP_CHAT_PRIVATE_PRESET_ID,
+  isGroupChatPreset,
+  resolveGroupMemberPreset,
+} from '../src/groupPreset.js';
 
 let passed = 0;
 const test = (name, fn) => {
@@ -1039,7 +1047,9 @@ test('单张角色卡：共享 GM 卡只作世界观背景，身份锁只认成�
   assert.equal(sys.includes('SHARED_DESC_MARKER'), false);
   assert.equal(sys.includes('<<<共享角色卡开始>>>'), false);
   assert.match(sys, /本群聊不注入共享角色卡正文/);
-  assert.match(sys, /PRESET_SHARED_MARKER/);
+  // 成员未显式绑定预设时使用群聊专用预设，不把 state.presets 里的普通预设带进群聊。
+  assert.match(sys, /群聊里是一个真实的群成员/);
+  assert.equal(sys.includes('PRESET_SHARED_MARKER'), false);
   assert.equal(sys.includes('【你的角色卡与创作设定'), false);
   assert.equal(sys.includes('【角色卡】'), false);
   assert.equal(sys.includes('角色卡名：「星澄学园」'), false);
@@ -1414,8 +1424,9 @@ test('成员提示词默认按 auto 注入发图规则，off 时不注入且不�
   assert.match(sys, /```img/);
   assert.match(sys, /"title":"5-12字中文画面标题","characters":\["角色名"\],"prompt":"英文逗号标签"/);
   assert.match(sys, /最多 1 张/);
-  assert.match(sys, /可以主动发图/);
-  assert.match(sys, /不要每轮都发/);
+  // 直接构建未传 imageRandom 时默认确定性不主动发图；policy allow=false 时不说“可以主动发图”。
+  assert.match(sys, /本轮不发图/);
+  assert.equal(sys.includes('可以主动发图'), false);
   assert.match(sys, /无衣物角色禁止添加任何衣物/);
   assert.equal(sys.includes('<image'), false, '不应提示旧 <image> 格式');
 
@@ -1433,9 +1444,10 @@ test('成员提示词 asked 模式只在用户明确要求时发图，张数按 
     settings: { ...group.settings, memberImageMode: 'asked', memberImageMaxPerTurn: 3 },
   };
   const asked = buildGroupMemberPrompt({ group: askedGroup, member: askedGroup.members[0], state, transcript: messages });
-  assert.match(asked.system, /只有用户在这轮明确要求你发图、要照片\/自拍\/表情包时才可以发图/);
+  assert.match(asked.system, /本轮用户没有明确要图，不发图/);
   assert.match(asked.system, /最多 3 张/);
   assert.equal(asked.system.includes('可以主动发图'), false);
+  assert.match(asked.messages[1].content, /本轮不发图/);
 });
 
 test('发图规则使用成员自己的外观档案，不把其他成员/群主外观写进自己的规则', () => {
@@ -1544,5 +1556,219 @@ test('像真人群聊：成员提示词与当前提示包含反机器味/反客�
   assert.match(sys, /直接输出 PASS/);
   assert.match(cue, /像真人群聊一样说话/);
   assert.match(cue, /别写小作文、别总结、别客服腔、别逐条回应所有人/);
+});
+test('群聊专用预设：默认不传 preset 时使用 GROUP_CHAT_PRESET，不回退全局 defaultPresetId', () => {
+  const { group, state, messages } = createFixtures();
+  const noPresetGroup = {
+    ...group,
+    members: group.members.map((member) => ({ ...member, presetId: '' })),
+  };
+  const bigDefault = {
+    id: 'preset-global-big',
+    name: '全局大预设',
+    entries: [{
+      id: 'big', enabled: true, role: 'system', position: 'system',
+      content: `GLOBAL_DEFAULT_BIG_MARKER ${'x'.repeat(60000)}`,
+    }],
+  };
+  const customState = {
+    ...state,
+    presets: [bigDefault, ...state.presets],
+    settings: { ...state.settings, defaultPresetId: 'preset-global-big' },
+  };
+  const before = JSON.stringify(customState);
+  const prompt = buildGroupMemberPrompt({
+    group: noPresetGroup,
+    member: noPresetGroup.members[0],
+    state: customState,
+    transcript: messages,
+  });
+  assert.equal(JSON.stringify(customState), before, '不得修改 state / 不得写入 state.presets');
+  assert.match(prompt.system, /群聊里是一个真实的群成员/);
+  assert.equal(prompt.system.includes('GLOBAL_DEFAULT_BIG_MARKER'), false, '不应注入全局默认大预设');
+  assert.equal(prompt.system.includes('PRESET_QIN_RULE'), false);
+  assert.ok(prompt.system.length < 30000, '群聊提示词不应因全局大预设膨胀');
+  assert.equal(customState.presets.some((item) => item && item.id === GROUP_CHAT_PRESET_ID), false);
+  assert.equal(GROUP_CHAT_PRESET.groupOnly, true);
+  assert.equal(GROUP_CHAT_PRESET.temperature, null);
+  assert.equal(GROUP_CHAT_PRESET.maxTokens, null);
+  assert.equal(GROUP_CHAT_PRIVATE_PRESET.temperature, null);
+  assert.equal(GROUP_CHAT_PRIVATE_PRESET.maxTokens, null);
+  assert.match(GROUP_CHAT_PRESET.systemPrompt, /直接输出 PASS/);
+  assert.equal(/直接输出 PASS/.test(GROUP_CHAT_PRIVATE_PRESET.systemPrompt), false);
+  assert.equal(GROUP_CHAT_PRIVATE_PRESET.systemPrompt.includes('@'), false);
+  assert.equal(isGroupChatPreset(GROUP_CHAT_PRESET), true);
+  assert.equal(isGroupChatPreset(GROUP_CHAT_PRESET_ID), true);
+  assert.equal(isGroupChatPreset(GROUP_CHAT_PRIVATE_PRESET), true);
+  assert.equal(isGroupChatPreset(GROUP_CHAT_PRIVATE_PRESET_ID), true);
+  assert.equal(isGroupChatPreset({ id: 'other' }), false);
+});
+
+test('resolveGroupMemberPreset：显式成员 presetId 优先，否则群聊/私聊专用预设，绝不回退 defaultPresetId', () => {
+  const { group, state } = createFixtures();
+  const qin = group.members[0];
+  assert.equal(resolveGroupMemberPreset({ group, member: qin, state }).id, 'preset-qin');
+  assert.equal(resolveGroupMemberPreset({ group, member: qin, state, scope: 'private' }).id, 'preset-qin');
+  const noPreset = { ...qin, presetId: '' };
+  const globalState = { ...state, settings: { ...state.settings, defaultPresetId: 'preset-qin' } };
+  assert.equal(resolveGroupMemberPreset({ group, member: noPreset, state: globalState }).id, GROUP_CHAT_PRESET_ID);
+  assert.equal(
+    resolveGroupMemberPreset({ group, member: noPreset, state: globalState, scope: 'private' }).id,
+    GROUP_CHAT_PRIVATE_PRESET_ID,
+  );
+  assert.equal(resolveGroupMemberPreset({ group, member: { ...qin, presetId: 'missing' }, state: globalState }).id, GROUP_CHAT_PRESET_ID);
+  assert.equal(resolveGroupMemberPreset({}).id, GROUP_CHAT_PRESET_ID);
+  assert.equal(resolveGroupMemberPreset({ scope: 'private' }).id, GROUP_CHAT_PRIVATE_PRESET_ID);
+});
+
+test('每轮发图 cue：off/asked 禁止、auto 明确要图、auto 冷却禁止、auto 可发文案', () => {
+  const { group, state, messages } = createFixtures();
+  const member = { ...group.members[0] };
+  const buildWith = (settingsPatch, trigger) => buildGroupMemberPrompt({
+    group: { ...group, settings: { ...group.settings, ...settingsPatch } },
+    member,
+    state,
+    transcript: messages,
+    trigger,
+    imageRandom: 0,
+  });
+
+  const off = buildWith({ memberImageMode: 'off' }, messages[0]);
+  assert.equal(off.system.includes('【群聊发图规则'), false);
+  assert.equal(off.messages[1].content.includes('```img'), false);
+  assert.equal(off.imagePolicy.mode, 'off');
+  assert.equal(off.imagePolicy.allow, false);
+  assert.equal(off.imagePolicy.reason, 'off');
+
+  const askedSkip = buildWith({ memberImageMode: 'asked' }, {
+    id: 'u1', senderType: 'user', content: '大家晚上好', createdAt: timeAt(9), status: 'done',
+  });
+  assert.match(askedSkip.system, /本轮用户没有明确要图，不发图/);
+  assert.match(askedSkip.messages[1].content, /本轮不发图/);
+  assert.equal(askedSkip.imagePolicy.allow, false);
+  assert.equal(askedSkip.imagePolicy.must, false);
+  assert.equal(askedSkip.imagePolicy.reason, 'asked');
+
+  const explicitTrigger = {
+    id: 'u2', senderType: 'user', content: '发张自拍看看', createdAt: timeAt(9), status: 'done',
+  };
+  const askedExplicit = buildWith({ memberImageMode: 'asked' }, explicitTrigger);
+  assert.match(askedExplicit.messages[1].content, /用户这轮明确要图/);
+  assert.match(askedExplicit.messages[1].content, /必须附至少 1 个完整 ```img 代码块/);
+  assert.match(askedExplicit.messages[1].content, /覆盖 PASS/);
+  assert.match(askedExplicit.messages[1].content, /不要只口头答应/);
+  assert.match(askedExplicit.system, /本轮必须发图/);
+  assert.match(askedExplicit.system, /不要只回 PASS/);
+  assert.match(askedExplicit.system, /代码块不算正文/);
+  assert.equal(askedExplicit.imagePolicy.allow, true);
+  assert.equal(askedExplicit.imagePolicy.must, true);
+  assert.equal(askedExplicit.imagePolicy.fallback, true);
+  assert.equal(askedExplicit.imagePolicy.reason, 'explicit');
+
+  const cooldownGroup = {
+    ...group,
+    settings: { ...group.settings, memberImageMode: 'auto', memberImageCooldownTurns: 3 },
+    messages: [
+      ...messages,
+      makeMessage(4, 'bot', '看这张', { senderId: 'gm-lin', senderName: '林兰馨', images: ['img-x'] }),
+      makeMessage(5, 'bot', '嗯', { senderId: 'gm-qin', senderName: '秦书瑶' }),
+    ],
+  };
+  const explicitInCooldown = buildGroupMemberPrompt({
+    group: cooldownGroup, member, state, transcript: cooldownGroup.messages, trigger: explicitTrigger, imageRandom: 0.99,
+  });
+  assert.equal(explicitInCooldown.imagePolicy.cooldownElapsed, false);
+  assert.equal(explicitInCooldown.imagePolicy.allow, true);
+  assert.equal(explicitInCooldown.imagePolicy.must, true);
+  assert.equal(explicitInCooldown.imagePolicy.reason, 'explicit');
+
+  const autoCooldown = buildGroupMemberPrompt({
+    group: cooldownGroup,
+    member,
+    state,
+    transcript: cooldownGroup.messages,
+    trigger: { id: 'u3', senderType: 'user', content: '随便聊聊', createdAt: timeAt(9), status: 'done' },
+    imageRandom: 0,
+  });
+  assert.equal(autoCooldown.imagePolicy.cooldownElapsed, false);
+  assert.equal(autoCooldown.imagePolicy.allow, false);
+  assert.equal(autoCooldown.imagePolicy.reason, 'cooldown');
+  assert.match(autoCooldown.messages[1].content, /本轮不发图/);
+  assert.match(autoCooldown.system, /发图冷却中/);
+
+  const readyGroup = { ...group, settings: { ...group.settings, memberImageMode: 'auto' } };
+  const autoAllow = buildGroupMemberPrompt({
+    group: readyGroup,
+    member,
+    state,
+    transcript: messages,
+    trigger: { id: 'u4', senderType: 'user', content: '今天天气真好', createdAt: timeAt(9), status: 'done' },
+    imageRandom: 0.1,
+  });
+  assert.equal(autoAllow.imagePolicy.cooldownElapsed, true);
+  assert.equal(autoAllow.imagePolicy.allow, true);
+  assert.equal(autoAllow.imagePolicy.must, false);
+  assert.equal(autoAllow.imagePolicy.reason, 'auto-roll');
+  assert.match(autoAllow.messages[1].content, /本轮已获准发图（最多 1 张）/);
+  assert.match(autoAllow.messages[1].content, /兜底图/);
+  assert.match(autoAllow.system, /本轮已获准主动发图（最多 1 张）/);
+  assert.match(autoAllow.system, /代码块不算正文/);
+});
+
+test('默认无 imagePolicy 构建结果确定性一致；非法/空 policy 重新解析，null 不随机', () => {
+  const { group, state, messages } = createFixtures();
+  const trigger = {
+    id: 'u-det', senderType: 'user', senderId: 'user', content: '今天天气真好，想出门走走',
+    createdAt: timeAt(9), status: 'done',
+  };
+  const input = { group, member: group.members[0], state, transcript: messages, trigger };
+  const first = buildGroupMemberPrompt(input);
+  const second = buildGroupMemberPrompt(input);
+  assert.equal(first.messages[1].content, second.messages[1].content);
+  assert.equal(first.system, second.system);
+  assert.equal(first.imagePolicy.allow, false);
+  assert.equal(first.imagePolicy.reason, 'skip');
+
+  // 空对象 policy 不应被当作禁止策略：按 settings 重新解析，并尊重 imageRandom 注入。
+  const emptyPolicy = buildGroupMemberPrompt({ ...input, imagePolicy: {} });
+  assert.equal(emptyPolicy.imagePolicy.reason, 'skip');
+  assert.equal(emptyPolicy.system, first.system);
+  const emptyPolicyRandom = buildGroupMemberPrompt({ ...input, imagePolicy: {}, imageRandom: 0 });
+  assert.equal(emptyPolicyRandom.imagePolicy.allow, true);
+  assert.equal(emptyPolicyRandom.imagePolicy.reason, 'auto-roll');
+  assert.match(emptyPolicyRandom.messages[1].content, /本轮已获准发图/);
+
+  // null policy 不触发随机：即使未给 imageRandom 也保持确定性不主动发图。
+  const nullPolicy = buildGroupMemberPrompt({ ...input, imagePolicy: null });
+  assert.equal(nullPolicy.imagePolicy.allow, false);
+  assert.equal(nullPolicy.imagePolicy.reason, 'skip');
+  assert.equal(nullPolicy.messages[1].content, first.messages[1].content);
+
+  // 合法外部 policy 按原样使用，并按 maxPerTurn 生成文案。
+  const fixedPolicy = {
+    mode: 'auto', allow: true, must: false, fallback: true, reason: 'auto-roll',
+    cooldownElapsed: true, cooldown: 3, maxPerTurn: 2,
+  };
+  const fixed = buildGroupMemberPrompt({ ...input, imagePolicy: fixedPolicy });
+  assert.equal(fixed.imagePolicy, fixedPolicy);
+  assert.match(fixed.messages[1].content, /最多 2 张/);
+  assert.match(fixed.system, /本轮已获准主动发图（最多 2 张）/);
+});
+
+test('共享上下文把 meta.imageRequests 计入 [图片×N]，且不与 images 重复计数', () => {
+  const { group, state, messages } = createFixtures();
+  const requestOnly = makeMessage(4, 'bot', '', {
+    senderId: 'gm-lin', senderName: '林兰馨', meta: { imageRequests: [{ title: '自拍', prompt: 'selfie' }] },
+  });
+  const both = makeMessage(5, 'bot', '看', {
+    senderId: 'gm-lin', senderName: '林兰馨', images: ['a.png'], meta: { imageRequests: [{ prompt: 'p' }] },
+  });
+  const prompt = buildGroupMemberPrompt({
+    group, member: group.members[0], state, transcript: [...messages, requestOnly, both],
+  });
+  assert.match(prompt.transcript, /林兰馨：\[图片×1\]/);
+  assert.match(prompt.transcript, /林兰馨：看[\s\S]{0,12}\[图片×1\]/);
+  assert.equal(prompt.transcript.includes('[图片×2]'), false);
+  assert.equal((prompt.transcript.match(/\[图片×1\]/g) || []).length, 2);
 });
 console.log(`\n${passed} 项群成员提示词测试全部通过。`);

@@ -408,7 +408,12 @@ await test('buildPrivateMessages：只含本成员角色卡/预设/世界书/外
   assert.ok(system.includes('不要在群聊中提起私聊内容'));
   // 本成员自己的角色卡 / 预设 / 世界书 / 外观 / 用户身份
   assert.ok(system.includes('OWN_PERSONA_甲是学生'));
-  assert.ok(system.includes('PRESET_TEXT_文风要求'));
+  // 成员未显式绑定 presetId：使用私聊专用轻量预设，不回退全局 defaultPresetId，也不带群聊/PASS 措辞。
+  assert.ok(system.includes('你正在和对方一对一私聊'));
+  assert.equal(system.includes('你在群聊里是一个真实的群成员'), false);
+  assert.equal(system.includes('直接输出 PASS'), false);
+  assert.equal(system.includes('PASS'), false);
+  assert.equal(system.includes('PRESET_TEXT_文风要求'), false);
   assert.ok(system.includes('WORLDBOOK_OWN_ENTRY'));
   assert.ok(system.includes('brown eyes'));
   assert.ok(system.includes('USER_DESC_阿振是大学生'));
@@ -438,6 +443,18 @@ await test('buildPrivateMessages：只含本成员角色卡/预设/世界书/外
   assert.equal(messages.some((item) => item.role === 'system' && item !== messages[0]), false);
   // 入参未被修改
   assert.equal(thread.messages.length, 6);
+});
+
+await test('buildPrivateMessages：成员显式 presetId 优先于群聊专用预设', () => {
+  const group = makeGroup();
+  const state = makeState();
+  const memberWithPreset = { ...MEMBER_A, presetId: 'preset-1' };
+  const thread = makeDirectThread([msg(1, 'user', '在吗')]);
+  const messages = buildPrivateMessages({ group, member: memberWithPreset, state, thread });
+  const system = messages[0].content;
+  assert.ok(system.includes('PRESET_TEXT_文风要求'));
+  assert.equal(system.includes('你在群聊里是一个真实的群成员'), false);
+  assert.equal(system.includes('你正在和对方一对一私聊'), false);
 });
 
 await test('buildPrivateMessages：不含其他线程私聊内容与密钥；无 archived/worldbook 时也不崩', () => {

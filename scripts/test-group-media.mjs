@@ -1,14 +1,17 @@
 import assert from 'node:assert/strict';
 import {
   buildAvatarPromptMessages,
+  buildFallbackGroupImageRequest,
   buildGroupImageInstruction,
   collectMemberImages,
   collectMemberMoments,
   deriveMemberProfile,
   fallbackAvatarPrompt,
+  isExplicitImageRequest,
   normalizeAvatarPromptResult,
   normalizeGroupImageItem,
   parseGroupImageBlocks,
+  resolveGroupImagePolicy,
   stripGroupImageBlocks,
 } from '../src/groupMedia.js';
 
@@ -705,6 +708,374 @@ test('normalizeGroupImageItem: 缺省与非法值安全回退', () => {
   assert.equal(normalizeGroupImageItem({ imageId: 'only-img' }).id, 'only-img');
   assert.equal(normalizeGroupImageItem({ width: 64, height: 64 }).width, 64);
   assert.equal(normalizeGroupImageItem({ width: 1000, height: 1000 }).width, 1000);
+});
+
+/* ------------------------------------------------------------------ */
+/* 每轮发图策略 / 兜底请求                                              */
+/* ------------------------------------------------------------------ */
+
+test('isExplicitImageRequest：识别明确要图，避免普通聊天误判', () => {
+  const positives = [
+    '发图', '发张图', '发个图', '来张图', '给张图', '发张照片', '发张自拍',
+    '看看你', '长什么样', '长啥样', '真人照', '拍一张', '爆照', '想看你的照片',
+    '让我看看你的样子', '来张自拍吧', '你的自拍呢', '发我看看你的照片',
+    { content: '发张照片给我' }, { text: '发图看看' },
+    { content: [{ type: 'text', text: '发张自拍' }] },
+    { content: '发张自拍', senderType: 'user', senderId: 'user' },
+    'send me a photo', 'show me your selfie', 'can I see your photo',
+  ];
+  for (const sample of positives) {
+    assert.equal(isExplicitImageRequest(sample), true, `应识别为明确要图：${JSON.stringify(sample)}`);
+  }
+  const negatives = [
+    '', null, undefined, '你好', '今天天气不错', '今晚吃什么', '图片里那是什么', '照片里的人在干嘛',
+    '这张图怎么画', '我在看图', '发消息了吗', '能帮我写作业吗', '这个方案给我看看', '我在图书馆看书',
+    '这是谁的照片？', '照片里是谁', '可以聊聊吗',
+    // 裸词/普通讨论/不是对角色自拍的请求不应误判
+    '照片', '自拍', '相片', '写真', '这张照片拍得真好', '我昨天整理照片', '自拍杆坏了',
+    '我想学写真摄影', '你的照片真好看', '帮我拍一张合照', '帮我拍张合影', '拍张风景照',
+    '给我发张风景照', '别发照片', '不要发图',
+  ];
+  for (const sample of negatives) {
+    assert.equal(isExplicitImageRequest(sample), false, `不应误判为要图：${JSON.stringify(sample)}`);
+  }
+});
+
+test('isExplicitImageRequest：bot/system 触发不算；mentions 非空只对目标成员生效', () => {
+  for (const sample of [
+    { content: '发张自拍', senderType: 'bot', senderId: 'gm-1' },
+    { content: '发张照片', senderType: 'assistant', senderId: 'gm-1' },
+    { content: '发张自拍', sender_type: 'bot', sender_id: 'gm-1' },
+    { content: '发张自拍', role: 'system', senderId: 'system' },
+    { content: '发张自拍', senderId: 'gm-1' },
+    { content: '发张自拍', senderType: 'user', senderId: 'gm-1' },
+  ]) {
+    assert.equal(isExplicitImageRequest(sample, { member: { id: 'm1', name: '甲' } }), false, `bot/system 触发不应 explicit：${JSON.stringify(sample)}`);
+  }
+
+  const memberA = { id: 'm1', name: '甲', aliases: ['小甲'] };
+  const memberB = { id: 'm2', name: '乙', aliases: ['小乙'] };
+  const byId = { id: 'u1', senderType: 'user', senderId: 'user', content: '@甲 发张自拍看看', mentions: ['m1'] };
+  assert.equal(isExplicitImageRequest(byId, { member: memberA }), true);
+  assert.equal(isExplicitImageRequest(byId, { member: memberB }), false);
+  const byAtName = { id: 'u2', senderType: 'user', senderId: 'user', content: '@乙 发张自拍', mentions: ['乙'] };
+  assert.equal(isExplicitImageRequest(byAtName, { member: memberB }), true);
+  assert.equal(isExplicitImageRequest(byAtName, { member: memberA }), false);
+  const byMentionsOnly = { id: 'u3', senderType: 'user', senderId: 'user', content: '发张自拍', mentions: ['m2'] };
+  assert.equal(isExplicitImageRequest(byMentionsOnly, { member: memberB }), true);
+  assert.equal(isExplicitImageRequest(byMentionsOnly, { member: memberA }), false);
+  const all = { id: 'u4', senderType: 'user', senderId: 'user', content: '@全体成员 发张自拍', mentions: ['all'] };
+  assert.equal(isExplicitImageRequest(all, { member: memberA }), true);
+  assert.equal(isExplicitImageRequest(all, { member: memberB }), true);
+
+  // 策略层：两人群聊，只对 @ 目标成员 must
+  const settings = { memberImageMode: 'asked' };
+  const group = { id: 'g', messages: [], settings };
+  const trigger = { id: 'u5', senderType: 'user', senderId: 'user', content: '@乙 发张自拍', mentions: ['m2'] };
+  const policyA = resolveGroupImagePolicy({ group, member: memberA, settings, trigger, random: 1 });
+  const policyB = resolveGroupImagePolicy({ group, member: memberB, settings, trigger, random: 1 });
+  assert.equal(policyA.explicit, false);
+  assert.equal(policyA.allow, false);
+  assert.equal(policyB.explicit, true);
+  assert.equal(policyB.must, true);
+
+  // bot 触发含“照片”不算 explicit，不产生 must 级联
+  const botTrigger = { id: 'b1', senderType: 'bot', senderId: 'gm-1', content: '我刚拍了张照片' };
+  const policyBot = resolveGroupImagePolicy({
+    group, member: memberA, settings: { memberImageMode: 'auto' }, trigger: botTrigger, random: 1,
+  });
+  assert.equal(policyBot.explicit, false);
+  assert.equal(policyBot.must, false);
+  assert.equal(policyBot.allow, false);
+});
+
+test('resolveGroupImagePolicy：off / asked / auto 明确要图与冷却/随机策略', () => {
+  const member = { id: 'gm-su', name: '苏惜妍' };
+  const baseGroup = { id: 'g', messages: [], settings: {} };
+  const explicit = { id: 'u1', senderType: 'user', content: '发张自拍看看' };
+  const plain = { id: 'u2', senderType: 'user', content: '随便聊聊' };
+
+  const off = resolveGroupImagePolicy({
+    group: baseGroup, member, settings: { memberImageMode: 'off' }, trigger: explicit, random: 0,
+  });
+  assert.equal(off.mode, 'off');
+  assert.equal(off.allow, false);
+  assert.equal(off.must, false);
+  assert.equal(off.fallback, false);
+  assert.equal(off.reason, 'off');
+  assert.equal(off.maxPerTurn, 1);
+  assert.equal(off.cooldown, 3);
+
+  const askedPlain = resolveGroupImagePolicy({
+    group: baseGroup, member, settings: { memberImageMode: 'asked' }, trigger: plain, random: 0,
+  });
+  assert.equal(askedPlain.allow, false);
+  assert.equal(askedPlain.fallback, false);
+  assert.equal(askedPlain.reason, 'asked');
+
+  const askedExplicit = resolveGroupImagePolicy({
+    group: baseGroup, member, settings: { memberImageMode: 'asked' }, trigger: explicit, random: 0.99,
+  });
+  assert.equal(askedExplicit.allow, true);
+  assert.equal(askedExplicit.must, true);
+  assert.equal(askedExplicit.fallback, true);
+  assert.equal(askedExplicit.reason, 'explicit');
+
+  // auto：无历史图片视为冷却结束；随机低于 0.35 才主动发图
+  const autoAllow = resolveGroupImagePolicy({
+    group: baseGroup, member, settings: {}, trigger: plain, random: 0.1,
+  });
+  assert.equal(autoAllow.mode, 'auto');
+  assert.equal(autoAllow.cooldownElapsed, true);
+  assert.equal(autoAllow.allow, true);
+  assert.equal(autoAllow.must, false);
+  assert.equal(autoAllow.fallback, true);
+  assert.equal(autoAllow.reason, 'auto-roll');
+
+  const autoSkip = resolveGroupImagePolicy({
+    group: baseGroup, member, settings: {}, trigger: plain, random: 0.5,
+  });
+  assert.equal(autoSkip.allow, false);
+  assert.equal(autoSkip.fallback, false);
+  assert.equal(autoSkip.reason, 'skip');
+
+  // 场景关键词提高概率：0.5 在 0.65 下命中
+  const sceneAllow = resolveGroupImagePolicy({
+    group: baseGroup, member, settings: {}, trigger: { content: '今天天气真好，想出门' }, random: 0.5,
+  });
+  assert.equal(sceneAllow.allow, true);
+  assert.equal(sceneAllow.reason, 'auto-roll');
+
+  const lastImage = { id: 'b1', senderType: 'bot', content: '图', images: ['img-1'], status: 'done' };
+  const botMsg = (id, extra = {}) => ({ id, senderType: 'bot', content: '说话', status: 'done', ...extra });
+  const cooldownGroup = {
+    ...baseGroup,
+    messages: [
+      lastImage,
+      botMsg('b2'),
+      botMsg('sys1', { senderType: 'system', content: '系统' }),
+      botMsg('b3', { status: 'streaming' }),
+      botMsg('b4', { status: 'error' }),
+      botMsg('b5', { status: 'skipped' }),
+      botMsg('b6'),
+    ],
+  };
+  const inCooldown = resolveGroupImagePolicy({
+    group: cooldownGroup, member, settings: { memberImageCooldownTurns: 3 }, trigger: plain, random: 0,
+  });
+  assert.equal(inCooldown.cooldownElapsed, false);
+  assert.equal(inCooldown.allow, false);
+  assert.equal(inCooldown.fallback, false);
+  assert.equal(inCooldown.reason, 'cooldown');
+
+  const readyGroup = {
+    ...baseGroup,
+    messages: [lastImage, botMsg('b2'), botMsg('b3'), botMsg('b4')],
+  };
+  const ready = resolveGroupImagePolicy({
+    group: readyGroup, member, settings: { memberImageCooldownTurns: 3 }, trigger: plain, random: 0.1,
+  });
+  assert.equal(ready.cooldownElapsed, true);
+  assert.equal(ready.allow, true);
+  assert.equal(ready.reason, 'auto-roll');
+
+  // 明确要图不受冷却阻止
+  const explicitCooldown = resolveGroupImagePolicy({
+    group: cooldownGroup, member, settings: { memberImageCooldownTurns: 3 }, trigger: explicit, random: 0.99,
+  });
+  assert.equal(explicitCooldown.allow, true);
+  assert.equal(explicitCooldown.must, true);
+  assert.equal(explicitCooldown.reason, 'explicit');
+
+  // meta.imageRequests 也算历史图片；random 支持函数
+  const metaImageGroup = {
+    ...baseGroup,
+    messages: [
+      { id: 'x1', senderType: 'bot', content: 'x', status: 'done', meta: { imageRequests: [{ prompt: 'p' }] } },
+      botMsg('x2'),
+    ],
+  };
+  const metaCooldown = resolveGroupImagePolicy({
+    group: metaImageGroup, member, settings: { memberImageCooldownTurns: 2 }, trigger: plain, random: () => 0,
+  });
+  assert.equal(metaCooldown.cooldownElapsed, false);
+  assert.equal(metaCooldown.reason, 'cooldown');
+
+  // random:null 不应触发随机（确定性不主动发图）
+  const nullRandom = resolveGroupImagePolicy({
+    group: baseGroup, member, settings: {}, trigger: plain, random: null,
+  });
+  assert.equal(nullRandom.allow, false);
+  assert.equal(nullRandom.reason, 'skip');
+});
+
+test('buildFallbackGroupImageRequest：只用当前成员外观生成英文标签兜底，不泄露他人/密钥', () => {
+  const { group, state } = createFixtures();
+  const member = group.members.find((item) => item.id === 'gm-su');
+  const before = JSON.stringify({ group, state, member });
+  const request = buildFallbackGroupImageRequest({ group, member, state, trigger: '发张自拍看看' });
+  assert.equal(JSON.stringify({ group, state, member }), before, '不得修改入参');
+  assert.equal(request.fallback, true);
+  assert.equal(request.reason, 'fallback');
+  assert.deepEqual(request.characters, ['苏惜妍']);
+  assert.ok(/^[\u4e00-\u9fff]{5,12}$/.test(request.title), `title 应为 5-12 字中文：${request.title}`);
+  assert.equal(/[\u3400-\u9fff]/.test(request.prompt), false, 'prompt 不应包含中文');
+  for (const part of ['photorealistic', 'selfie', 'upper body', 'looking at viewer', 'natural light', 'casual', 'brown eyes', 'white blouse']) {
+    assert.ok(request.prompt.toLowerCase().includes(part.toLowerCase()), `缺少标签：${part}`);
+  }
+  const all = JSON.stringify(request);
+  for (const secret of ['violet eyes', 'dark eyes', 'sk-state-secret', '林兰馨', 'GM_SHARED_DESC', 'SU_SECRET_MARKER']) {
+    assert.equal(all.includes(secret), false, `不应泄露：${secret}`);
+  }
+  const eating = buildFallbackGroupImageRequest({ group, member, state, trigger: '在食堂吃饭' });
+  assert.match(eating.prompt, /eating/);
+  assert.equal(/[\u3400-\u9fff]/.test(eating.prompt), false);
+  const bare = buildFallbackGroupImageRequest({});
+  assert.ok(bare.prompt.length > 0);
+  assert.equal(/[\u3400-\u9fff]/.test(bare.prompt), false);
+  assert.equal(bare.fallback, true);
+  assert.deepEqual(bare.characters, ['成员']);
+  assert.ok(/^[\u4e00-\u9fff]{5,12}$/.test(bare.title));
+});
+
+test('buildGroupImageInstruction：传入 policy 时 off 为空、允许/禁止本轮许可与代码块不算正文说明', () => {
+  const baseSettings = { memberImageMode: 'auto', memberImageMaxPerTurn: 2 };
+  assert.equal(buildGroupImageInstruction({
+    memberName: '苏惜妍', settings: baseSettings, policy: { mode: 'off' },
+  }), '');
+
+  const denied = buildGroupImageInstruction({
+    memberName: '苏惜妍',
+    settings: baseSettings,
+    policy: { mode: 'auto', allow: false, must: false, fallback: false, reason: 'cooldown', maxPerTurn: 2 },
+  });
+  assert.match(denied, /【群聊发图规则/);
+  assert.match(denied, /```img/);
+  assert.match(denied, /本轮不发图/);
+  assert.match(denied, /冷却/);
+  assert.match(denied, /本轮不要输出 ```img 代码块/);
+  assert.match(denied, /代码块不算正文/);
+  assert.match(denied, /最多 2 张/);
+  assert.equal(denied.includes('可以主动发图'), false, '本轮被拒时不应再说可以主动发图');
+
+  const allowed = buildGroupImageInstruction({
+    memberName: '苏惜妍',
+    settings: baseSettings,
+    policy: { mode: 'auto', allow: true, must: false, fallback: true, reason: 'auto-roll', maxPerTurn: 2 },
+  });
+  assert.match(allowed, /本轮已获准主动发图（最多 2 张）/);
+  assert.match(allowed, /兜底图/);
+  assert.match(allowed, /代码块不算正文/);
+  assert.equal(allowed.includes('本轮不要输出'), false);
+  assert.equal(allowed.includes('可以主动发图'), false);
+  assert.equal(/可选|若决定|不想发/.test(allowed), false, '获许可时不应写成可选');
+
+  const must = buildGroupImageInstruction({
+    memberName: '苏惜妍',
+    settings: { ...baseSettings, memberImageMode: 'asked' },
+    policy: { mode: 'asked', allow: true, must: true, fallback: true, reason: 'explicit', maxPerTurn: 2 },
+  });
+  assert.match(must, /用户这轮明确要图/);
+  assert.match(must, /不要只口头答应/);
+  assert.match(must, /不要只回 PASS/);
+  assert.match(must, /代码块不算正文/);
+
+  // 形状不完整的 policy（{}）不应被当成禁止；按 settings 解析并保留格式说明。
+  const incomplete = buildGroupImageInstruction({
+    memberName: '苏惜妍', settings: baseSettings, policy: {},
+  });
+  assert.match(incomplete, /【群聊发图规则/);
+  assert.match(incomplete, /```img/);
+  assert.ok(incomplete.includes('可以主动发图'));
+  assert.equal(incomplete.includes('本轮限制'), false);
+});
+
+test('computeImageCooldown：忽略非公开与失败占位图片；queued/done 才算有效历史图片', () => {
+  const member = { id: 'm1', name: '甲' };
+  const plain = { id: 'u1', senderType: 'user', senderId: 'user', content: '随便聊聊' };
+  const normal = (id) => ({ id, senderType: 'bot', senderId: 'm2', content: '说话', status: 'done' });
+  const base = { id: 'g', messages: [] };
+
+  const ignored = {
+    ...base,
+    messages: [
+      { id: 'h1', senderType: 'bot', content: '图', images: ['x.png'], status: 'done', deleted: true },
+      { id: 'e1', senderType: 'bot', content: '图', images: [{ status: 'error', file: '' }], status: 'done' },
+      {
+        id: 'e2', senderType: 'bot', content: '图', images: [{ status: 'error', file: '' }],
+        status: 'done', meta: { imageRequests: [{ prompt: 'p' }] },
+      },
+      { id: 'p1', senderType: 'bot', content: '图', images: ['x.png'], status: 'done', meta: { private: true } },
+      { id: 's1', senderType: 'bot', content: '图', images: ['x.png'], status: 'streaming' },
+      normal('n1'),
+      normal('n2'),
+    ],
+  };
+  const ignoredPolicy = resolveGroupImagePolicy({
+    group: ignored, member, settings: { memberImageCooldownTurns: 3 }, trigger: plain, random: 0.9,
+  });
+  assert.equal(ignoredPolicy.cooldownElapsed, true, '非公开/失败占位不应算已发图');
+  assert.equal(ignoredPolicy.reason, 'skip');
+
+  const validQueued = { id: 'v1', senderType: 'bot', content: '图', images: [{ status: 'queued', file: '' }], status: 'done' };
+  const cooling = { ...base, messages: [validQueued, normal('n1'), normal('n2')] };
+  const coolingPolicy = resolveGroupImagePolicy({
+    group: cooling, member, settings: { memberImageCooldownTurns: 3 }, trigger: plain, random: 0,
+  });
+  assert.equal(coolingPolicy.cooldownElapsed, false);
+  assert.equal(coolingPolicy.reason, 'cooldown');
+
+  const ready = { ...base, messages: [validQueued, normal('n1'), normal('n2'), normal('n3')] };
+  const readyPolicy = resolveGroupImagePolicy({
+    group: ready, member, settings: { memberImageCooldownTurns: 3 }, trigger: plain, random: 0.9,
+  });
+  assert.equal(readyPolicy.cooldownElapsed, true);
+  assert.equal(readyPolicy.reason, 'skip');
+});
+
+test('buildFallbackGroupImageRequest：非共享且无自己档案时不串用用户/其他角色外观', () => {
+  const state = {
+    personas: [{ id: 'p1', name: '甲角色' }],
+    appearanceArchives: {
+      p1: {
+        characters: {
+          阿振: { name: '阿振', eyes: 'dark eyes', hair: 'short black hair', clothing: 'dark hoodie', isUser: true },
+          乙角色: { name: '乙角色', eyes: 'violet eyes', hair: 'long purple hair', clothing: 'red dress' },
+        },
+        present: ['阿振', '乙角色'],
+      },
+    },
+    settings: { userName: '阿振', userAppearanceTags: '1boy, short black hair' },
+  };
+  const group = {
+    id: 'g', name: '测试群', members: [{ id: 'm1', name: '甲', personaId: 'p1' }], messages: [],
+  };
+  const member = group.members[0];
+  const request = buildFallbackGroupImageRequest({ group, member, state, trigger: '发张自拍' });
+  assert.deepEqual(request.characters, ['甲']);
+  const all = JSON.stringify(request);
+  for (const secret of ['dark eyes', 'violet eyes', 'short black hair', 'dark hoodie', 'red dress', 'long purple hair', '阿振', '乙角色']) {
+    assert.equal(all.includes(secret), false, `不应串用他人外观：${secret}`);
+  }
+  assert.match(request.prompt, /photorealistic/, '无画风资料时回退写实');
+});
+
+test('buildFallbackGroupImageRequest：复用 detectAvatarStyle，二次元角色不写实', () => {
+  const state = {
+    personas: [{
+      id: 'p-anime', name: '小动漫', description: '二次元校园少女',
+      appearanceTags: 'anime style, 1girl, blue eyes, twin tails',
+    }],
+    appearanceArchives: {},
+    settings: { userName: '阿振' },
+  };
+  const group = { id: 'g', members: [{ id: 'm1', name: '小动漫', personaId: 'p-anime' }], messages: [] };
+  const member = group.members[0];
+  const request = buildFallbackGroupImageRequest({ group, member, state, trigger: '发张自拍' });
+  const prompt = request.prompt.toLowerCase();
+  assert.ok(prompt.includes('anime') || prompt.includes('illustration'), `应推导二次元画风：${request.prompt}`);
+  assert.equal(prompt.includes('photorealistic'), false);
+  assert.equal(/[\u3400-\u9fff]/.test(request.prompt), false);
 });
 
 console.log(`\n${passed} 项群聊媒体/资料纯逻辑测试全部通过。`);

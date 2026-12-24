@@ -24,7 +24,8 @@
 import { normalizeGroupMessage, appendMessage as coreAppendMessage } from './groupChatCore.js';
 import { buildRoleGuardMessage } from './roleGuard.js';
 import { resolveMacros } from './characters.js';
-import { presetPromptOf, resolveSessionPreset } from './library.js';
+import { presetPromptOf } from './library.js';
+import { resolveGroupMemberPreset } from './groupPreset.js';
 import { buildWorldInfoDetailed } from './worldinfo.js';
 import { appearanceSummary } from './appearanceArchive.js';
 import {
@@ -640,9 +641,8 @@ export function buildPrivateMessages(input = {}) {
     || null;
   const charName = clip(persona?.name || member?.personaName || member?.characterName || memberName, 80) || memberName;
 
-  const presets = Array.isArray(state?.presets) ? state.presets.filter((item) => item && typeof item === 'object') : [];
-  let preset = (member?.presetId && presets.find((item) => item.id === member.presetId)) || null;
-  if (!preset && presets.length) preset = resolveSessionPreset(presets, state?.settings?.defaultPresetId) || null;
+  // 群成员私聊专用预设：成员显式 presetId 优先，否则使用私聊变体（不含群聊/PASS/@ 措辞）；不回退全局 defaultPresetId。
+  const preset = resolveGroupMemberPreset({ group, member, state, scope: 'private' });
 
   const allBooks = Array.isArray(state?.worldBooks) ? state.worldBooks.filter((item) => item && typeof item === 'object') : [];
   const bookIds = Array.isArray(member?.worldBookIds)

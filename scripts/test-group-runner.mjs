@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { runGroupBurst, cancelGroupBurst, stopGroup, resolveMemberProvider, runPrivateMessage } from '../src/groupRunner.js';
+import { GROUP_CHAT_PRESET_ID } from '../src/groupPreset.js';
 
 let passed = 0;
 let failed = 0;
@@ -885,7 +886,7 @@ const IMG_BLOCK = '```img\n{"title":"测试画面","characters":["甲","乙"],"p
 
 await test('成员输出含 img 块与密语块：公开正文剥离，meta 与 member-done 事件带出 imageRequests/whispers', async () => {
   const state = makeState();
-  const group = withUser(makeGroup());
+  const group = withUser(makeGroup(), '发张自拍看看');
   const raw = `@乙 你看这个\n${IMG_BLOCK}\n<<whisper to="乙">>只告诉你<</whisper>><<whisper to="甲">>对自己说<</whisper>><<whisper to="不存在">>无效<</whisper>>`;
   const client = createMockClient(() => ({ content: raw }));
   const deps = makeDeps({ plans: [{ order: ['m1'], end: true }] });
@@ -933,7 +934,7 @@ await test('只有密语没有公开正文：状态 done，公开消息显示（
 
 await test('纯 img 块消息保持 done、content 为空，不按 skipped 处理；无正文无图无密语才 skipped', async () => {
   const state = makeState();
-  const group = withUser(makeGroup());
+  const group = withUser(makeGroup(), '发张自拍看看');
   const client = createMockClient(() => ({ content: IMG_BLOCK }));
   const deps = makeDeps({ plans: [{ order: ['m1'], end: true }] });
   const { result, updates } = await executeBurst({ group, state, client, deps, trigger: group.messages[0] });
@@ -1262,6 +1263,298 @@ await test('runPrivateMessage：成员无可用接口时写 error 并发布 priv
   const errorEvent = updates.find((item) => item.event.type === 'private-error');
   assert.ok(errorEvent);
   assert.equal(errorEvent.event.final, true);
+});
+
+// ---------------------------------------------------------------------------
+// 13. 群聊专用预设 + 每轮发图兜底
+// ---------------------------------------------------------------------------
+await test('默认使用群聊专用预设而非全局 defaultPresetId；成员显式 presetId 仍生效', async () => {
+  const bigDefault = {
+    id: 'preset-default',
+    name: '全局大预设',
+    entries: [{
+      id: 'e-big', enabled: true, role: 'system', position: 'system',
+      content: `GLOBAL_DEFAULT_PRESET_MARKER ${'x'.repeat(20000)}`,
+    }],
+  };
+  const memberPreset = {
+    id: 'preset-member',
+    name: '成员预设',
+    entries: [{
+      id: 'e-member', enabled: true, role: 'system', position: 'system',
+      content: 'MEMBER_PRESET_MARKER',
+    }],
+  };
+  const state = makeState({ presets: [bigDefault, memberPreset] });
+  const presetsBefore = JSON.stringify(state.presets);
+
+  const group = withUser(makeGroup());
+  const client = createMockClient(() => ({ content: '普通回复' }));
+  const result = await runGroupBurst({
+    group,
+    triggerMessage: group.messages[0],
+    state,
+    chatClient: client,
+    planTurns: () => ({ order: ['m1'], end: true }),
+    nextTurnBudget: () => 3,
+    onUpdate: () => {},
+    eventTimeoutMs: 20,
+  });
+  assert.equal(result.replies, 1);
+  const system = client.starts[0].messages[0].content;
+  assert.ok(system.includes('群聊里是一个真实的群成员'), '应注入群聊专用预设');
+  assert.equal(system.includes('GLOBAL_DEFAULT_PRESET_MARKER'), false, '不应回退全局默认预设');
+  assert.ok(system.length < 20000, '群聊提示词不应因全局大预设膨胀');
+  assert.equal(JSON.stringify(state.presets), presetsBefore);
+  assert.equal(state.presets.some((item) => item && item.id === GROUP_CHAT_PRESET_ID), false);
+  // 群聊专用预设 temperature/maxTokens 为 null，不覆盖全局设置。
+  assert.equal(client.starts[0].options.temperature, 0.65);
+  assert.equal(client.starts[0].options.maxTokens, 1234);
+
+  // 成员显式绑定 presetId 时优先使用该预设；成员显式 temperature/maxTokens 再优先。
+  const explicitMembers = baseMembers.map((member) => (
+    member.id === 'm1'
+      ? { ...member, presetId: 'preset-member', temperature: 0.3, maxTokens: 555 }
+      : member
+  ));
+  const group2 = withUser(makeGroup({ members: explicitMembers }));
+  const client2 = createMockClient(() => ({ content: '普通回复' }));
+  await runGroupBurst({
+    group: group2,
+    triggerMessage: group2.messages[0],
+    state,
+    chatClient: client2,
+    planTurns: () => ({ order: ['m1'], end: true }),
+    nextTurnBudget: () => 3,
+    onUpdate: () => {},
+    eventTimeoutMs: 20,
+  });
+  const system2 = client2.starts[0].messages[0].content;
+  assert.ok(system2.includes('MEMBER_PRESET_MARKER'));
+  assert.equal(system2.includes('GLOBAL_DEFAULT_PRESET_MARKER'), false);
+  assert.equal(client2.starts[0].options.temperature, 0.3);
+  assert.equal(client2.starts[0].options.maxTokens, 555);
+});
+
+await test('主动发图兜底：用户明确要图但模型只回文字时自动生成 imageRequests 并写入消息/事件', async () => {
+  const state = makeState({
+    appearanceArchives: {
+      p1: {
+        characters: {
+          甲角色: { name: '甲角色', eyes: 'brown eyes', hair: 'black hair', clothing: 'white shirt' },
+        },
+        present: ['甲角色'],
+      },
+    },
+  });
+  const group = withUser(makeGroup(), '发张自拍看看');
+  const trigger = group.messages[0];
+  const client = createMockClient(() => ({ content: '好呀，等我一下' }));
+  const deps = makeDeps({ plans: [{ order: ['m1'], end: true }] });
+  const { result, updates } = await executeBurst({ group, state, client, deps, trigger });
+  const bot = botMessages(result.group)[0];
+  assert.ok(bot);
+  assert.equal(bot.status, 'done');
+  assert.equal(bot.content, '好呀，等我一下');
+  assert.equal(Array.isArray(bot.meta.imageRequests), true);
+  assert.equal(bot.meta.imageRequests.length, 1);
+  const request = bot.meta.imageRequests[0];
+  assert.equal(request.fallback, true);
+  assert.equal(request.reason, 'fallback');
+  assert.deepEqual(request.characters, ['甲']);
+  assert.match(request.prompt, /photorealistic/);
+  assert.match(request.prompt, /brown eyes/);
+  assert.match(request.title, /^[\u4e00-\u9fff]{5,12}$/);
+  assert.equal(JSON.stringify(request).includes('sk-'), false);
+  const done = updates.find((item) => item.event.type === 'member-done');
+  assert.ok(done);
+  assert.equal(done.event.imageRequests.length, 1);
+  assert.equal(done.event.imageRequests[0].fallback, true);
+  const buildInput = deps.buildCalls[0];
+  assert.equal(buildInput.imagePolicy.allow, true);
+  assert.equal(buildInput.imagePolicy.must, true);
+  assert.equal(buildInput.imagePolicy.fallback, true);
+  assert.equal(buildInput.imagePolicy.reason, 'explicit');
+});
+
+await test('模型已输出 img 块时不再重复补兜底图（即使本轮明确要图）', async () => {
+  const state = makeState();
+  const group = withUser(makeGroup(), '发张自拍看看');
+  const raw = `给你看\n${IMG_BLOCK}`;
+  const client = createMockClient(() => ({ content: raw }));
+  const deps = makeDeps({ plans: [{ order: ['m1'], end: true }] });
+  const { result, updates } = await executeBurst({ group, state, client, deps, trigger: group.messages[0] });
+  const bot = botMessages(result.group)[0];
+  assert.ok(bot);
+  assert.equal(bot.status, 'done');
+  assert.equal(bot.content, '给你看');
+  assert.equal(bot.meta.imageRequests.length, 1);
+  assert.equal(bot.meta.imageRequests[0].title, '测试画面');
+  assert.equal(bot.meta.imageRequests[0].prompt, 'a test scene in classroom');
+  assert.equal(bot.meta.imageRequests[0].fallback, undefined);
+  const done = updates.find((item) => item.event.type === 'member-done');
+  assert.ok(done);
+  assert.equal(done.event.imageRequests.length, 1);
+  assert.equal(done.event.imageRequests[0].title, '测试画面');
+});
+
+await test('auto 主动发图命中但模型漏图时自动补 1 条兜底请求；off 模式不补', async () => {
+  const state = makeState();
+  const group = withUser(makeGroup({ settings: { memberImageMode: 'auto', memberImageCooldownTurns: 3 } }), '随便聊聊');
+  const originalRandom = Math.random;
+  Math.random = () => 0.01;
+  try {
+    const client = createMockClient(() => ({ content: '今天挺开心的' }));
+    const deps = makeDeps({ plans: [{ order: ['m1'], end: true }] });
+    const { result } = await executeBurst({ group, state, client, deps, trigger: group.messages[0] });
+    const bot = botMessages(result.group)[0];
+    assert.ok(bot);
+    assert.equal(bot.status, 'done');
+    assert.equal(bot.content, '今天挺开心的');
+    assert.equal(bot.meta.imageRequests.length, 1);
+    assert.equal(bot.meta.imageRequests[0].fallback, true);
+    assert.equal(deps.buildCalls[0].imagePolicy.reason, 'auto-roll');
+    assert.equal(deps.buildCalls[0].imagePolicy.allow, true);
+    assert.equal(deps.buildCalls[0].imagePolicy.must, false);
+  } finally {
+    Math.random = originalRandom;
+  }
+
+  const offGroup = withUser(makeGroup({ settings: { memberImageMode: 'off' } }), '发张自拍看看');
+  const offClient = createMockClient(() => ({ content: '不给看' }));
+  const offDeps = makeDeps({ plans: [{ order: ['m1'], end: true }] });
+  const off = await executeBurst({
+    group: offGroup, state, client: offClient, deps: offDeps, trigger: offGroup.messages[0],
+  });
+  const offBot = botMessages(off.result.group)[0];
+  assert.ok(offBot);
+  assert.equal(offBot.status, 'done');
+  assert.equal(offBot.meta.imageRequests, undefined);
+});
+
+await test('用户明确要图时模型回 PASS 不静默跳过：改走兜底图片消息', async () => {
+  const state = makeState();
+  const group = withUser(makeGroup(), '发张自拍看看');
+  const client = createMockClient(() => ({ content: 'PASS' }));
+  const deps = makeDeps({ plans: [{ order: ['m1'], end: true }] });
+  const { result, updates } = await executeBurst({ group, state, client, deps, trigger: group.messages[0] });
+  const bot = botMessages(result.group)[0];
+  assert.ok(bot);
+  assert.equal(bot.status, 'done');
+  assert.equal(bot.content, '');
+  assert.equal(bot.meta.pass, undefined);
+  assert.equal(bot.meta.imageRequests.length, 1);
+  assert.equal(bot.meta.imageRequests[0].fallback, true);
+  assert.equal(bot.meta.mustImageFallback, true);
+  assert.equal(result.replies, 1);
+  assert.equal(result.skipped, 0);
+  const done = updates.find((item) => item.event.type === 'member-done');
+  assert.ok(done);
+  assert.equal(done.event.imageRequests.length, 1);
+  assert.equal(done.event.imageRequests[0].fallback, true);
+  assert.equal(updates.some((item) => item.event.type === 'member-skipped'), false);
+});
+
+await test('未获许可时模型输出 img 块不生成图片任务（off / asked 普通消息 / 冷却），正文仍保留', async () => {
+  const state = makeState();
+  const raw = `正文还在\n${IMG_BLOCK}`;
+
+  const offGroup = withUser(makeGroup({ settings: { memberImageMode: 'off' } }), '发张自拍看看');
+  const offClient = createMockClient(() => ({ content: raw }));
+  const offDeps = makeDeps({ plans: [{ order: ['m1'], end: true }] });
+  const off = await executeBurst({ group: offGroup, state, client: offClient, deps: offDeps, trigger: offGroup.messages[0] });
+  const offBot = botMessages(off.result.group)[0];
+  assert.ok(offBot);
+  assert.equal(offBot.status, 'done');
+  assert.equal(offBot.content, '正文还在');
+  assert.equal(offBot.meta.imageRequests, undefined);
+  assert.equal(offDeps.buildCalls[0].imagePolicy.allow, false);
+
+  const askedGroup = withUser(makeGroup({ settings: { memberImageMode: 'asked' } }), '今天怎么样');
+  const askedClient = createMockClient(() => ({ content: raw }));
+  const askedDeps = makeDeps({ plans: [{ order: ['m1'], end: true }] });
+  const asked = await executeBurst({ group: askedGroup, state, client: askedClient, deps: askedDeps, trigger: askedGroup.messages[0] });
+  const askedBot = botMessages(asked.result.group)[0];
+  assert.ok(askedBot);
+  assert.equal(askedBot.status, 'done');
+  assert.equal(askedBot.content, '正文还在');
+  assert.equal(askedBot.meta.imageRequests, undefined);
+  assert.equal(askedDeps.buildCalls[0].imagePolicy.reason, 'asked');
+  assert.equal(askedDeps.buildCalls[0].imagePolicy.allow, false);
+
+  const imageMsg = {
+    id: 'img-bot', senderType: 'bot', senderId: 'm2', senderName: '乙', content: '图',
+    images: ['x.png'], status: 'done', createdAt: '2026-12-24T00:00:00.000Z',
+  };
+  const botAfter = {
+    id: 'bot-after', senderType: 'bot', senderId: 'm2', senderName: '乙', content: '说话',
+    status: 'done', createdAt: '2026-12-24T00:00:01.000Z',
+  };
+  const cooldownGroup = withUser(makeGroup({
+    settings: { memberImageMode: 'auto', memberImageCooldownTurns: 3 },
+    messages: [imageMsg, botAfter],
+  }), '随便聊聊');
+  const cooldownClient = createMockClient(() => ({ content: raw }));
+  const cooldownDeps = makeDeps({ plans: [{ order: ['m1'], end: true }] });
+  const cooldown = await executeBurst({
+    group: cooldownGroup, state, client: cooldownClient, deps: cooldownDeps, trigger: cooldownGroup.messages[0],
+  });
+  const cooldownBot = cooldown.result.group.messages.find((message) => message.senderType === 'bot' && message.senderId === 'm1');
+  assert.ok(cooldownBot);
+  assert.equal(cooldownBot.status, 'done');
+  assert.equal(cooldownBot.content, '正文还在');
+  assert.equal(cooldownBot.meta.imageRequests, undefined);
+  assert.equal(cooldownDeps.buildCalls[0].imagePolicy.reason, 'cooldown');
+  assert.equal(cooldownDeps.buildCalls[0].imagePolicy.allow, false);
+});
+
+await test('获许可时模型输出多块 img 按 maxPerTurn 截断，不超限', async () => {
+  const state = makeState();
+  const imgBlock = (title) => `\`\`\`img\n${JSON.stringify({ title, characters: ['甲'], prompt: `scene ${title}` })}\n\`\`\``;
+  const raw = `正文\n${imgBlock('图一')}\n${imgBlock('图二')}\n${imgBlock('图三')}`;
+  const group = withUser(makeGroup({
+    settings: { memberImageMode: 'auto', memberImageMaxPerTurn: 2 },
+  }), '发张自拍看看');
+  const client = createMockClient(() => ({ content: raw }));
+  const deps = makeDeps({ plans: [{ order: ['m1'], end: true }] });
+  const { result, updates } = await executeBurst({ group, state, client, deps, trigger: group.messages[0] });
+  const bot = botMessages(result.group)[0];
+  assert.ok(bot);
+  assert.equal(bot.status, 'done');
+  assert.equal(bot.content, '正文');
+  assert.equal(bot.meta.imageRequests.length, 2);
+  assert.deepEqual(bot.meta.imageRequests.map((item) => item.title), ['图一', '图二']);
+  assert.equal(deps.buildCalls[0].imagePolicy.maxPerTurn, 2);
+  const done = updates.find((item) => item.event.type === 'member-done');
+  assert.ok(done);
+  assert.equal(done.event.imageRequests.length, 2);
+});
+
+await test('runPrivateMessage：模型偶发 PASS 不再原样展示', async () => {
+  const state = makeState();
+  const group = withUser(makeGroup());
+  const member = group.members[0];
+  const thread = makePrivateThread([privateUserMessage('在吗')]);
+  const client = createMockClient(() => ({ content: 'PASS' }));
+  const updates = [];
+  const result = await runPrivateMessage({
+    group,
+    member,
+    state,
+    thread,
+    chatClient: client,
+    onUpdate: (updatedThread, event) => updates.push({ thread: updatedThread, event }),
+  });
+  assert.equal(result.outcome, 'done');
+  assert.notEqual(result.content, 'PASS');
+  assert.equal(result.content, '……');
+  const doneEvent = updates.find((item) => item.event.type === 'private-done');
+  assert.ok(doneEvent);
+  assert.equal(doneEvent.event.content, '……');
+  const assistant = result.thread.messages.find((item) => item.senderType === 'bot');
+  assert.equal(assistant.status, 'done');
+  assert.notEqual(assistant.content, 'PASS');
+  assert.equal(assistant.content, '……');
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

@@ -458,9 +458,11 @@ test('小手机：GroupChat 接入抽屉/头像入口/未读红点与全部新 p
   }
 });
 
-test('小手机·抽屉：资料/相册/动态/私聊/密语页签与交互', () => {
+test('小手机·真实手机 UI：锁屏上滑解锁 + 主屏 App 网格 + 保留全部既有功能', () => {
   assert.ok(drawer.includes("from './groupMedia.js'"));
   assert.ok(drawer.includes("from './groupPrivate.js'"));
+  assert.ok(drawer.includes("from './groupPreset.js'"));
+  assert.ok(drawer.includes('GROUP_CHAT_PRESET'));
   assert.ok(drawer.includes('deriveMemberProfile'));
   assert.ok(drawer.includes('collectMemberImages'));
   assert.ok(drawer.includes('collectMemberMoments'));
@@ -469,18 +471,94 @@ test('小手机·抽屉：资料/相册/动态/私聊/密语页签与交互', ()
   assert.ok(drawer.includes('countMemberUnread'));
   assert.ok(drawer.includes('export function GroupImageLightbox'));
   assert.ok(drawer.includes('export default function GroupMemberDrawer'));
-  for (const tab of ["label: '资料'", "label: '相册'", "label: '动态'", "label: '私聊'", "label: '密语'"]) {
-    assert.ok(drawer.includes(tab), `缺少页签：${tab}`);
+  for (const tab of ["label: '资料'", "label: '相册'", "label: '动态'", "label: '私聊'", "label: '密语'", "label: '便签'", "label: '日历'", "label: '设置'"]) {
+    assert.ok(drawer.includes(tab), `缺少 app 文案：${tab}`);
   }
   assert.ok(drawer.includes('whisperEnabled !== false'));
   assert.ok(drawer.includes('privateChatEnabled !== false'));
   assert.ok(drawer.includes('momentsEnabled !== false'));
+
+  // 真实手机外壳：全屏覆盖层 + 居中手机壳 + 状态栏/灵动岛/Home 指示条/关闭按钮 + a11y
+  assert.ok(drawer.includes('className="gmd-drawer"'));
+  assert.ok(drawer.includes('className="gmd-phone"'));
+  assert.ok(drawer.includes('gmd-phone-screen'));
+  assert.ok(drawer.includes('gmd-wallpaper'));
+  assert.ok(drawer.includes('className="gmd-statusbar"'));
+  assert.ok(drawer.includes('className="gmd-island"'));
+  assert.ok(drawer.includes('className="gmd-homebar"'));
+  assert.ok(drawer.includes('aria-label="关闭小手机"'));
+  assert.ok(drawer.includes('useModalA11y'));
+  assert.ok(drawer.includes('GroupImageLightbox'));
+
+  // 锁屏：默认显示、实时时钟（30s 定时器清理）、日期/星期、成员信息、未读通知摘要
+  assert.ok(drawer.includes('const [locked, setLocked] = useState(true)'));
+  assert.ok(drawer.includes('function renderLockScreen'));
+  assert.ok(drawer.includes('setInterval(() => setNow(new Date()), 30000)'));
+  assert.ok(drawer.includes('clearInterval(timer)'));
+  assert.ok(drawer.includes('formatClock'));
+  assert.ok(drawer.includes('formatLockDate'));
+  assert.ok(drawer.includes('WEEKDAYS'));
+  assert.ok(drawer.includes('gmd-lock-clock'));
+  assert.ok(drawer.includes('gmd-lock-avatar'));
+  assert.ok(drawer.includes('gmd-lock-notifs'));
+  assert.ok(drawer.includes('条私聊未读'));
+  assert.ok(drawer.includes('条密语未读'));
+  assert.ok(drawer.includes('条动态'));
+  // 上滑手势（>60px）+ 点击/Enter/Space 解锁 + 上滑提示与箭头
+  assert.ok(drawer.includes('LOCK_SWIPE_THRESHOLD = 60'));
+  assert.ok(drawer.includes('onPointerDown={handleLockPointerDown}'));
+  assert.ok(drawer.includes('onPointerMove={handleLockPointerMove}'));
+  assert.ok(drawer.includes('onPointerUp={handleLockPointerUp}'));
+  assert.ok(drawer.includes('onPointerCancel={handleLockPointerCancel}'));
+  assert.ok(drawer.includes('setPointerCapture'));
+  assert.ok(drawer.includes('upDistance >= LOCK_SWIPE_THRESHOLD'));
+  assert.ok(drawer.includes('上滑解锁'));
+  assert.ok(drawer.includes('ChevronUp'));
+  assert.ok(drawer.includes("event.key !== 'Enter' && event.key !== ' '"));
+  assert.ok(drawer.includes('resolveInitialApp'));
+  assert.ok(drawer.includes("wanted === 'profile' || wanted === 'home'"));
+  // 锁屏按钮 / 返回主屏 / Home 指示条
+  assert.ok(drawer.includes('function lockPhone'));
+  assert.ok(drawer.includes('function handleHomeBar'));
+  assert.ok(drawer.includes('aria-label="锁屏"'));
+  assert.ok(drawer.includes('返回主屏'));
+  assert.ok(drawer.includes('回到主屏'));
+  assert.ok(drawer.includes('is-locked'));
+  assert.ok(drawer.includes('is-home'));
+  assert.ok(drawer.includes('is-app'));
+
+  // 主屏：小组件 + App 网格 + Dock
+  assert.ok(drawer.includes('function renderHomeScreen'));
+  assert.ok(drawer.includes('gmd-home-widget'));
+  assert.ok(drawer.includes('gmd-widget-avatar'));
+  assert.ok(drawer.includes('gmd-widget-chips'));
+  assert.ok(drawer.includes('gmd-app-grid'));
+  assert.ok(drawer.includes('gmd-app-tile'));
+  assert.ok(drawer.includes('gmd-app-badge'));
+  assert.ok(drawer.includes('gmd-dock'));
+  assert.ok(drawer.includes('gmd-dock-item'));
+  assert.ok(drawer.includes('const PHONE_APPS ='));
+  assert.ok(drawer.includes("DOCK_APP_IDS = ['private', 'album', 'moments', 'profile']"));
+  assert.ok(drawer.includes('function renderAppPage'));
+  assert.ok(drawer.includes('gmd-app-head'));
+  assert.ok(drawer.includes('gmd-app-title'));
+  // 未读/计数角标：私聊未读、密语未读、相册/动态数量
+  assert.ok(drawer.includes('appBadges.private'));
+  assert.ok(drawer.includes('appBadges.whisper'));
+  assert.ok(drawer.includes('appBadges.album'));
+  assert.ok(drawer.includes('appBadges.moments'));
+  assert.ok(drawer.includes("(app.id === 'whisper' ? whisperEnabled : true)"));
+  assert.ok(drawer.includes('privateEnabled === false'));
+  assert.ok(drawer.includes('momentsEnabled === false'));
+
   // 头部：群名片/角色卡名/身份标签/签名/头像预览
   assert.ok(drawer.includes('title="群名片"'));
   assert.ok(drawer.includes('角色卡：'));
   assert.ok(drawer.includes('gmd-role-tag'));
   assert.ok(drawer.includes('gmd-signature'));
   assert.ok(drawer.includes('openAvatarPreview'));
+  assert.ok(drawer.includes('function renderMemberHead'));
+
   // 资料页：外观/简介/标签/统计/模型/操作
   assert.ok(drawer.includes('appearance'));
   for (const label of ['外观', '简介', '标签', '群内发言', '加入时间', '模型', '编辑资料', '@TA', '重新生成头像', '生成头像', '生成中…']) {
@@ -490,10 +568,14 @@ test('小手机·抽屉：资料/相册/动态/私聊/密语页签与交互', ()
   assert.ok(drawer.includes('onGenerateAvatar'));
   assert.ok(drawer.includes('onMention'));
   assert.ok(drawer.includes('avatarStatus'));
-  // 相册/动态空态
+
+  // 相册/动态空态与图片大图
   assert.ok(drawer.includes('TA 还没发过图片'));
   assert.ok(drawer.includes('TA 还没有动态'));
   assert.ok(drawer.includes('成员动态已关闭'));
+  assert.ok(drawer.includes('openAlbumImage'));
+  assert.ok(drawer.includes('GroupImageLightbox'));
+
   // 私聊：仅你与 TA 可见、Enter 发送、停止、清空、公开
   assert.ok(drawer.includes('仅你与'));
   assert.ok(drawer.includes('Enter 发送 · Shift+Enter 换行'));
@@ -510,16 +592,66 @@ test('小手机·抽屉：资料/相册/动态/私聊/密语页签与交互', ()
   assert.ok(drawer.includes('handlePublish'));
   assert.ok(drawer.includes('isMessagePublished'));
   assert.ok(drawer.includes('已公开'));
+  // 自动 markRead 在解锁且进入对应 app 后触发
+  assert.ok(drawer.includes("if (locked || activeTab !== 'private') return;"));
+  assert.ok(drawer.includes("if (locked || activeTab !== 'whisper') return;"));
+
   // 密语
   assert.ok(drawer.includes('AI 成员之间的悄悄话；群主可查看/公开'));
   assert.ok(drawer.includes('whisperTitle'));
   assert.ok(drawer.includes('whisperThreads.map'));
-  assert.ok(drawer.includes('GroupImageLightbox'));
-  // 抽屉样式
-  for (const sel of ['.gmd-drawer', '.gmd-scrim', '.gmd-tabs', '.gmd-album-grid', '.gmd-moments', '.gmd-private', '.gmd-whisper', '.gmd-lightbox', '.gmd-avatar-btn', '.gmd-send-btn']) {
+
+  // 便签：成员摘要 + 本机 localStorage 备注（按群/成员隔离，容错读写）
+  assert.ok(drawer.includes('function renderNotesTab'));
+  assert.ok(drawer.includes('gmd-notes-card'));
+  assert.ok(drawer.includes('gmd-note-input'));
+  assert.ok(drawer.includes('我的备注'));
+  assert.ok(drawer.includes('自动保存在本机，不会发送给模型'));
+  assert.ok(drawer.includes('NOTE_STORAGE_PREFIX'));
+  assert.ok(drawer.includes('localStorage'));
+  assert.ok(drawer.includes('encodeURIComponent'));
+
+  // 日历：真实当月网格、今天高亮、年月切换
+  assert.ok(drawer.includes('function renderCalendarTab'));
+  assert.ok(drawer.includes('buildMonthCells'));
+  assert.ok(drawer.includes('new Date(year, month + 1, 0).getDate()'));
+  assert.ok(drawer.includes('gmd-calendar'));
+  assert.ok(drawer.includes('gmd-cal-grid'));
+  assert.ok(drawer.includes('gmd-cal-cell'));
+  assert.ok(drawer.includes('is-today'));
+  assert.ok(drawer.includes('上个月'));
+  assert.ok(drawer.includes('下个月'));
+  assert.ok(drawer.includes('回到今天'));
+  assert.ok(drawer.includes('todayKey'));
+
+  // 设置：群聊专用预设信息卡（只读展示 name/description/systemPrompt）+ 手机/成员信息
+  assert.ok(drawer.includes('function renderSettingsTab'));
+  assert.ok(drawer.includes('gmd-settings-card'));
+  assert.ok(drawer.includes('GROUP_CHAT_PRESET?.name'));
+  assert.ok(drawer.includes('GROUP_CHAT_PRESET?.description'));
+  assert.ok(drawer.includes('GROUP_CHAT_PRESET?.systemPrompt'));
+  assert.ok(drawer.includes('群聊专用预设'));
+  assert.ok(drawer.includes('群聊专用预设只在手机中显示，不会出现在单聊/外部预设列表。'));
+  assert.ok(drawer.includes('gmd-preset-prompt'));
+  assert.ok(drawer.includes('成员与手机信息'));
+
+  // 手机样式：外壳/状态栏/锁屏/主屏/App 页/便签/日历/设置 + 主题变量 + 响应式 + 减弱动效
+  for (const sel of [
+    '.gmd-drawer', '.gmd-scrim', '.gmd-phone', '.gmd-phone-screen', '.gmd-wallpaper', '.gmd-statusbar',
+    '.gmd-island', '.gmd-status-icons', '.gmd-homebar', '.gmd-homebar-bar', '.gmd-close',
+    '.gmd-lock', '.gmd-lock-inner', '.gmd-lock-clock', '.gmd-lock-notifs', '.gmd-lock-unlock',
+    '.gmd-home', '.gmd-home-widget', '.gmd-home-scroll', '.gmd-app-grid', '.gmd-app-tile',
+    '.gmd-app-badge', '.gmd-dock', '.gmd-dock-item', '.gmd-app-page', '.gmd-app-head',
+    '.gmd-notes', '.gmd-note-input', '.gmd-calendar', '.gmd-cal-grid', '.gmd-cal-cell',
+    '.gmd-settings-card', '.gmd-preset-prompt', '.gmd-phone-meta',
+    '.gmd-head', '.gmd-album-grid', '.gmd-moments', '.gmd-private', '.gmd-whisper',
+    '.gmd-lightbox', '.gmd-avatar-btn', '.gmd-send-btn',
+  ]) {
     assert.ok(drawerCss.includes(sel), `抽屉缺少样式：${sel}`);
   }
   assert.match(drawerCss, /@media \(max-width: 720px\)/);
+  assert.match(drawerCss, /border-radius: 46px/);
+  assert.match(drawerCss, /@media \(prefers-reduced-motion: reduce\)/);
   assert.match(drawerCss, /var\(--t-/);
 });
 

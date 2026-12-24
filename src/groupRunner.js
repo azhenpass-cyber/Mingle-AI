@@ -41,7 +41,12 @@
 import { isPassText as coreIsPassText, nextTurnBudget as coreNextTurnBudget, parseMentions as coreParseMentions } from './groupChatCore.js';
 import { planGroupTurns as directorPlanGroupTurns } from './groupDirector.js';
 import { buildGroupMemberMessages as promptBuildGroupMemberMessages, cleanGroupMemberOutput } from './groupPrompt.js';
-import { parseGroupImageBlocks } from './groupMedia.js';
+import {
+  parseGroupImageBlocks,
+  resolveGroupImagePolicy,
+  buildFallbackGroupImageRequest,
+} from './groupMedia.js';
+import { resolveGroupMemberPreset } from './groupPreset.js';
 import {
   parseWhisperBlocks,
   buildPrivateMessages as privateBuildMessages,
@@ -564,14 +569,12 @@ export async function runGroupBurst(options = {}) {
     return normalizePlanResult(plan);
   };
 
-  const buildMessagesFor = async (member, directorNote, triggerForPrompt = trigger) => {
+  const buildMessagesFor = async (member, directorNote, triggerForPrompt = trigger, imagePolicy = null) => {
     if (typeof deps.buildMessages !== 'function') throw new Error('尚未接入群聊提示词模块（buildGroupMemberMessages）。');
     const personas = Array.isArray(state?.personas) ? state.personas : [];
-    const presets = Array.isArray(state?.presets) ? state.presets : [];
     const persona = personas.find((item) => item && item.id === member.personaId) || null;
-    const preset = presets.find((item) => item && item.id === member.presetId)
-      || presets.find((item) => item && item.id === state?.settings?.defaultPresetId)
-      || null;
+    // 群聊预设解析：成员显式 presetId 优先，否则群聊专用轻量预设；绝不回退全局 defaultPresetId。
+    const preset = resolveGroupMemberPreset({ group: workingGroup, member, state });
     const appearanceArchive = member.personaId && state?.appearanceArchives && typeof state.appearanceArchives === 'object'
       ? state.appearanceArchives[member.personaId] || null
       : null;
@@ -591,7 +594,8 @@ export async function runGroupBurst(options = {}) {
       appearanceArchive,
       directorNote: directorNote || '',
       contextMessages: settings.contextMessages,
-      maxOutputTokens: buildOptionsFor(member, state, null).maxTokens,
+      maxOutputTokens: buildOptionsFor(member, state, null, workingGroup).maxTokens,
+      imagePolicy,
       state,
     });
     const messages = Array.isArray(built) ? built : (Array.isArray(built?.messages) ? built.messages : null);
@@ -646,10 +650,40 @@ export async function runGroupBurst(options = {}) {
       return { outcome: 'error', started: true, error: resolved.error };
     }
 
+    // 每轮计算一次发图策略（权限/冷却/明确要图/兜底），并传给提示词与后续解析阶段。
+    let imagePolicy = null;
+    try {
+      imagePolicy = resolveGroupImagePolicy({
+        group: workingGroup,
+        member,
+        settings: workingGroup.settings,
+        trigger: triggerForPrompt || trigger,
+      });
+    } catch {
+      imagePolicy = null;
+    }
+
+    const buildFallbackRequests = (policy) => {
+      if (!policy || policy.fallback !== true) return [];
+      try {
+        const request = buildFallbackGroupImageRequest({
+          group: workingGroup,
+          member,
+          state,
+          trigger: triggerForPrompt || trigger,
+        });
+        if (!request || !String(request.prompt || '').trim()) return [];
+        const limit = Math.max(1, Math.min(4, Number(policy.maxPerTurn) || 1));
+        return [request].slice(0, limit);
+      } catch {
+        return [];
+      }
+    };
+
     // 先构建提示词再创建流式消息：本成员自己的空占位消息不会进入 transcript。
     let apiMessages;
     try {
-      apiMessages = await buildMessagesFor(member, directorNote, triggerForPrompt);
+      apiMessages = await buildMessagesFor(member, directorNote, triggerForPrompt, imagePolicy);
     } catch (error) {
       const message = `构建群聊请求失败：${errorText(error)}`;
       appendMessage(makeMessage({ status: 'error', error: message, meta: { ...baseMeta, error: message } }));
@@ -703,7 +737,7 @@ export async function runGroupBurst(options = {}) {
         model: attempt.model, attempt: attemptIndex + 1, fallback: Boolean(attempt.fallback), retry: attemptIndex > 0,
       });
 
-      const optionsForCall = buildOptionsFor(member, state, attempt);
+      const optionsForCall = buildOptionsFor(member, state, attempt, workingGroup);
       const result = await runChatAttempt({
         client,
         requestId,
@@ -754,6 +788,31 @@ export async function runGroupBurst(options = {}) {
         let pass = false;
         try { pass = Boolean(deps.isPassText(completion)); } catch { pass = fallbackIsPassText(completion); }
         if (pass) {
+          // 用户这轮明确要图（must）时，模型回 PASS 不能静默吞掉；改走兜底图片消息。
+          if (imagePolicy && imagePolicy.must === true) {
+            const fallbackRequests = buildFallbackRequests(imagePolicy);
+            if (fallbackRequests.length) {
+              replaceMessage(messageId, (old) => ({
+                ...old, status: 'done', content: '', error: '', requestId: '', mentions: [],
+                meta: {
+                  ...old.meta,
+                  imageRequests: fallbackRequests,
+                  mustImageFallback: true,
+                  lastRequestId: requestId,
+                  attempt: attemptIndex + 1,
+                  fallback: Boolean(attempt.fallback),
+                },
+              }));
+              publish({
+                type: 'member-done', memberId: member.id, memberName: member.name || '', messageId, requestId,
+                content: '', usage: result.usage || null, attempt: attemptIndex + 1, fallback: Boolean(attempt.fallback),
+                imageRequests: fallbackRequests, whispers: [],
+              });
+              return {
+                outcome: 'done', started: true, content: '', imageRequests: fallbackRequests, whispers: [],
+              };
+            }
+          }
           replaceMessage(messageId, (old) => ({
             ...old, status: 'skipped', content: '', error: '', requestId: '', mentions: [],
             meta: { ...old.meta, pass: true, lastRequestId: requestId, attempt: attemptIndex + 1, fallback: Boolean(attempt.fallback) },
@@ -772,6 +831,16 @@ export async function runGroupBurst(options = {}) {
             if (Array.isArray(parsedImages.blocks)) imageRequests = parsedImages.blocks;
           }
         } catch { noImgContent = completion; imageRequests = []; }
+
+        // 严格执行本轮发图策略：未获许可（off / asked 普通消息 / 冷却 / 非法策略）时清空模型 img 块，
+        // 正文仍按剥离后的内容继续；获许可时按 maxPerTurn 截断模型输出与兜底请求。
+        const imageAllowed = Boolean(imagePolicy && imagePolicy.mode !== 'off' && imagePolicy.allow === true);
+        if (!imageAllowed) {
+          imageRequests = [];
+        } else {
+          const limit = Math.max(1, Math.min(4, Number(imagePolicy.maxPerTurn) || 1));
+          if (imageRequests.length > limit) imageRequests = imageRequests.slice(0, limit);
+        }
 
         let noWhisperContent = noImgContent;
         let rawWhispers = [];
@@ -804,6 +873,14 @@ export async function runGroupBurst(options = {}) {
           if (whisperSeen.has(key)) continue;
           whisperSeen.add(key);
           whispers.push({ toMemberId: target.id, toName: target.name || target.id, content });
+        }
+        // 模型漏图兜底：本轮策略允许主动发图或用户明确要图时，补 1 条基于成员自身外观的请求。
+        // 普通主动发图只在本轮确实有可发布的正文时兜底，避免把纯 GM/空内容变成图片消息。
+        const canFallback = imagePolicy && imagePolicy.fallback === true
+          && (imagePolicy.must === true || Boolean(finalCompletion));
+        if (imageRequests.length === 0 && canFallback) {
+          const fallbackRequests = buildFallbackRequests(imagePolicy);
+          if (fallbackRequests.length) imageRequests = fallbackRequests;
         }
         const hasImages = imageRequests.length > 0;
         const hasWhispers = whispers.length > 0;
@@ -1020,12 +1097,10 @@ export async function runGroupBurst(options = {}) {
   return result;
 }
 
-function buildOptionsFor(member, state, attempt) {
+function buildOptionsFor(member, state, attempt, group = null) {
   const memberSettings = state?.settings || {};
-  const presets = Array.isArray(state?.presets) ? state.presets : [];
-  const preset = presets.find((item) => item && item.id === member?.presetId)
-    || presets.find((item) => item && item.id === memberSettings.defaultPresetId)
-    || null;
+  // 与提示词一致：成员显式 presetId 优先，否则使用群聊专用轻量预设，不回退全局 defaultPresetId。
+  const preset = resolveGroupMemberPreset({ group, member, state });
   const temperature = member?.temperature ?? preset?.temperature ?? memberSettings.temperature ?? 0.7;
   const maxTokens = member?.maxTokens ?? preset?.maxTokens ?? memberSettings.maxTokens ?? 2048;
   return {
@@ -1326,7 +1401,7 @@ export async function runPrivateMessage(options = {}) {
       fallback: Boolean(attempt.fallback), retry: attemptIndex > 0,
     });
 
-    const optionsForCall = buildOptionsFor(member, state, attempt);
+    const optionsForCall = buildOptionsFor(member, state, attempt, group);
     let reasoning = '';
     const result = await runChatAttempt({
       client,
@@ -1385,6 +1460,10 @@ export async function runPrivateMessage(options = {}) {
         });
       } catch { finalContent = noImgContent; }
       finalContent = String(finalContent ?? '').trim();
+      // 私聊不处理 PASS 跳过语义：模型偶发回 PASS 时不原样展示，改成省略号（有图时只留图）。
+      let privatePassReply = false;
+      try { privatePassReply = Boolean(coreIsPassText(finalContent)); } catch { privatePassReply = fallbackIsPassText(finalContent); }
+      if (privatePassReply) finalContent = imageRequests.length ? '' : '……';
       if (!finalContent && !imageRequests.length) {
         attemptError = '服务商没有返回有效内容。';
       } else {

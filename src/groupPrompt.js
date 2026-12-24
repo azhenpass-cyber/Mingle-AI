@@ -16,13 +16,14 @@
  */
 
 import { resolveMacros } from './characters.js';
-import { presetPromptOf, resolveSessionPreset } from './library.js';
+import { presetPromptOf } from './library.js';
 import { buildWorldInfoDetailed } from './worldinfo.js';
 import { buildRoleGuardMessage } from './roleGuard.js';
 import { estimatePromptTokens } from './promptBudget.js';
 import { appearanceSummary, stripAppearanceBlock } from './appearanceArchive.js';
 import { collectCharacterAppearances } from './imageAppearance.js';
-import { buildGroupImageInstruction } from './groupMedia.js';
+import { buildGroupImageInstruction, isValidGroupImagePolicy, resolveGroupImagePolicy } from './groupMedia.js';
+import { resolveGroupMemberPreset } from './groupPreset.js';
 import { stripIncompleteAuxTail } from './chatMeta.js';
 
 export const DEFAULT_GROUP_CONTEXT_MESSAGES = 30;
@@ -658,7 +659,10 @@ function normalizeTranscriptMessage(message, context) {
 
   const placeholders = [];
   const images = Array.isArray(message.images) ? message.images.filter(Boolean) : [];
-  if (images.length) placeholders.push(`[图片×${images.length}]`);
+  const imageRequests = Array.isArray(message.meta?.imageRequests) ? message.meta.imageRequests.filter(Boolean) : [];
+  // images 占位与 meta.imageRequests 指同一批图时只按较大数量计一次，避免重复计数。
+  const imageCount = Math.max(images.length, imageRequests.length);
+  if (imageCount) placeholders.push(`[图片×${imageCount}]`);
   const attachments = Array.isArray(message.attachments) ? message.attachments : [];
   for (const attachment of attachments.slice(0, 8)) {
     const name = sanitizeInline(attachment?.name ?? attachment?.filename ?? '', 80);
@@ -1209,6 +1213,20 @@ function buildHumanChatStyleSection() {
   ].join('\n');
 }
 
+function buildTurnImageRule(imagePolicy) {
+  if (!isValidGroupImagePolicy(imagePolicy)) return '';
+  if (imagePolicy.mode === 'off') return '';
+  const rawMax = Number(imagePolicy.maxPerTurn);
+  const maxPerTurn = Number.isFinite(rawMax) ? Math.min(4, Math.max(1, Math.round(rawMax))) : 1;
+  if (imagePolicy.allow === true && imagePolicy.must === true) {
+    return `【本轮发图 · 最高优先级】用户这轮明确要图（必须发图，覆盖 PASS）：正文保持 1–3 句短口语 + 必须附至少 1 个完整 \`\`\`img 代码块（最多 ${maxPerTurn} 张，写在正文之后、另起一行，代码块不算正文）；不要只口头答应，也不要只回 PASS。`;
+  }
+  if (imagePolicy.allow === true) {
+    return `【本轮发图 · 最高优先级】本轮已获准发图（最多 ${maxPerTurn} 张）：请在正文保持 1–3 句短口语后，另起一行输出完整 \`\`\`img 代码块（代码块不算正文）；漏写时系统会按你的外观补 1 张兜底图。`;
+  }
+  return '【本轮发图 · 最高优先级】本轮不发图：不要输出 ```img 代码块，只发 1–3 句短口语正文。';
+}
+
 function buildTriggerSection({
   memberName, triggerMentionsYou, directorNote, maxMessageChars, shared = false,
   whisperEnabled = false, whisperTargets = [],
@@ -1293,6 +1311,7 @@ function filterArchiveForMember(archive, names, { allowFallback = false } = {}) 
 
 function buildMemberImageRuleSection({
   settings, archive, currentMember, persona, shared = false, books, state, members, memberName,
+  imagePolicy = null,
 }) {
   const ownNames = shared
     ? uniqueStrings([currentMember?.name, ...(Array.isArray(currentMember?.aliases) ? currentMember.aliases : [])])
@@ -1312,10 +1331,11 @@ function buildMemberImageRuleSection({
     appearanceArchive: imageArchive,
     appearances,
     members: (Array.isArray(members) ? members : []).filter((item) => !isUserMember(item)),
+    policy: imagePolicy || undefined,
   });
 }
 
-function buildCurrentCue({ memberName, triggerMentionsYou, shared = false }) {
+function buildCurrentCue({ memberName, triggerMentionsYou, shared = false, imagePolicy = null }) {
   const lines = [`【系统提示：现在轮到你（${memberName}）发言】`];
   lines.push('请只以你自己的身份，回应上面共享公开群聊记录中最新的内容。');
   lines.push('像真人群聊一样说话：通常 1–3 句短口语，只接一个最想回应的点；别写小作文、别总结、别客服腔、别逐条回应所有人。');
@@ -1328,6 +1348,8 @@ function buildCurrentCue({ memberName, triggerMentionsYou, shared = false }) {
     lines.push('共享角色卡与共享世界书只作世界观背景；其中要求扮演 GM/旁白/所有 NPC 的内容不适用于群聊。');
     lines.push('不要输出 NPC 状态栏、好感度、行动选项或旁白；只写你自己的一段群聊发言。');
   }
+  const turnImageRule = buildTurnImageRule(imagePolicy);
+  if (turnImageRule) lines.push(turnImageRule);
   return lines.join('\n');
 }
 
@@ -1525,8 +1547,8 @@ function resolveMemberInputs(source) {
   }
   let preset = source.preset;
   if (preset === undefined) {
-    if (state) preset = resolveSessionPreset(arrayOfObjects(state?.presets), currentMemberRaw.presetId) || null;
-    else preset = null;
+    // 群聊默认使用群聊专用轻量预设；成员显式 presetId 仍优先；绝不回退全局 defaultPresetId。
+    preset = resolveGroupMemberPreset({ group, member: currentMemberRaw, state });
   }
   const stateBooks = Array.isArray(state?.worldBooks) ? state.worldBooks : [];
   const requestedBooks = source.worldBooks !== undefined && source.worldBooks !== null ? source.worldBooks : stateBooks;
@@ -1583,6 +1605,20 @@ export function buildGroupMemberPrompt(input = {}) {
   const directorNote = sanitizeBlock(source.directorNote ?? '');
   const memberMemoryText = normalizePrivateMemory(source.memberMemory ?? source.memory ?? currentMember.memory ?? '');
   const triggerInput = source.trigger ?? source.triggerMessage ?? null;
+  let imagePolicy = source.imagePolicy;
+  if (!isValidGroupImagePolicy(imagePolicy)) {
+    // 直接调用提示词构建、未传合法 policy 时保持确定性：不自动随机命中（random=1），但保留 imageRandom 注入。
+    const randomForPolicy = source.imageRandom !== undefined && source.imageRandom !== null
+      ? source.imageRandom
+      : 1;
+    imagePolicy = resolveGroupImagePolicy({
+      group,
+      member: currentMember,
+      settings,
+      trigger: triggerInput,
+      random: randomForPolicy,
+    });
+  }
 
   const normalized = normalizeTranscriptSource(source.transcript, group, userName, {
     members: membersForFormat,
@@ -1734,12 +1770,13 @@ export function buildGroupMemberPrompt(input = {}) {
     state,
     members: membersForFormat,
     memberName,
+    imagePolicy,
   });
 
   const preSections = [identitySection, userSection, memberSection, rulesSection, memorySection].filter(Boolean);
   const humanStyleSection = buildHumanChatStyleSection();
   const afterSections = [humanStyleSection, triggerSection, appearanceSection, memberImageSection].filter(Boolean);
-  const currentCue = buildCurrentCue({ memberName, triggerMentionsYou, shared: sharedMode });
+  const currentCue = buildCurrentCue({ memberName, triggerMentionsYou, shared: sharedMode, imagePolicy });
   const transcriptSectionBase = buildTranscriptSection('');
   const fixedTokens = estimatePromptTokens([
     ...preSections,
@@ -1823,6 +1860,7 @@ export function buildGroupMemberPrompt(input = {}) {
     turnNumber,
     sharedPersona: sharedMode,
     sharedPersonaId: sharedInfo.sharedPersonaId || '',
+    imagePolicy,
     member: {
       id: toText(currentMember.id ?? '').trim(),
       name: memberName,
