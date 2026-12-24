@@ -4,8 +4,8 @@ import fs from 'node:fs';
 /**
  * T43 主题可读性 / 字号基线 / 免责声明选择器静态检查（无 Electron、无网络）。
  * - 解析 src/paper.css 中五套主题变量，按 WCAG 相对亮度计算关键前景/背景对比度；
- * - 检查 ink 夜墨浅色硬编码清理、停止按钮/Toast 按钮、免责声明选择器与字号基线。
- * 说明：src/firstRun.css、src/groupChat.css 由并行任务修改，本脚本只记录待后续项，不做断言。
+ * - 检查 ink 夜墨浅色硬编码清理、停止按钮/Toast 按钮、免责声明选择器与字号基线；
+ * - 覆盖 src/groupChat.css 与 src/firstRun.css 的字号/对比度/纸本圆角与层级（第二批）。
  */
 
 const read = (relativePath) => fs.readFileSync(new URL(`../${relativePath}`, import.meta.url), 'utf8');
@@ -15,6 +15,8 @@ const chatCss = read('src/chat.css');
 const dialogsCss = read('src/dialogs.css');
 const disclaimerCss = read('src/disclaimer.css');
 const drawerCss = read('src/groupMemberDrawer.css');
+const groupChatCss = read('src/groupChat.css');
+const firstRunCss = read('src/firstRun.css');
 
 let passed = 0;
 function test(name, fn) {
@@ -265,7 +267,7 @@ test('字号基线：可点击控件 ≥12px，手机私聊/密语气泡 14px', 
   assert.ok(!/font-size:\s*(1[01](\.\d+)?)px/.test(publish));
   assert.match(ruleBody(paperCss, 'html[data-theme] .tavo-list-title'), /font-size:\s*12px/);
   assert.match(paperCss, /html\[data-theme\] \.group-side-title \{[^}]*font-size: 12px/);
-  // 常见可点击 11px 批注：群图重试/密语 chip 位于禁改的 groupChat.css，待后续；脚本只确认本任务范围内的发布按钮已达标
+  // 群图重试/密语 chip 等位于 groupChat.css，已在第二批补充检查中覆盖
 });
 
 test('辅助/可选：纸本统一群聊模式/互动面板圆角与标题（不改 JS）', () => {
@@ -286,6 +288,132 @@ test('侧栏弱文字改用 --t-muted-strong', () => {
   }
 });
 
+function rulesOf(css) {
+  const clean = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const out = [];
+  const re = /([^{}]+)\{([^{}]*)\}/g;
+  let match;
+  while ((match = re.exec(clean))) {
+    const selector = match[1].trim().replace(/\s+/g, ' ');
+    if (selector.startsWith('@')) continue;
+    out.push({ selector, body: match[2] });
+  }
+  return out;
+}
+
+function selectorBody(css, selector) {
+  const wanted = selector.replace(/\s+/g, ' ').trim();
+  return rulesOf(css)
+    .filter((rule) => rule.selector.split(',').map((part) => part.trim().replace(/\s+/g, ' ')).includes(wanted))
+    .map((rule) => rule.body)
+    .join(';');
+}
+
+function assertMinFontSize(label, body, min) {
+  const sizes = [...body.matchAll(/font-size\s*:\s*([0-9.]+)px/g)].map((m) => Number(m[1]));
+  assert.ok(sizes.length > 0, `${label} 缺少 font-size`);
+  for (const size of sizes) assert.ok(size >= min, `${label} font-size ${size}px < ${min}px`);
+  return sizes;
+}
+
+test('groupChat.css 字号：群图重试/密语 chip 12px，未读徽标与元信息 ≥11px', () => {
+  assertMinFontSize('.group-msg-image-retry', selectorBody(groupChatCss, '.group-msg-image-retry'), 12);
+  assertMinFontSize('.group-whisper-chip', selectorBody(groupChatCss, '.group-whisper-chip'), 12);
+  assertMinFontSize('.group-avatar-unread', selectorBody(groupChatCss, '.group-avatar-unread'), 11);
+  assertMinFontSize('.group-msg-image.is-error em', selectorBody(groupChatCss, '.group-msg-image.is-error em'), 11);
+  assertMinFontSize('.group-msg-image.is-loading > span', selectorBody(groupChatCss, '.group-msg-image.is-loading > span'), 11);
+  assertMinFontSize('.group-msg-image-cap', selectorBody(groupChatCss, '.group-msg-image-cap'), 11);
+  assertMinFontSize('.group-msg-bubble', selectorBody(groupChatCss, '.group-msg-bubble'), 14);
+  // 既有可点击控件保持 ≥12px
+  for (const selector of ['.group-head-btn', '.group-msg-retry', '.group-send-btn', '.group-link-btn', '.group-primary-btn', '.group-secondary-btn', '.group-danger-btn', '.group-editor-tab', '.group-whisper-chip', '.group-msg-image-retry']) {
+    assertMinFontSize(selector, selectorBody(groupChatCss, selector), 12);
+  }
+  // 全文件不存在 <11px 字号
+  for (const rule of rulesOf(groupChatCss)) {
+    for (const m of rule.body.matchAll(/font-size\s*:\s*([0-9.]+)px/g)) {
+      assert.ok(Number(m[1]) >= 11, `groupChat.css ${rule.selector} 字号 ${m[1]}px < 11px`);
+    }
+  }
+});
+
+test('groupChat.css 对比度：头像/状态/图片失败提示改用主题变量', () => {
+  const avatar = selectorBody(groupChatCss, '.group-avatar');
+  assert.match(avatar, /color:var\(--t-accent/);
+  assert.ok(!/color:#fff/.test(avatar), '.group-avatar 不应再使用固定白字');
+  assert.match(selectorBody(groupChatCss, '.group-msg-image-retry'), /color:var\(--t-danger/);
+  assert.match(selectorBody(groupChatCss, '.group-whisper-chip'), /color:var\(--t-muted-strong/);
+  assert.match(selectorBody(groupChatCss, '.group-avatar-unread'), /background:var\(--p-seal[\s\S]*?color:var\(--p-seal-ink/);
+  assert.match(selectorBody(groupChatCss, '.group-msg-image.is-error'), /background:var\(--t-danger-soft[\s\S]*?color:var\(--t-danger/);
+  for (const name of themeNames) {
+    const v = themeVars[name];
+    assertContrast(`${name} group avatar accent/accent-soft`, contrastRatio(v['t-accent'], v['t-accent-soft']));
+    assertContrast(`${name} muted-strong/danger-soft`, contrastOnSoft(v['t-muted-strong'], v['t-danger-soft'], v['t-surface']));
+    assertContrast(`${name} muted/danger-soft`, contrastOnSoft(v['t-muted'], v['t-danger-soft'], v['t-surface']));
+    assertContrast(`${name} danger/accent-soft`, contrastOnSoft(v['t-danger'], v['t-accent-soft'], v['t-surface']));
+    assertContrast(`${name} ink-2/accent-soft`, contrastOnSoft(v['t-ink-2'], v['t-accent-soft'], v['t-surface']));
+    assertContrast(`${name} muted-strong/accent-soft`, contrastOnSoft(v['t-muted-strong'], v['t-accent-soft'], v['t-surface']));
+    assertContrast(`${name} p-seal-ink/seal`, contrastRatio(v['p-seal-ink'], v['p-seal']));
+  }
+  // 可选纸本统一：群编辑弹窗圆角/阴影/宋体标题
+  const editor = selectorBody(groupChatCss, '.group-editor-dialog');
+  assert.match(editor, /border:1px solid var\(--t-line-strong/);
+  assert.match(editor, /border-radius:4px/);
+  assert.match(editor, /box-shadow:8px 8px 0 var\(--p-hard/);
+  assert.match(selectorBody(groupChatCss, '.group-editor-head h2'), /font-family:var\(--p-serif/);
+});
+
+test('firstRun.css 字号：可点击控件/标签 ≥12px，元信息 ≥11px', () => {
+  for (const selector of ['.first-run-skip', '.first-run-link', '.first-run-path-tabs button', '.first-run-advanced-toggle', '.first-run-wizard .test-button', '.first-run-wizard .save-button', '.first-run-coach .test-button', '.first-run-success-actions button']) {
+    assertMinFontSize(selector, selectorBody(firstRunCss, selector), 12);
+  }
+  for (const selector of ['.first-run-eyebrow', '.first-run-provider-top em', '.first-run-provider-check', '.first-run-character-tags em', '.first-run-coach-step', '.first-run-help-row', '.first-run-help-row b']) {
+    assertMinFontSize(selector, selectorBody(firstRunCss, selector), 12);
+  }
+  for (const rule of rulesOf(firstRunCss)) {
+    for (const m of rule.body.matchAll(/font-size\s*:\s*([0-9.]+)px/g)) {
+      assert.ok(Number(m[1]) >= 11, `firstRun.css ${rule.selector} 字号 ${m[1]}px < 11px`);
+    }
+  }
+});
+
+test('firstRun.css 纸本/圆角/层级与免责声明一致', () => {
+  const wizard = selectorBody(firstRunCss, '.first-run-wizard');
+  assert.match(wizard, /border:1px solid var\(--t-line-strong/);
+  assert.match(wizard, /border-radius:4px/);
+  assert.match(wizard, /background:var\(--t-surface/);
+  assert.match(wizard, /box-shadow:8px 8px 0 var\(--p-hard/);
+  assert.match(wizard, /var\(--t-shadow/);
+  const backdrop = selectorBody(firstRunCss, '.first-run-backdrop');
+  assert.match(backdrop, /background:rgba\(20,17,13,\.42\)/);
+  assert.match(backdrop, /z-index:120/);
+  // 免责声明层级更高（240），首启向导位于其下，不互相遮挡
+  assert.match(disclaimerCss, /\.modal-backdrop\.disclaimer-backdrop\s*\{\s*z-index:\s*240;/);
+  assert.ok(240 > 120);
+  assert.match(selectorBody(firstRunCss, '.first-run-head h2'), /font-family:var\(--p-serif/);
+  assert.match(selectorBody(firstRunCss, '.first-run-head h2'), /font-weight:700/);
+  assert.match(selectorBody(firstRunCss, '.first-run-panel-head h3'), /font-family:var\(--p-serif/);
+  // 纸本 4px 圆角卡片/面板
+  for (const selector of ['.first-run-skip', '.first-run-panel', '.first-run-provider', '.first-run-character', '.first-run-import-card', '.first-run-success', '.character-start-sample']) {
+    assert.match(selectorBody(firstRunCss, selector), /border-radius:4px/, `${selector} 未统一为纸本 4px 圆角`);
+  }
+});
+
+test('firstRun.css 主题对比度（ink/mist/classic 及全部主题状态背景）', () => {
+  for (const name of themeNames) {
+    const v = themeVars[name];
+    // 选中接口 / 通过状态 / 提示块 / 完成提示使用 accent-soft 背景
+    assertContrast(`${name} accent/accent-soft`, contrastRatio(v['t-accent'], v['t-accent-soft']));
+    assertContrast(`${name} accent-ink/accent`, contrastRatio(v['t-accent-ink'], v['t-accent']));
+    assertContrast(`${name} ink-2/accent-soft`, contrastOnSoft(v['t-ink-2'], v['t-accent-soft'], v['t-surface']));
+    assertContrast(`${name} muted-strong/accent-soft`, contrastOnSoft(v['t-muted-strong'], v['t-accent-soft'], v['t-surface']));
+    assertContrast(`${name} danger/accent-soft`, contrastOnSoft(v['t-danger'], v['t-accent-soft'], v['t-surface']));
+    assertContrast(`${name} danger/danger-soft`, contrastOnSoft(v['t-danger'], v['t-danger-soft'], v['t-surface']));
+    assertContrast(`${name} muted-strong/surface-2`, contrastRatio(v['t-muted-strong'], v['t-surface-2']));
+    assertContrast(`${name} muted/input`, contrastRatio(v['t-muted'], v['t-input']));
+    assertContrast(`${name} muted-strong/surface-3`, contrastRatio(v['t-muted-strong'], v['t-surface-3']));
+  }
+});
+
 console.log(`\n${passed} theme/contrast/font source checks passed.`);
 console.log('对比度基线（修复后）:');
 for (const name of themeNames) {
@@ -299,30 +427,5 @@ for (const name of themeNames) {
   };
   console.log(`  ${name}: ${Object.entries(row).map(([k, r]) => `${k}=${r.toFixed(2)}`).join('  ')}`);
 }
-// 并行任务 T37/T38 负责的文件：本任务禁止修改，仅做只读巡检并打印待后续项。
-function auditForbiddenFonts(relativePath, selectors) {
-  let css = '';
-  try { css = read(relativePath); } catch { return; }
-  for (const selector of selectors) {
-    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)];
-    for (const [, sel, body] of rules) {
-      if (!sel.split(',').map((part) => part.trim()).includes(selector)) continue;
-      const size = body.match(/font-size\s*:\s*([0-9.]+)px/);
-      if (size && parseFloat(size[1]) < 12) console.log(`  - ${relativePath}: ${selector} = ${size[1]}px`);
-    }
-  }
-}
-console.log('\n待后续（并行任务文件，本任务禁止修改，需集成后补做）:');
-auditForbiddenFonts('src/firstRun.css', ['.first-run-link', '.first-run-card .link-button', '.first-run-provider-check', '.first-run-skip']);
-auditForbiddenFonts('src/groupChat.css', ['.group-msg-image-retry', '.group-whisper-chip', '.group-avatar-unread', '.group-msg-image.is-error em', '.group-msg-image.is-loading > span']);
-try {
-  const groupChatCss = read('src/groupChat.css');
-  if (/\.group-msg-bubble\{[^}]*font-size:14px/.test(groupChatCss)) console.log('  - src/groupChat.css: .group-msg-bubble 已是 14px 基线（paper.css 选择器修正由本任务完成）。');
-  else console.log('  - src/groupChat.css: 请确认 .group-msg-bubble 仍为 14px 基线。');
-  const firstRunCss = read('src/firstRun.css');
-  if (!/font-size:\s*(1[01](\.\d+)?)px[^}]*cursor:\s*pointer/.test(firstRunCss.match(/\.first-run-link[^{]*\{[^}]*\}/)?.[0] || '')) {
-    console.log('  - src/firstRun.css: .first-run-link 已由 T37 调整或不存在 11.5px 问题，合并后请复核首启卡片纸本圆角/层级。');
-  }
-} catch {}
-console.log('  - firstRun.css / groupChat.css 的纸本圆角、字号若仍有不达标项，请在并行任务合并后统一复查。');
+console.log('\n第二批已覆盖：src/groupChat.css、src/firstRun.css（字号/对比度/纸本圆角与层级）已纳入上方断言。');
+console.log('仍未做/风险：first-run-avatar 的内联背景色由 JS 决定（CSS 仅加文字阴影），极端浅色头像仍建议后续抽样；图片详情窄屏裁切与群费用面板纸本统一另见改动记录。');
