@@ -11,6 +11,7 @@ import {
   normalizeModeSettings,
   updateModeSettings,
 } from './groupModes.js';
+import { describeGroupImageSettings, getImageAutoFrequencyProfile, normalizeImageAutoFrequency } from './groupMedia.js';
 import './groupChatModes.css';
 
 /**
@@ -64,11 +65,22 @@ export default function GroupChatModesPanel({
     memberImageMode: ['auto', 'asked', 'off'].includes(sourceSettings.memberImageMode) ? sourceSettings.memberImageMode : 'auto',
     memberImageMaxPerTurn: clampSettingInt(sourceSettings.memberImageMaxPerTurn, 1, 1, 4),
     memberImageCooldownTurns: clampSettingInt(sourceSettings.memberImageCooldownTurns, 3, 0, 20),
+    memberImageAutoFrequency: normalizeImageAutoFrequency(sourceSettings.memberImageAutoFrequency),
     privateChatEnabled: sourceSettings.privateChatEnabled !== false,
     whisperEnabled: sourceSettings.whisperEnabled !== false,
     momentsEnabled: sourceSettings.momentsEnabled !== false,
     memberAvatarAuto: sourceSettings.memberAvatarAuto === true,
   };
+  const imagePolicySummary = describeGroupImageSettings({
+    ...sourceSettings,
+    memberImageMode: mediaSettings.memberImageMode,
+    memberImageMaxPerTurn: mediaSettings.memberImageMaxPerTurn,
+    memberImageCooldownTurns: mediaSettings.memberImageCooldownTurns,
+    memberImageAutoFrequency: mediaSettings.memberImageAutoFrequency,
+  });
+  const lowProfile = getImageAutoFrequencyProfile('low');
+  const normalProfile = getImageAutoFrequencyProfile('normal');
+  const highProfile = getImageAutoFrequencyProfile('high');
   const memberList = useMemo(() => {
     if (Array.isArray(members) && members.length) return members;
     return Array.isArray(group?.members) ? group.members : [];
@@ -333,12 +345,27 @@ export default function GroupChatModesPanel({
                   <option value="asked">仅被要求</option>
                   <option value="auto">允许主动</option>
                 </select>
-                <span className="gcm-hint">默认“允许主动”；关闭后成员不会在聊天里发图。</span>
+                <span className="gcm-hint">默认“允许主动”；关闭后成员不会在聊天里发图。“让 TA 发张图”按钮按明确要图处理（不受冷却限制）。</span>
+              </div>
+              <div className="gcm-field">
+                <label className="gcm-label" htmlFor={`gcm-image-frequency-${uid}`}>主动发图频率</label>
+                <select
+                  id={`gcm-image-frequency-${uid}`}
+                  className={`gcm-input gcm-select${mediaSettings.memberImageMode === 'auto' ? '' : ' is-muted'}`}
+                  value={mediaSettings.memberImageAutoFrequency}
+                  disabled={!editable || mediaSettings.memberImageMode !== 'auto'}
+                  onChange={(event) => emit({ memberImageAutoFrequency: event.target.value })}
+                >
+                  <option value="low">少（普通 {Math.round(lowProfile.baseProbability * 100)}% / 场景 {Math.round(lowProfile.sceneProbability * 100)}%）</option>
+                  <option value="normal">正常（普通 {Math.round(normalProfile.baseProbability * 100)}% / 场景 {Math.round(normalProfile.sceneProbability * 100)}%）</option>
+                  <option value="high">多（普通 {Math.round(highProfile.baseProbability * 100)}% / 场景 {Math.round(highProfile.sceneProbability * 100)}%）</option>
+                </select>
+                <span className="gcm-hint">仅在“允许主动”时生效：普通聊天用较小概率，说到拍照/吃饭/出门等场景词用较大概率；每群主轮次最多 1 位成员主动发图。</span>
               </div>
               <NumberField
                 id={`gcm-image-max-${uid}`}
                 label="每次最多张数"
-                hint="默认 1，范围 1~4；单次回图最多生成这么多张。"
+                hint="默认 1，范围 1~4；用户明确要图时单次回图最多生成这么多张。"
                 value={mediaSettings.memberImageMaxPerTurn}
                 min={1}
                 max={4}
@@ -347,8 +374,8 @@ export default function GroupChatModesPanel({
               />
               <NumberField
                 id={`gcm-image-cooldown-${uid}`}
-                label="主动发图冷却轮数"
-                hint="默认 3，范围 0~20；两次主动发图之间至少间隔的群聊轮数。"
+                label="主动发图冷却轮数（群主轮次）"
+                hint="默认 3，范围 0~20；两次主动发图之间至少间隔的群主发言轮数（不是 AI 发言条数）；用户明确要图不受冷却限制。"
                 value={mediaSettings.memberImageCooldownTurns}
                 min={0}
                 max={20}
@@ -356,6 +383,10 @@ export default function GroupChatModesPanel({
                 onCommit={(value) => emit({ memberImageCooldownTurns: value })}
               />
             </div>
+            <p className="gcm-hint gcm-image-summary" role="status">
+              当前生效：{imagePolicySummary.summary}
+              {imagePolicySummary.mode === 'auto' ? ` · 每群主轮次最多 1 位成员主动发图 · 冷却 ${imagePolicySummary.cooldown} 个群主轮次` : (imagePolicySummary.mode === 'asked' ? ' · 用户明确要图时才会发图' : ' · 成员不会在聊天里发图')}
+            </p>
 
             <div className="gcm-switch-list">
               <label className={`gcm-switch${mediaSettings.privateChatEnabled ? ' is-on' : ''}`}>

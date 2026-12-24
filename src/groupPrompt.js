@@ -1224,6 +1224,12 @@ function buildTurnImageRule(imagePolicy) {
   if (imagePolicy.allow === true) {
     return `【本轮发图 · 最高优先级】本轮已获准发图（最多 ${maxPerTurn} 张）：请在正文保持 1–3 句短口语后，另起一行输出完整 \`\`\`img 代码块（代码块不算正文）；漏写时系统会按你的外观补 1 张兜底图。`;
   }
+  if (imagePolicy.reason === 'explicit-claimed') {
+    return '【本轮发图 · 最高优先级】本轮不发图：用户这轮明确要图，但已经由另一位成员回应，你不要重复发图，不要输出 ```img 代码块，只发 1–3 句短口语正文。';
+  }
+  if (imagePolicy.reason === 'cooldown' || imagePolicy.reason === 'turn-image-limit') {
+    return '【本轮发图 · 最高优先级】本轮不发图（发图冷却中或本群主轮次已有成员发图）：不要输出 ```img 代码块，只发 1–3 句短口语正文。';
+  }
   return '【本轮发图 · 最高优先级】本轮不发图：不要输出 ```img 代码块，只发 1–3 句短口语正文。';
 }
 
@@ -1401,7 +1407,13 @@ function detectSharedPersonaMode({ group, currentMember, members, persona, setti
   const memberPersonaId = sanitizeInline(currentMember?.personaId, 160);
   const personaId = sanitizeInline(persona?.id, 160);
   const autoWorldbook = currentMember?.source === 'worldbook' || currentMember?.autoDetected === true;
+  const explicitPersonaSource = sanitizeInline(currentMember?.source ?? currentMember?.memberSource, 20) === 'persona';
   const sharedCardName = sanitizeInline(persona?.name || '', 80);
+
+  // T42：T38「从已有角色卡选择」的成员各自绑定自己的角色卡；即使只有一个成员也不是共享卡模式。
+  if (explicitPersonaSource && memberPersonaId) {
+    return { shared: false, sharedPersonaId: '', sharedCardName: '' };
+  }
 
   // 群级共享角色卡：成员未显式绑定其他角色卡时，一律按共享卡处理（混合群里的共享成员也正确）。
   if (groupPersonaId) {
@@ -1543,7 +1555,8 @@ function resolveMemberInputs(source) {
     const found = (lookupId && statePersonas.find((item) => toText(item?.id ?? '').trim() === lookupId))
       || (groupPersonaId && statePersonas.find((item) => toText(item?.id ?? '').trim() === groupPersonaId))
       || null;
-    persona = found || (persona === undefined ? (state ? statePersonas[0] : null) : null) || null;
+    // T42：找不到成员自己/群级角色卡时不再回退到 state.personas[0]，避免把别的角色卡塞给成员。
+    persona = found || null;
   }
   let preset = source.preset;
   if (preset === undefined) {

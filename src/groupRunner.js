@@ -649,6 +649,8 @@ export async function runGroupBurst(options = {}) {
   let turnBudget = 0;
   let lastDirectorNote = '';
   const seen = new Set();
+  // T42：未 @ 的群发明确要图只让本轮第一位/一位成员进入 must；已有人回应后其余成员不再重复发图。
+  let explicitImageClaimed = false;
 
   const executeMemberTurn = async ({ member, turnIndex, directorNote, triggerForPrompt = trigger }) => {
     if (burstSignal.aborted) return { outcome: 'aborted', started: false };
@@ -698,7 +700,11 @@ export async function runGroupBurst(options = {}) {
         member,
         settings: workingGroup.settings,
         trigger: triggerForPrompt || trigger,
+        canTakeExplicitImage: !explicitImageClaimed,
       });
+      if (imagePolicy && imagePolicy.reason === 'explicit' && imagePolicy.explicitScope === 'any') {
+        explicitImageClaimed = true;
+      }
     } catch {
       imagePolicy = null;
     }
@@ -859,6 +865,7 @@ export async function runGroupBurst(options = {}) {
                   ...old.meta,
                   imageRequests: fallbackRequests,
                   mustImageFallback: true,
+                  imageFallback: true,
                   lastRequestId: requestId,
                   attempt: attemptIndex + 1,
                   fallback: Boolean(attempt.fallback),
@@ -939,9 +946,13 @@ export async function runGroupBurst(options = {}) {
         // 普通主动发图只在本轮确实有可发布的正文时兜底，避免把纯 GM/空内容变成图片消息。
         const canFallback = imagePolicy && imagePolicy.fallback === true
           && (imagePolicy.must === true || Boolean(finalCompletion));
+        let usedImageFallback = false;
         if (imageRequests.length === 0 && canFallback) {
           const fallbackRequests = buildFallbackRequests(imagePolicy);
-          if (fallbackRequests.length) imageRequests = fallbackRequests;
+          if (fallbackRequests.length) {
+            imageRequests = fallbackRequests;
+            usedImageFallback = true;
+          }
         }
         const hasImages = imageRequests.length > 0;
         const hasWhispers = whispers.length > 0;
@@ -979,6 +990,7 @@ export async function runGroupBurst(options = {}) {
             finishReason: result.finishReason ?? null,
             ...(result.reasoning ? { reasoning: result.reasoning } : {}),
             ...(hasImages ? { imageRequests } : {}),
+            ...(usedImageFallback ? { imageFallback: true } : {}),
             ...(hasWhispers ? { whispers } : {}),
             lastRequestId: requestId,
             attempt: attemptIndex + 1,
@@ -1119,14 +1131,17 @@ export async function runGroupBurst(options = {}) {
       }
     }
 
-    // 本轮结束系统消息（单成员重试不重复追加）。
-    if (finalStopReason === 'retry') finalText = '';
+    // T42：正常结束（导演判断结束/互聊关闭/单成员重试）不再追加例行系统消息；
+    // 仅异常或需要用户注意的情况（用户停止、达到发言上限、无成员、空计划、接口/导演错误、预算硬停）提示。
+    if (finalStopReason === 'retry' || finalStopReason === 'director-end' || finalStopReason === 'bot-to-bot-disabled') finalText = '';
     else if (finalStopReason === 'user') finalText = '群主停止了本轮 AI 讨论';
     else if (finalStopReason === 'no-members') finalText = '没有可发言的群成员。';
+    else if (finalStopReason === 'empty') finalText = '本轮没有可发言的内容。';
+    else if (finalStopReason === 'limit') finalText = `本轮已达到发言上限（已发言 ${turnsThisBurst} 条），再发一条消息可开始新一轮。`;
     else if (finalStopReason === 'client-unavailable') finalText = '聊天接口不可用，无法生成群回复。';
     else if (finalStopReason === 'director-error') finalText = lastDirectorNote || '导演调度失败，本轮结束。';
     else if (finalStopReason === 'budget') finalText = '本轮已停止：群聊预计成本已达到预算上限，未继续调用模型。';
-    else finalText = '本轮 AI 对话结束';
+    else finalText = '';
     if (finalText) appendSystemMessage(finalText, { stopReason: finalStopReason });
 
     stopReason = finalStopReason;

@@ -524,3 +524,16 @@
     width: 100%;
   }
 }
+
+
+/* T42：发图频率/冷却说明 */
+.gcm-select.is-muted { opacity: .6; }
+.gcm-image-summary {
+  margin: 8px 0 0;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--t-accent-soft, #ececeb);
+  color: var(--t-ink-2, #4b4b4b);
+  font-size: 11.5px;
+  line-height: 1.55;
+}

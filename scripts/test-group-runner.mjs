@@ -276,14 +276,17 @@ await test('3 个成员按导演顺序逐个调用，不同接口/模型，流�
   assert.equal(result.stopReason, 'director-end');
   assert.equal(result.stopped, false);
 
+  // T42：正常导演结束不再追加例行“本轮 AI 对话结束”系统消息，最后一条是成员回复。
   const last = result.group.messages.at(-1);
-  assert.equal(last.senderType, 'system');
-  assert.equal(last.content, '本轮 AI 对话结束');
+  assert.equal(last.senderType, 'bot');
+  assert.equal(last.senderId, 'm3');
+  assert.equal(result.group.messages.some((message) => message.senderType === 'system'), false);
 
   const types = updates.map((update) => update.event.type);
-  for (const type of ['burst-start', 'member-start', 'delta', 'member-done', 'system', 'burst-end']) {
+  for (const type of ['burst-start', 'member-start', 'delta', 'member-done', 'burst-end']) {
     assert.ok(types.includes(type), `缺少事件 ${type}`);
   }
+  assert.equal(types.includes('system'), false, '正常结束不应发布 system 事件');
   assert.equal(updates.filter((update) => update.event.type === 'member-start').every((update) => Boolean(update.event.memberName)), true);
   assert.equal(updates.filter((update) => update.event.type === 'member-done').length, 3);
   const deltaUpdate = updates.find((update) => update.event.type === 'delta');
@@ -351,7 +354,9 @@ await test('单个成员失败标记 error，不影响后续成员继续', async
   assert.equal(result.failed, 1);
   assert.equal(result.replies, 2);
   assert.equal(result.turns, 3);
-  assert.equal(result.group.messages.at(-1).content, '本轮 AI 对话结束');
+  assert.equal(result.group.messages.at(-1).senderType, 'bot');
+  assert.equal(result.group.messages.at(-1).senderId, 'm3');
+  assert.equal(result.group.messages.some((message) => message.senderType === 'system'), false);
 });
 
 await test('主接口失败后用 fallbackProviderId/fallbackModel 重试一次并成功', async () => {
@@ -565,7 +570,8 @@ await test('allowBotToBot=false：不继续 AI 互聊，只执行用户触发的
   assert.equal(result.replies, 1);
   assert.equal(result.stopReason, 'bot-to-bot-disabled');
   assert.equal(result.group.messages.some((message) => message.senderId === 'm2'), false);
-  assert.equal(result.group.messages.at(-1).content, '本轮 AI 对话结束');
+  assert.equal(result.group.messages.at(-1).senderId, 'm1');
+  assert.equal(result.group.messages.some((message) => message.senderType === 'system'), false);
 });
 
 await test('allowBotToBot=true：plan.end=false 时用刚生成的 bot 消息为 trigger 续聊', async () => {
@@ -606,7 +612,11 @@ await test('maxConsecutiveBotTurns 上限生效', async () => {
   assert.equal(result.replies, 2);
   assert.equal(result.stopReason, 'limit');
   assert.equal(result.group.messages.some((message) => message.senderId === 'm3'), false);
-  assert.equal(result.group.messages.at(-1).content, '本轮 AI 对话结束');
+  // T42：达到发言上限属于需要提醒的异常结束，提示不再使用“本轮 AI 对话结束”。
+  const last = result.group.messages.at(-1);
+  assert.equal(last.senderType, 'system');
+  assert.match(last.content, /已达到发言上限/);
+  assert.equal(last.content.includes('本轮 AI 对话结束'), false);
 });
 
 await test('maxTurnsPerBurst 上限生效', async () => {
@@ -623,7 +633,7 @@ await test('maxTurnsPerBurst 上限生效', async () => {
   assert.equal(result.group.messages.some((message) => message.senderId === 'm3'), false);
 });
 
-await test('导演 end=true 且 order 非空：先执行完 order，再结束并写系统消息，不再续聊', async () => {
+await test('导演 end=true 且 order 非空：先执行完 order 后安静结束，不写例行系统消息、不再续聊', async () => {
   const state = makeState();
   const group = withUser(makeGroup());
   const client = createMockClient(() => ({ content: '回复' }));
@@ -635,12 +645,12 @@ await test('导演 end=true 且 order 非空：先执行完 order，再结束并
   assert.equal(result.turns, 2);
   assert.equal(result.replies, 2);
   assert.equal(result.stopReason, 'director-end');
-  const system = systemMessages(result.group);
-  assert.equal(system.length, 1);
-  assert.equal(system[0].content, '本轮 AI 对话结束');
+  assert.equal(systemMessages(result.group).length, 0);
+  assert.equal(result.group.messages.at(-1).senderType, 'bot');
+  assert.equal(result.group.messages.at(-1).senderId, 'm2');
 });
 
-await test('导演返回空 order 时写本轮结束系统消息，不调用任何接口', async () => {
+await test('导演返回空 order 时提示没有可发言内容，不调用任何接口', async () => {
   const state = makeState();
   const group = withUser(makeGroup());
   const client = createMockClient(() => ({ content: '不应调用' }));
@@ -651,7 +661,7 @@ await test('导演返回空 order 时写本轮结束系统消息，不调用任�
   assert.equal(client.starts.length, 0);
   assert.equal(result.turns, 0);
   assert.equal(result.stopReason, 'empty');
-  assert.equal(result.group.messages.at(-1).content, '本轮 AI 对话结束');
+  assert.equal(result.group.messages.at(-1).content, '本轮没有可发言的内容。');
 });
 
 // ---------------------------------------------------------------------------
@@ -1536,6 +1546,109 @@ await test('获许可时模型输出多块 img 按 maxPerTurn 截断，不超限
   const done = updates.find((item) => item.event.type === 'member-done');
   assert.ok(done);
   assert.equal(done.event.imageRequests.length, 2);
+});
+
+await test('T42 未 @ 的明确要图：只让导演选中的第一位成员 must，后续成员不重复发图', async () => {
+  const state = makeState();
+  const group = withUser(makeGroup({ settings: { memberImageMode: 'auto', memberImageCooldownTurns: 0 } }), '发张照片看看');
+  const imgBlock = '```img\n{"title":"测试画面","characters":["甲"],"prompt":"a test scene"}\n```';
+  const client = createMockClient(({ index }) => ({ content: index === 0 ? '好呀，等我一下' : `我也想发\n${imgBlock}` }));
+  const deps = makeDeps({ plans: [{ order: ['m1', 'm2', 'm3'], end: true }] });
+  const { result } = await executeBurst({ group, state, client, deps, trigger: group.messages[0] });
+  assert.equal(deps.buildCalls.length, 3);
+  const policies = deps.buildCalls.map((call) => call.imagePolicy);
+  assert.equal(policies[0].explicitScope, 'any');
+  assert.equal(policies[0].allow, true);
+  assert.equal(policies[0].must, true);
+  assert.equal(policies[0].reason, 'explicit');
+  assert.equal(policies[1].reason, 'explicit-claimed');
+  assert.equal(policies[1].allow, false);
+  assert.equal(policies[1].must, false);
+  assert.equal(policies[2].reason, 'explicit-claimed');
+  const bots = botMessages(result.group);
+  assert.equal(bots.length, 3);
+  assert.equal(bots[0].meta.imageRequests.length, 1);
+  assert.equal(bots[0].meta.imageFallback, true);
+  assert.equal(bots[0].meta.imageRequests[0].source, 'fallback');
+  assert.equal(bots[1].meta.imageRequests, undefined);
+  assert.equal(bots[2].meta.imageRequests, undefined);
+  // 未 @ 的明确要图最多一位成员发图。
+  assert.equal(bots.filter((bot) => Array.isArray(bot.meta.imageRequests) && bot.meta.imageRequests.length).length, 1);
+});
+
+await test('T42 @全体成员 明确要图：允许多位成员各自 must=true', async () => {
+  const state = makeState();
+  const group = withUser(makeGroup({
+    settings: { memberImageMode: 'auto' },
+    messages: [],
+  }), '@全体成员 发张自拍看看');
+  const trigger = {
+    ...group.messages[0],
+    mentions: ['all'],
+  };
+  group.messages[0] = trigger;
+  const imgBlock = '```img\n{"title":"测试画面","characters":["甲"],"prompt":"a test scene"}\n```';
+  const client = createMockClient(() => ({ content: `好\n${imgBlock}` }));
+  const deps = makeDeps({ plans: [{ order: ['m1', 'm2'], end: true }] });
+  const { result } = await executeBurst({ group, state, client, deps, trigger });
+  assert.equal(deps.buildCalls.length, 2);
+  assert.equal(deps.buildCalls[0].imagePolicy.explicitScope, 'all');
+  assert.equal(deps.buildCalls[0].imagePolicy.must, true);
+  assert.equal(deps.buildCalls[1].imagePolicy.explicitScope, 'all');
+  assert.equal(deps.buildCalls[1].imagePolicy.must, true);
+  assert.equal(botMessages(result.group).every((bot) => bot.meta.imageRequests.length === 1), true);
+});
+
+await test('T42 让 TA 发张图：按钮 meta 直接指定目标成员，只有目标成员 must（正文不靠关键词猜测）', async () => {
+  const state = makeState();
+  const base = makeGroup({ settings: { memberImageMode: 'asked' } });
+  const trigger = {
+    ...userMessage('@乙 来一张', 'user-ask'),
+    mentions: ['m2'],
+    meta: { explicitImageRequest: true, askImage: true, imageTargetMemberId: 'm2', source: 'ask-image-button' },
+  };
+  const group = { ...base, messages: [trigger] };
+  const imgBlock = '```img\n{"title":"测试画面","characters":["甲"],"prompt":"a test scene"}\n```';
+  const client = createMockClient(({ index }) => ({ content: index === 0 ? `不该发\n${imgBlock}` : `好\n${imgBlock}` }));
+  const deps = makeDeps({ plans: [{ order: ['m1', 'm2'], end: true }] });
+  const { result } = await executeBurst({ group, state, client, deps, trigger });
+  const policies = deps.buildCalls.map((call) => call.imagePolicy);
+  assert.equal(policies[0].explicit, false);
+  assert.equal(policies[0].allow, false);
+  assert.equal(policies[0].must, false);
+  assert.equal(policies[1].explicit, true);
+  assert.equal(policies[1].explicitScope, 'targeted');
+  assert.equal(policies[1].allow, true);
+  assert.equal(policies[1].must, true);
+  const bots = botMessages(result.group);
+  assert.equal(bots[0].meta.imageRequests, undefined, '非目标成员不应发图');
+  assert.equal(bots[1].meta.imageRequests.length, 1, '目标成员正常发图');
+  assert.equal(result.group.messages.find((message) => message.id === 'user-ask').meta.imageTargetMemberId, 'm2');
+});
+
+await test('T42 每群主轮次最多 1 张主动图：同一轮已有成员发图后其余成员不再主动发', async () => {
+  const state = makeState();
+  const group = withUser(makeGroup({
+    settings: { memberImageMode: 'auto', memberImageCooldownTurns: 0 },
+  }), '随便聊聊');
+  const originalRandom = Math.random;
+  Math.random = () => 0;
+  try {
+    const client = createMockClient(() => ({ content: '今天挺开心的' }));
+    const deps = makeDeps({ plans: [{ order: ['m1', 'm2'], end: true }] });
+    const { result } = await executeBurst({ group, state, client, deps, trigger: group.messages[0] });
+    assert.equal(deps.buildCalls.length, 2);
+    assert.equal(deps.buildCalls[0].imagePolicy.reason, 'auto-roll');
+    assert.equal(deps.buildCalls[0].imagePolicy.allow, true);
+    assert.equal(deps.buildCalls[1].imagePolicy.reason, 'turn-image-limit');
+    assert.equal(deps.buildCalls[1].imagePolicy.allow, false);
+    const bots = botMessages(result.group);
+    assert.equal(bots[0].meta.imageRequests.length, 1);
+    assert.equal(bots[0].meta.imageFallback, true);
+    assert.equal(bots[1].meta.imageRequests, undefined);
+  } finally {
+    Math.random = originalRandom;
+  }
 });
 
 await test('runPrivateMessage：模型偶发 PASS 不再原样展示', async () => {

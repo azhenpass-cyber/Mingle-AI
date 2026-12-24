@@ -278,6 +278,7 @@ export default function GroupMemberDrawer({
   onSaveMemberNote,
   onClose,
   onMention,
+  onAskImage,
   onGenerateAvatar,
   onSaveProfile,
   onOpenImage,
@@ -1210,6 +1211,21 @@ export default function GroupMemberDrawer({
               >
                 <AtSign size={13} aria-hidden="true" />@TA
               </button>
+              {typeof onAskImage === 'function' ? (
+                <button
+                  type="button"
+                  className="gmd-btn"
+                  disabled={safeMember.enabled === false || safeMember.muted === true}
+                  title={safeMember.enabled === false
+                    ? `${displayName} 已停用，无法发图`
+                    : (safeMember.muted === true
+                      ? `${displayName} 已静音，解除静音后可发图`
+                      : `让 ${displayName} 发张图（在群里只对 TA 明确要图）`)}
+                  onClick={() => onAskImage(safeMember)}
+                >
+                  <ImageIcon size={13} aria-hidden="true" />让 TA 发张图
+                </button>
+              ) : null}
               <button
                 type="button"
                 className="gmd-btn"

@@ -1815,4 +1815,55 @@ test('T38：从已有角色卡选择的成员各自使用自己的角色卡与�
   assert.equal(group.members[1].model, 'm-b');
 });
 
+test('T42：source=persona 单成员不误判共享卡模式；找不到角色卡时不回退 state.personas[0]', () => {
+  const state = {
+    personas: [
+      { id: 'p-a', name: '小满', description: 'A 简介', systemPrompt: 'CARD_A_MARKER：小满热情开朗。', postHistoryInstructions: '' },
+      { id: 'p-b', name: '阿青', description: 'B 简介', systemPrompt: 'CARD_B_MARKER：阿青安静细心。', postHistoryInstructions: '' },
+    ],
+    providers: [{ id: 'prov-a', type: 'chat', name: '接口甲', model: 'm-a' }],
+    worldBooks: [],
+    appearanceArchives: {},
+    settings: { userName: '阿振' },
+  };
+  const singleGroup = createGroup({
+    id: 'group-persona-single-t42',
+    name: '只有一位角色卡成员',
+    members: [createPersonaMemberInput(state.personas[0], { providerId: 'prov-a', model: 'm-a' })],
+    settings: { singleRoleCard: true },
+  });
+  assert.equal(singleGroup.members.length, 1);
+  assert.equal(singleGroup.members[0].source, 'persona');
+  const singlePrompt = buildGroupMemberPrompt({ group: singleGroup, member: singleGroup.members[0], state });
+  assert.equal(singlePrompt.sharedPersona, false, 'source=persona 的单成员不应按共享角色卡处理');
+  assert.match(singlePrompt.system, /CARD_A_MARKER/);
+  assert.equal(singlePrompt.system.includes('共享角色卡「'), false);
+  assert.equal(singlePrompt.system.includes('你只扮演「小满」自己'), false);
+
+  // 成员角色卡已删除/找不到时不再把 state.personas[0] 的卡塞给成员。
+  const orphanGroup = {
+    id: 'group-orphan-t42',
+    name: '孤儿成员',
+    personaId: '',
+    members: [{ id: 'm-orphan', name: '无名成员', personaId: 'deleted-card', enabled: true }],
+    settings: { singleRoleCard: false },
+    messages: [],
+  };
+  const orphanPrompt = buildGroupMemberPrompt({ group: orphanGroup, member: orphanGroup.members[0], state });
+  assert.equal(orphanPrompt.system.includes('CARD_A_MARKER'), false, '不应回退使用第一位角色卡');
+  assert.equal(orphanPrompt.system.includes('CARD_B_MARKER'), false);
+
+  // 已被其他成员回应的明确要图：提示词明确不再重复发图。
+  const { group, member } = createFixtures();
+  const fixedPolicy = {
+    mode: 'asked', allow: false, must: false, fallback: false,
+    reason: 'explicit-claimed', explicitScope: 'any', cooldownElapsed: true, cooldown: 3, maxPerTurn: 1,
+  };
+  const claimed = buildGroupMemberPrompt({ group, member, state, imagePolicy: fixedPolicy });
+  assert.match(claimed.messages[1].content, /不要重复发图/);
+  assert.match(claimed.messages[1].content, /本轮不发图/);
+  assert.match(claimed.system, /已经由另一位成员回应/);
+  assert.match(claimed.system, /本轮不发图/);
+});
+
 console.log(`\n${passed} 项群成员提示词测试全部通过。`);

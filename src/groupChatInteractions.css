@@ -1034,3 +1034,17 @@ button.gqi-system-text:hover {
     -webkit-line-clamp: 3;
   }
 }
+
+
+/* T42：菜单通过 portal + fixed 定位渲染到 body，不被滚动容器裁剪且自动翻转 */
+.gqi-menu-pop.is-portal {
+  position: fixed;
+  right: auto;
+  left: auto;
+  top: 0;
+  z-index: 160;
+  min-width: 150px;
+  max-width: min(240px, calc(100vw - 24px));
+  max-height: min(340px, 60vh);
+  overflow-y: auto;
+}

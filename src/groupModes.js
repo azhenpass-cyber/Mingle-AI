@@ -48,7 +48,7 @@ export const REPLY_MODE_LABELS = Object.freeze({
 export const REPLY_MODE_DESCRIPTIONS = Object.freeze({
   mention: '只有被 @ 到的成员会回复；没有人被 @ 时，本轮没有 AI 发言。',
   smart: '默认模式：结合 @、被回复、最近发言和调度权重，挑 1~2 位成员回复。',
-  all: '所有已启用且未静音的成员依次回复一次。',
+  all: '所有已启用且未静音的成员依次回复，但不会超过本轮实际上限（取“最大连续 AI 发言”和“单轮发言总上限”的较小值）。',
   free: '在连续发言上限内，AI 可以继续接话、互相讨论。',
 });
 
@@ -575,19 +575,19 @@ const END_REASON_INFO = Object.freeze({
     stopped: true, isError: false, systemMessage: true,
   }),
   limit: Object.freeze({
-    message: '本轮 AI 对话结束',
+    message: '本轮已达到发言上限，再发一条消息可开始新一轮。',
     hint: '已达到连续发言上限，再发一条消息可开始新一轮。',
     stopped: false, isError: false, systemMessage: true,
   }),
   'director-end': Object.freeze({
-    message: '本轮 AI 对话结束',
+    message: '',
     hint: '导演判断本轮讨论可以结束了。',
-    stopped: false, isError: false, systemMessage: true,
+    stopped: false, isError: false, systemMessage: false,
   }),
   'bot-to-bot-disabled': Object.freeze({
-    message: '本轮 AI 对话结束',
+    message: '',
     hint: 'AI 互聊已关闭，本轮不会继续互相接话。',
-    stopped: false, isError: false, systemMessage: true,
+    stopped: false, isError: false, systemMessage: false,
   }),
   'no-members': Object.freeze({
     message: '没有可发言的群成员。',
@@ -627,9 +627,9 @@ const END_REASON_INFO = Object.freeze({
 });
 
 const UNKNOWN_END_INFO = Object.freeze({
-  message: '本轮 AI 对话结束',
+  message: '',
   hint: '',
-  stopped: false, isError: false, systemMessage: true,
+  stopped: false, isError: false, systemMessage: false,
 });
 
 /**

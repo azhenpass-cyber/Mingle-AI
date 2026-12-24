@@ -21,7 +21,8 @@ import {
   GroupReplyQuote,
   GroupUnreadBadge,
 } from './GroupChatInteractions.jsx';
-import { effectiveBotTurnLimit, getRemainingBotTurns } from './groupModes.js';
+import { effectiveBotTurnLimit, getRemainingBotTurns, getReplyModeLabel, normalizeReplyMode } from './groupModes.js';
+import { describeGroupImageSettings } from './groupMedia.js';
 import { clearGroupUsage } from './groupUsage.js';
 import { chatErrorText, timeLabel } from './appCore.js';
 import {
@@ -51,6 +52,8 @@ import {
 const STREAMING_STATUS = 'streaming';
 const GROUP_READ_STORAGE_KEY = 'mingle:group-read:v1';
 const MENTION_LIMIT = 9;
+// T42：与单聊一致的长聊基础窗口（默认显示最近 120 条，可按 120 条逐步加载更早消息）。
+const DEFAULT_GROUP_MESSAGE_WINDOW = 120;
 const TYPING_START_EVENTS = new Set(['member-start', 'member_start', 'turn-start', 'turn_start', 'typing', 'member-typing', 'start']);
 const TYPING_END_EVENTS = new Set(['member-done', 'member_done', 'turn-end', 'turn_end', 'member-error', 'member_error', 'member-skipped', 'member_stopped', 'member-stopped', 'burst-end', 'burst_end', 'done', 'error', 'stopped']);
 
@@ -74,8 +77,20 @@ function visibleMessagesOf(group) {
   return (Array.isArray(group?.messages) ? group.messages : []).filter(messageVisibleInList);
 }
 
+function isPreviewableMessage(message) {
+  if (!message) return false;
+  if (message.meta?.summaryPlaceholder === true) return false;
+  const senderType = message.senderType || (message.senderId === 'system' ? 'system' : '');
+  if (senderType === 'system' || message.senderId === 'system') return false;
+  return true;
+}
+
+/**
+ * T42：侧栏最后消息预览跳过系统消息（例行结束提示等）与 summaryPlaceholder，
+ * 回退到最近一条 bot/user 内容；只有系统消息时返回 null。
+ */
 function lastVisibleMessageOf(group) {
-  const list = visibleMessagesOf(group).filter((message) => message.meta?.summaryPlaceholder !== true);
+  const list = visibleMessagesOf(group).filter(isPreviewableMessage);
   return list.length ? list[list.length - 1] : null;
 }
 
@@ -592,7 +607,9 @@ function GroupEditorModal({
     settings,
     defaultProviderId,
   }));
-  const [tab, setTab] = useState(initialTab === 'cost' && mode === 'edit' ? 'cost' : 'basic');
+  const [tab, setTab] = useState(() => (
+    mode === 'edit' && EDITOR_TABS.some((item) => item.id === initialTab) ? initialTab : 'basic'
+  ));
   const [name, setName] = useState(() => (mode === 'edit' ? (group?.name || '') : ''));
   const [announcement, setAnnouncement] = useState(() => (mode === 'edit' ? (group?.announcement || '') : ''));
   const [memberSource, setMemberSource] = useState(initial.memberSource);
@@ -1554,10 +1571,14 @@ export default function GroupChat({
   const [runnerMissing, setRunnerMissing] = useState(false);
   const [drawer, setDrawer] = useState(null);
   const [imagePreview, setImagePreview] = useState(null);
+  // T42 长聊基础：默认只渲染最近 120 条，可加载更早消息；离开底部时显示“回到底部”。
+  const [messageLimit, setMessageLimit] = useState(DEFAULT_GROUP_MESSAGE_WINDOW);
+  const [atBottom, setAtBottom] = useState(true);
 
   const textareaRef = useRef(null);
   const messageListRef = useRef(null);
   const messageEndRef = useRef(null);
+  const prependScrollRef = useRef(null);
   const stickRef = useRef(true);
   const lastGroupIdRef = useRef(activeGroupId);
   const submittingRef = useRef(false);
@@ -1600,6 +1621,22 @@ export default function GroupChat({
     || (Boolean(group?.personaId) && members.length > 0
       && members.every((member) => member.autoDetected === true || member.source === 'worldbook'
         || !member.personaId || member.personaId === group.personaId));
+
+  // T42：顶部/输入区可见模式摘要与长聊窗口切片。
+  const replyModeValue = normalizeReplyMode(group?.settings?.replyMode);
+  const replyModeLabel = getReplyModeLabel(replyModeValue);
+  const botToBotOn = group?.settings?.allowBotToBot !== false;
+  const imageSettingsSummary = describeGroupImageSettings(group?.settings || {});
+  const displayedMessages = visibleMessages.slice(Math.max(0, visibleMessages.length - messageLimit));
+  const hiddenMessageCount = Math.max(0, visibleMessages.length - displayedMessages.length);
+  const mentionPreview = useMemo(
+    () => (String(text || '').trim() && members.length ? parseMentions(text, members) : { memberIds: [], all: false }),
+    [text, members],
+  );
+  const mentionModeWarning = replyModeValue === 'mention'
+    && Boolean(String(text || '').trim())
+    && !(Array.isArray(mentionPreview.memberIds) && mentionPreview.memberIds.length)
+    && mentionPreview.all !== true;
 
   const mentionCandidates = useMemo(() => {
     if (!group || !mention) return [];
@@ -1839,6 +1876,9 @@ export default function GroupChat({
     setAnnouncementOpen(false);
     setDrawer(null);
     setImagePreview(null);
+    setMessageLimit(DEFAULT_GROUP_MESSAGE_WINDOW);
+    setAtBottom(true);
+    prependScrollRef.current = null;
     setTyping((previous) => (previous.groupId === activeGroupId ? previous : { groupId: '', memberId: '', name: '' }));
     stickRef.current = true;
   }, [activeGroupId]);
@@ -1864,15 +1904,46 @@ export default function GroupChat({
     if (switched) {
       stickRef.current = true;
       el.scrollTop = el.scrollHeight;
+      setAtBottom(true);
       return;
     }
-    if (stickRef.current) el.scrollTop = el.scrollHeight;
+    if (stickRef.current) {
+      el.scrollTop = el.scrollHeight;
+      setAtBottom(true);
+    }
   }, [activeGroupId, group?.messages]);
+
+  // 加载更早消息后保持当前阅读位置，不跳到底部。
+  useLayoutEffect(() => {
+    const adjustment = prependScrollRef.current;
+    if (!adjustment) return;
+    prependScrollRef.current = null;
+    const el = messageListRef.current;
+    if (!el) return;
+    el.scrollTop = adjustment.top + Math.max(0, el.scrollHeight - adjustment.height);
+  }, [messageLimit]);
 
   function handleMessageScroll() {
     const el = messageListRef.current;
     if (!el) return;
-    stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 72;
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 72;
+    stickRef.current = nearBottom;
+    setAtBottom(nearBottom);
+  }
+
+  function loadEarlierMessages() {
+    const el = messageListRef.current;
+    if (el && hiddenMessageCount > 0) {
+      prependScrollRef.current = { height: el.scrollHeight, top: el.scrollTop };
+    }
+    setMessageLimit((value) => value + DEFAULT_GROUP_MESSAGE_WINDOW);
+  }
+
+  function scrollToBottom() {
+    const el = messageListRef.current;
+    stickRef.current = true;
+    setAtBottom(true);
+    if (el) el.scrollTop = el.scrollHeight;
   }
 
   /* ---------- 输入框 / @ 补全 ---------- */
@@ -2111,12 +2182,103 @@ export default function GroupChat({
       setMention(null);
       setMentionIndex(0);
       stickRef.current = true;
+      setAtBottom(true);
       requestAnimationFrame(() => textareaRef.current?.focus());
       if (!runnerReady) {
         setRunnerMissing(true);
         notify('消息已保存；群聊执行器尚未接入，AI 暂时无法回复。', 'info', 5000);
         return;
       }
+      // T42：仅 @ 模式下未 @ 任何成员时本轮不会触发回复，发送后明确提示（输入前也有状态提示）。
+      if (normalizeReplyMode(latest?.settings?.replyMode) === 'mention' && !(parsed.memberIds || []).length && !parsed.all) {
+        notify('当前是「仅 @ 回复」模式：这条消息没有 @ 任何成员，不会触发 AI 回复。', 'info', 4500);
+        return;
+      }
+      await runBurstFlow({ groupInput: nextGroup, triggerMessage: storedTrigger });
+    } finally {
+      submittingRef.current = false;
+    }
+  }
+
+  /**
+   * T42「让 TA 发张图」：为指定成员生成显式要图请求（meta 标记，不依赖关键词猜测）。
+   * 消息 @ 目标成员且 meta.imageTargetMemberId 指向该成员，执行器只会让目标成员 must=true，不连累其他成员。
+   */
+  async function handleAskMemberImage(memberOrId) {
+    if (submittingRef.current) return;
+    const targetId = typeof memberOrId === 'string' ? memberOrId : memberOrId?.id;
+    if (!targetId || !group) return;
+    if (busyGlobally || burstRef.current) {
+      notify('当前有群聊回复正在生成，请等待完成或先停止本轮。', 'info');
+      return;
+    }
+    const latest = groupsRef.current.find((item) => item.id === activeGroupId) || group;
+    const member = (latest?.members || []).find((item) => item?.id === targetId);
+    if (!member) {
+      notify('这位成员已不在群里，无法让 TA 发图。', 'info');
+      return;
+    }
+    const memberName = member.name || personaById.get(member.personaId)?.name || '成员';
+    if (member.enabled === false) {
+      notify(`「${memberName}」已停用，请先在群设置里启用或换一位成员。`, 'info', 4500);
+      return;
+    }
+    if (member.muted === true) {
+      notify(`「${memberName}」已静音，请先在群设置里解除静音或换一位成员。`, 'info', 4500);
+      return;
+    }
+    if (!chatProviders.length) {
+      notify('还没有可用的聊天接口，请先配置聊天接口。', 'error', 4500);
+      return;
+    }
+    if (!runnerReady) {
+      setRunnerMissing(true);
+      notify('群聊执行器尚未接入，暂时不能让成员发图。', 'info', 4500);
+      return;
+    }
+    if ((latest?.settings?.memberImageMode || 'auto') === 'off') {
+      notify('当前群发图模式为「关闭」，请在 群设置 → 高级 → 角色发图模式 改为「仅被要求」或「允许主动」。', 'info', 5000);
+      return;
+    }
+    submittingRef.current = true;
+    try {
+      const content = `@${memberName} 发张照片看看`;
+      const userMessage = {
+        id: `msg-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+        senderType: 'user',
+        senderId: 'user',
+        senderName: settings.userName || '群主',
+        content,
+        mentions: [member.id],
+        replyTo: '',
+        images: [],
+        status: 'done',
+        error: '',
+        turnIndex: 0,
+        requestId: '',
+        meta: {
+          explicitImageRequest: true,
+          askImage: true,
+          imageTargetMemberId: member.id,
+          source: 'ask-image-button',
+        },
+        createdAt: isoNow(),
+      };
+      const nextGroup = appendMessage(latest, userMessage);
+      if (!nextGroup) {
+        notify('发送失败：群聊数据无效。', 'error');
+        return;
+      }
+      const storedTrigger = (nextGroup.messages || []).find((message) => message.id === userMessage.id) || userMessage;
+      commitGroups((previous) => replaceGroupInList(previous, nextGroup));
+      setDrawer(null);
+      setMembersOpen(false);
+      setReplyToId('');
+      setMention(null);
+      setMentionIndex(0);
+      stickRef.current = true;
+      setAtBottom(true);
+      requestAnimationFrame(() => textareaRef.current?.focus());
       await runBurstFlow({ groupInput: nextGroup, triggerMessage: storedTrigger });
     } finally {
       submittingRef.current = false;
@@ -2433,6 +2595,8 @@ export default function GroupChat({
   function renderMessageImage(imageInput, message, index) {
     const image = typeof imageInput === 'string' ? { file: imageInput } : imageInput;
     if (!image || typeof image !== 'object') return null;
+    // T42：模型漏图后的兜底补图在图片卡片上标注来源，避免和模型主动发图混淆。
+    const isFallbackImage = Boolean(image.fallback === true || message?.meta?.imageFallback === true);
     const status = image.status === 'queued' || image.status === 'running' || image.status === 'error' ? image.status : 'done';
     const key = `${message.id}-img-${image.imageId || image.id || index}`;
     const title = image.title || '';
@@ -2487,6 +2651,7 @@ export default function GroupChat({
       >
         <img src={src} alt={title || '群聊图片'} loading="lazy" />
         {title ? <span className="group-msg-image-cap">{title}</span> : null}
+        {isFallbackImage ? <span className="group-msg-image-fallback" title="模型漏图后由系统按角色外观补的兜底图">兜底补图</span> : null}
       </button>
     );
   }
@@ -2670,6 +2835,7 @@ export default function GroupChat({
             {message.status === 'stopped' ? <em className="group-msg-flag">已停止</em> : null}
             {message.status === 'error' ? <em className="group-msg-flag error">失败</em> : null}
             {pinned ? <em className="group-msg-flag">置顶</em> : null}
+            {message.meta?.imageFallback ? <em className="group-msg-flag fallback" title="模型漏图后由系统按角色外观补的兜底图">兜底补图</em> : null}
             <GroupMentionBadge message={message} viewerId="user" group={group} />
           </div>
           {message.replyTo ? (
@@ -2714,6 +2880,7 @@ export default function GroupChat({
                 onRecall={handleRecallMessage}
                 onPin={handlePinMessage}
                 onUnpin={handleUnpinMessage}
+                onAskImage={member ? () => handleAskMemberImage(member) : undefined}
                 compact
                 menu
                 busy={activeBusy || stopping}
@@ -2815,6 +2982,38 @@ export default function GroupChat({
         </div>
       </header>
 
+      {/* T42：顶部可见当前回复模式 / AI 互聊 / 发图模式，点击直达对应设置页签。 */}
+      <div className="group-mode-bar" aria-label="当前回复与发图模式">
+        <button
+          type="button"
+          className="group-mode-chip"
+          title={`当前回复模式：${replyModeLabel}。点击打开「互动」设置修改。`}
+          onClick={() => openEditor({ mode: 'edit', groupId: group.id, tab: 'interaction' })}
+        >
+          <span className="group-mode-chip-label">回复</span>
+          <b>{replyModeLabel}</b>
+          <span className="group-mode-sep" aria-hidden="true">·</span>
+          <b>{botToBotOn ? '互聊开' : '互聊关'}</b>
+          <em>调整</em>
+        </button>
+        <button
+          type="button"
+          className="group-mode-chip"
+          title={`当前发图设置：${imageSettingsSummary.summary}。点击打开「高级」设置修改。`}
+          onClick={() => openEditor({ mode: 'edit', groupId: group.id, tab: 'advanced' })}
+        >
+          <span className="group-mode-chip-label">发图</span>
+          <b>{imageSettingsSummary.modeLabel}</b>
+          {imageSettingsSummary.mode === 'auto' ? (
+            <span className="group-mode-sub">{imageSettingsSummary.frequencyLabel}频 · 每轮最多 1 张主动图 · 冷却 {imageSettingsSummary.cooldown} 轮</span>
+          ) : (imageSettingsSummary.mode === 'asked' ? (
+            <span className="group-mode-sub">每轮最多 1 张 · 冷却 {imageSettingsSummary.cooldown} 轮</span>
+          ) : null)}
+          <em>调整</em>
+        </button>
+        <span className="group-mode-summary">每轮最多 {turnLimit} 条 AI 发言</span>
+      </div>
+
       {/* 群公告收成一条细条：有公告时显示摘要，点击展开查看/编辑；不再占用顶部按钮位。 */}
       <div className={`group-announcement-bar${announcementOpen ? ' is-open' : ''}`}>
         <button
@@ -2887,7 +3086,14 @@ export default function GroupChat({
           </div>
           <div className="group-message-list" ref={messageListRef} onScroll={handleMessageScroll}>
             <div className="group-messages-inner">
-              {visibleMessages.length > 0 ? visibleMessages.map(renderMessage) : (
+              {hiddenMessageCount > 0 ? (
+                <div className="group-load-earlier-wrap">
+                  <button type="button" className="group-load-earlier-btn" onClick={loadEarlierMessages}>
+                    显示更早的 {Math.min(DEFAULT_GROUP_MESSAGE_WINDOW, hiddenMessageCount)} 条消息（还有 {hiddenMessageCount} 条）
+                  </button>
+                </div>
+              ) : null}
+              {visibleMessages.length > 0 ? displayedMessages.map(renderMessage) : (
                 <div className="group-chat-empty">
                   {!members.length ? (
                     <>
@@ -2910,6 +3116,11 @@ export default function GroupChat({
               <div ref={messageEndRef} />
             </div>
           </div>
+          {!atBottom && visibleMessages.length > 0 ? (
+            <button type="button" className="group-chat-jump" title="回到底部" aria-label="回到底部" onClick={scrollToBottom}>
+              <ChevronDown size={17} aria-hidden="true" />
+            </button>
+          ) : null}
           {typingLabel && (
             <div className="group-typing-line" role="status" aria-live="polite">
               <span className="group-typing-dots" aria-hidden="true"><i /><i /><i /></span>
@@ -2917,6 +3128,12 @@ export default function GroupChat({
             </div>
           )}
           <div className="group-composer-wrap">
+            {mentionModeWarning ? (
+              <div className="group-composer-warn" role="status">
+                <Info size={13} aria-hidden="true" />
+                <span>当前是「仅 @ 回复」模式：这条消息没有 @ 任何成员，发送后不会触发 AI 回复。</span>
+              </div>
+            ) : null}
             {replyToId ? (
               <GroupReplyBar
                 group={group}
@@ -2967,7 +3184,7 @@ export default function GroupChat({
                     <AtSign size={14} aria-hidden="true" /><span>@成员</span>
                   </button>
                   <span className="group-composer-note" title="本轮预计调用次数上限；主动发图与头像生成另按生图接口计费，不含在聊天 token 内">
-                    {enabledMembers.length ? `${enabledMembers.length} 位成员可发言 · 本轮最多 ${turnLimit} 条 AI 发言` : (members.length ? '没有可发言的成员' : '还没有成员')}
+                    {enabledMembers.length ? `${replyModeLabel} · ${enabledMembers.length} 位成员可发言 · 本轮最多 ${turnLimit} 条 AI 发言` : (members.length ? '没有可发言的成员' : '还没有成员')}
                   </span>
                 </div>
                 <div className="group-composer-actions">
@@ -3049,6 +3266,7 @@ export default function GroupChat({
                     onPat={handlePatMember}
                     onOpenProfile={handleOpenMemberProfile}
                     onPrivateChat={handleOpenMemberPrivate}
+                    onAskImage={handleAskMemberImage}
                   />
                 </div>
               );
@@ -3123,6 +3341,7 @@ export default function GroupChat({
           onClose={() => setDrawer(null)}
           onMention={handleDrawerMention}
           onGenerateAvatar={typeof onGenerateAvatar === 'function' ? () => onGenerateAvatar(group.id, drawerMember.id) : undefined}
+          onAskImage={() => handleAskMemberImage(drawerMember)}
           onSaveProfile={handleSaveMemberProfile}
           onOpenImage={openImageObject}
           onSendPrivateMessage={onSendPrivateMessage}

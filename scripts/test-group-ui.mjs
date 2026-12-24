@@ -943,4 +943,122 @@ test('T41 小手机：解锁直达/记住解锁、通知与密语未读、滚动
   assert.match(drawerCss, /\.gmd-dock-item\s*\{[^}]*min-height:\s*44px/s);
 });
 
+test('T42 去机器流程：侧栏预览跳过系统消息与占位、正常结束不写系统行', () => {
+  assert.ok(ui.includes('function isPreviewableMessage'));
+  assert.ok(ui.includes("if (message.meta?.summaryPlaceholder === true) return false;"));
+  assert.ok(ui.includes("if (senderType === 'system' || message.senderId === 'system') return false;"));
+  assert.ok(ui.includes('visibleMessagesOf(group).filter(isPreviewableMessage)'));
+  assert.ok(ui.includes('回退到最近一条 bot/user 内容'));
+  assert.ok(ui.includes('function groupPreviewText'));
+  assert.ok(ui.includes('function groupActivityTime'));
+  const runnerSource = fs.readFileSync(new URL('../src/groupRunner.js', import.meta.url), 'utf8');
+  assert.equal(runnerSource.includes("else finalText = '本轮 AI 对话结束'"), false);
+  assert.ok(runnerSource.includes("finalStopReason === 'director-end'"));
+  assert.ok(runnerSource.includes("finalStopReason === 'bot-to-bot-disabled'"));
+  assert.ok(runnerSource.includes('本轮已达到发言上限'));
+  assert.ok(runnerSource.includes('本轮没有可发言的内容。'));
+});
+
+test('T42 可见模式：顶部模式条显示回复模式/互聊/发图模式并可跳到设置；仅 @ 模式未 @ 提醒', () => {
+  for (const marker of [
+    'describeGroupImageSettings', 'replyModeLabel', 'botToBotOn',
+    'group-mode-bar', 'group-mode-chip', 'group-mode-summary',
+    "openEditor({ mode: 'edit', groupId: group.id, tab: 'interaction' })",
+    "openEditor({ mode: 'edit', groupId: group.id, tab: 'advanced' })",
+    '互聊开', '互聊关', '每轮最多 1 张主动图', '冷却',
+    'mentionModeWarning', 'group-composer-warn', '仅 @ 回复', '发送后不会触发 AI 回复',
+    "normalizeReplyMode(latest?.settings?.replyMode) === 'mention'",
+  ]) {
+    assert.ok(ui.includes(marker), `缺少 T42 界面标记：${marker}`);
+  }
+  assert.ok(ui.includes('${replyModeLabel} · ${enabledMembers.length} 位成员可发言'));
+  assert.ok(ui.includes("mode === 'edit' && EDITOR_TABS.some((item) => item.id === initialTab) ? initialTab : 'basic'"));
+  const modesSource = fs.readFileSync(new URL('../src/groupModes.js', import.meta.url), 'utf8');
+  assert.ok(modesSource.includes('取“最大连续 AI 发言”和“单轮发言总上限”的较小值'));
+  for (const sel of ['.group-mode-bar', '.group-mode-chip', '.group-composer-warn']) {
+    assert.ok(css.includes(sel), `缺少 T42 样式：${sel}`);
+  }
+});
+
+test('T42 让 TA 发张图：成员菜单/消息菜单/小手机按钮 + 显式目标成员元数据', () => {
+  assert.ok(ui.includes('async function handleAskMemberImage'));
+  assert.ok(ui.includes('explicitImageRequest: true'));
+  assert.ok(ui.includes('imageTargetMemberId: member.id'));
+  assert.ok(ui.includes("source: 'ask-image-button'"));
+  assert.ok(ui.includes('handleAskMemberImage(member)'));
+  assert.ok(ui.includes('onAskImage={handleAskMemberImage}'));
+  assert.ok(ui.includes('onAskImage={() => handleAskMemberImage(drawerMember)}'));
+  assert.ok(interactions.includes('onAskImage'));
+  assert.ok(interactions.includes("label: '让 TA 发张图'"));
+  assert.ok(interactions.includes('ImageIcon'));
+  assert.ok(interactions.includes('hasAskImage'));
+  assert.ok(interactions.includes('showAskImage'));
+  assert.ok(interactions.includes('messageSenderId'));
+  assert.ok(drawer.includes('onAskImage'));
+  assert.ok(drawer.includes('让 TA 发张图'));
+  assert.ok(ui.includes('当前群发图模式为「关闭」'));
+  assert.ok(ui.includes('已停用'));
+  assert.ok(ui.includes('已静音'));
+});
+
+test('T42 发图控制：频率档位与概率、群主轮次冷却、每群主轮次最多 1 张、兜底补图来源标注', () => {
+  for (const key of ['memberImageAutoFrequency', 'memberImageMode', 'memberImageCooldownTurns']) {
+    assert.ok(modesPanel.includes(key), `缺发图设置字段：${key}`);
+  }
+  for (const label of [
+    '主动发图频率', '少（普通', '正常（普通', '多（普通',
+    '主动发图冷却轮数（群主轮次）', '群主发言轮数', '每群主轮次最多 1 位成员主动发图',
+    '当前生效：', '不受冷却限制',
+  ]) {
+    assert.ok(modesPanel.includes(label), `缺少发图文案：${label}`);
+  }
+  assert.ok(modesPanel.includes('describeGroupImageSettings'));
+  assert.ok(modesPanel.includes('getImageAutoFrequencyProfile'));
+  assert.ok(ui.includes('group-mode-sub'));
+  assert.ok(ui.includes('group-msg-image-fallback'));
+  assert.ok(ui.includes('兜底补图'));
+  assert.ok(ui.includes('message.meta?.imageFallback'));
+  const runnerSource = fs.readFileSync(new URL('../src/groupRunner.js', import.meta.url), 'utf8');
+  assert.ok(runnerSource.includes('imageFallback: true'));
+  assert.ok(runnerSource.includes('usedImageFallback'));
+  assert.ok(runnerSource.includes('explicitImageClaimed'));
+  assert.ok(runnerSource.includes('canTakeExplicitImage'));
+  const mediaSource = fs.readFileSync(new URL('../src/groupMedia.js', import.meta.url), 'utf8');
+  assert.ok(mediaSource.includes('isDirectImageRequest'));
+  assert.ok(mediaSource.includes('explicit-claimed'));
+  assert.ok(mediaSource.includes('turn-image-limit'));
+  assert.ok(mediaSource.includes('IMAGE_AUTO_FREQUENCY_PROFILES'));
+  assert.ok(mediaSource.includes('describeGroupImageSettings'));
+  assert.ok(mediaSource.includes('群主发言轮次'));
+  assert.match(css, /\.group-msg-image-fallback/);
+  assert.match(modesCss, /\.gcm-image-summary/);
+});
+
+test('T42 长聊基础与菜单防裁剪：120 条窗口/显示更早/回到底部 + portal 菜单', () => {
+  assert.ok(ui.includes('DEFAULT_GROUP_MESSAGE_WINDOW = 120'));
+  assert.ok(ui.includes('const [messageLimit, setMessageLimit]'));
+  assert.ok(ui.includes('const [atBottom, setAtBottom]'));
+  assert.ok(ui.includes('displayedMessages'));
+  assert.ok(ui.includes('hiddenMessageCount'));
+  assert.ok(ui.includes('function loadEarlierMessages'));
+  assert.ok(ui.includes('function scrollToBottom'));
+  assert.ok(ui.includes('显示更早的'));
+  assert.ok(ui.includes('group-load-earlier-wrap'));
+  assert.ok(ui.includes('group-chat-jump'));
+  assert.ok(ui.includes('回到底部'));
+  assert.ok(ui.includes('prependScrollRef'));
+  assert.ok(ui.includes('displayedMessages.map(renderMessage)'));
+  for (const sel of ['.group-load-earlier-wrap', '.group-load-earlier-btn', '.group-chat-jump', '.group-chat-center{position:relative}']) {
+    assert.ok(css.includes(sel), `缺少长聊样式：${sel}`);
+  }
+  assert.ok(interactions.includes("import { createPortal } from 'react-dom'"));
+  assert.ok(interactions.includes('function PortalMenu'));
+  assert.ok(interactions.includes('usePortalMenuPosition'));
+  assert.ok(interactions.includes('gqi-menu-pop is-portal'));
+  assert.match(interactionCss, /\.gqi-menu-pop\.is-portal\s*\{[^}]*position:\s*fixed/s);
+  assert.ok(interactions.includes('rect.bottom + 4'));
+  assert.ok(interactions.includes('rect.top - height - 4'));
+  assert.ok(interactions.includes("addEventListener('scroll', update, true)"));
+});
+
 console.log(`\n${passed} group-ui source checks passed.`);

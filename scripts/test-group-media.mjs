@@ -6,11 +6,15 @@ import {
   collectMemberImages,
   collectMemberMoments,
   deriveMemberProfile,
+  describeGroupImageSettings,
   fallbackAvatarPrompt,
+  getImageAutoFrequencyProfile,
+  isDirectImageRequest,
   isExplicitImageRequest,
   normalizeAvatarPromptResult,
   normalizeGroupImageItem,
   parseGroupImageBlocks,
+  resolveAutoImageProbability,
   resolveGroupImagePolicy,
   stripGroupImageBlocks,
 } from '../src/groupMedia.js';
@@ -719,6 +723,9 @@ test('isExplicitImageRequest：识别明确要图，避免普通聊天误判', (
     '发图', '发张图', '发个图', '来张图', '给张图', '发张照片', '发张自拍',
     '看看你', '长什么样', '长啥样', '真人照', '拍一张', '爆照', '想看你的照片',
     '让我看看你的样子', '来张自拍吧', '你的自拍呢', '发我看看你的照片',
+    // T42：补充常见要图说法
+    '发几张你的照片', '来点照片', '看看你今天的穿搭', '给我发一张你现在的样子',
+    '发点你的照片', '看看你现在什么样', '发张你现在的照片', '来几张自拍',
     { content: '发张照片给我' }, { text: '发图看看' },
     { content: [{ type: 'text', text: '发张自拍' }] },
     { content: '发张自拍', senderType: 'user', senderId: 'user' },
@@ -734,7 +741,10 @@ test('isExplicitImageRequest：识别明确要图，避免普通聊天误判', (
     // 裸词/普通讨论/不是对角色自拍的请求不应误判
     '照片', '自拍', '相片', '写真', '这张照片拍得真好', '我昨天整理照片', '自拍杆坏了',
     '我想学写真摄影', '你的照片真好看', '帮我拍一张合照', '帮我拍张合影', '拍张风景照',
-    '给我发张风景照', '别发照片', '不要发图',
+    '给我发张风景照', '别发照片', '不要发图', '别发点照片',
+    // T42 新增反例：普通讨论/夸赞/非向角色要图
+    '看看你的作业', '给我看看这个方案', '今天穿搭不错', '我买了个新自拍杆',
+    '照片发朋友圈了', '帮我选几张风景照', '看看你写的报告',
   ];
   for (const sample of negatives) {
     assert.equal(isExplicitImageRequest(sample), false, `不应误判为要图：${JSON.stringify(sample)}`);
@@ -848,6 +858,8 @@ test('resolveGroupImagePolicy：off / asked / auto 明确要图与冷却/随机�
 
   const lastImage = { id: 'b1', senderType: 'bot', content: '图', images: ['img-1'], status: 'done' };
   const botMsg = (id, extra = {}) => ({ id, senderType: 'bot', content: '说话', status: 'done', ...extra });
+  const userMsg = (id) => ({ id, senderType: 'user', senderId: 'user', content: '聊天', status: 'done' });
+  // T42：冷却按群主发言轮次计算；AI 消息条数/系统/流式/失败/跳过都不计入冷却轮次。
   const cooldownGroup = {
     ...baseGroup,
     messages: [
@@ -858,6 +870,8 @@ test('resolveGroupImagePolicy：off / asked / auto 明确要图与冷却/随机�
       botMsg('b4', { status: 'error' }),
       botMsg('b5', { status: 'skipped' }),
       botMsg('b6'),
+      userMsg('u1'),
+      botMsg('b7'),
     ],
   };
   const inCooldown = resolveGroupImagePolicy({
@@ -867,17 +881,29 @@ test('resolveGroupImagePolicy：off / asked / auto 明确要图与冷却/随机�
   assert.equal(inCooldown.allow, false);
   assert.equal(inCooldown.fallback, false);
   assert.equal(inCooldown.reason, 'cooldown');
+  assert.equal(inCooldown.turnsSince, 1);
 
   const readyGroup = {
     ...baseGroup,
-    messages: [lastImage, botMsg('b2'), botMsg('b3'), botMsg('b4')],
+    messages: [lastImage, userMsg('u1'), botMsg('b2'), userMsg('u2'), botMsg('b3'), userMsg('u3')],
   };
   const ready = resolveGroupImagePolicy({
     group: readyGroup, member, settings: { memberImageCooldownTurns: 3 }, trigger: plain, random: 0.1,
   });
   assert.equal(ready.cooldownElapsed, true);
+  assert.equal(ready.turnsSince, 3);
   assert.equal(ready.allow, true);
   assert.equal(ready.reason, 'auto-roll');
+
+  // 同一群主轮次已有图片：主动发图不再触发（每群主轮次最多 1 位成员主动发图）。
+  const sameTurnGroup = { ...baseGroup, messages: [userMsg('u0'), lastImage] };
+  const sameTurn = resolveGroupImagePolicy({
+    group: sameTurnGroup, member, settings: { memberImageCooldownTurns: 0 }, trigger: plain, random: 0,
+  });
+  assert.equal(sameTurn.turnImageUsed, true);
+  assert.equal(sameTurn.cooldownElapsed, true);
+  assert.equal(sameTurn.allow, false);
+  assert.equal(sameTurn.reason, 'turn-image-limit');
 
   // 明确要图不受冷却阻止
   const explicitCooldown = resolveGroupImagePolicy({
@@ -1018,14 +1044,15 @@ test('computeImageCooldown：忽略非公开与失败占位图片；queued/done 
   assert.equal(ignoredPolicy.reason, 'skip');
 
   const validQueued = { id: 'v1', senderType: 'bot', content: '图', images: [{ status: 'queued', file: '' }], status: 'done' };
-  const cooling = { ...base, messages: [validQueued, normal('n1'), normal('n2')] };
+  const userTurn = (id) => ({ id, senderType: 'user', senderId: 'user', content: '聊天', status: 'done' });
+  const cooling = { ...base, messages: [validQueued, normal('n1'), userTurn('u1'), normal('n2')] };
   const coolingPolicy = resolveGroupImagePolicy({
     group: cooling, member, settings: { memberImageCooldownTurns: 3 }, trigger: plain, random: 0,
   });
   assert.equal(coolingPolicy.cooldownElapsed, false);
   assert.equal(coolingPolicy.reason, 'cooldown');
 
-  const ready = { ...base, messages: [validQueued, normal('n1'), normal('n2'), normal('n3')] };
+  const ready = { ...base, messages: [validQueued, userTurn('u1'), normal('n1'), userTurn('u2'), normal('n2'), userTurn('u3')] };
   const readyPolicy = resolveGroupImagePolicy({
     group: ready, member, settings: { memberImageCooldownTurns: 3 }, trigger: plain, random: 0.9,
   });
@@ -1076,6 +1103,111 @@ test('buildFallbackGroupImageRequest：复用 detectAvatarStyle，二次元角�
   assert.ok(prompt.includes('anime') || prompt.includes('illustration'), `应推导二次元画风：${request.prompt}`);
   assert.equal(prompt.includes('photorealistic'), false);
   assert.equal(/[\u3400-\u9fff]/.test(request.prompt), false);
+});
+
+test('isDirectImageRequest / resolveGroupImagePolicy：按钮显式要图只对目标成员 must，不连累其他成员', () => {
+  const memberA = { id: 'm1', name: '甲' };
+  const memberB = { id: 'm2', name: '乙' };
+  const settings = { memberImageMode: 'asked' };
+  const group = { id: 'g', members: [memberA, memberB], messages: [], settings };
+  // 按钮生成的消息内容不含关键词，但 meta 明确标了目标成员。
+  const trigger = {
+    id: 'u-ask',
+    senderType: 'user',
+    senderId: 'user',
+    content: '@乙 来一张',
+    mentions: ['m2'],
+    meta: { explicitImageRequest: true, askImage: true, imageTargetMemberId: 'm2' },
+  };
+  assert.equal(isDirectImageRequest(trigger, { member: memberB }), true);
+  assert.equal(isDirectImageRequest(trigger, { member: memberA }), false);
+  assert.equal(isDirectImageRequest('发张照片'), false, '纯文本不走显式标记');
+  assert.equal(isExplicitImageRequest(trigger, { member: memberB }), true);
+  assert.equal(isExplicitImageRequest(trigger, { member: memberA }), false);
+  // 即使内容含关键词且没有 @，显式目标元数据也只对目标成员生效。
+  const metaOnly = {
+    id: 'u-ask-meta', senderType: 'user', senderId: 'user', content: '发张照片看看',
+    meta: { explicitImageRequest: true, imageTargetMemberId: 'm2' },
+  };
+  assert.equal(isExplicitImageRequest(metaOnly, { member: memberB }), true);
+  assert.equal(isExplicitImageRequest(metaOnly, { member: memberA }), false);
+  const metaOnlyA = resolveGroupImagePolicy({ group, member: memberA, settings: { memberImageMode: 'auto' }, trigger: metaOnly, random: 0 });
+  assert.equal(metaOnlyA.allow, false);
+  assert.equal(metaOnlyA.reason, 'explicit-other');
+
+  const policyA = resolveGroupImagePolicy({ group, member: memberA, settings, trigger, random: 1 });
+  const policyB = resolveGroupImagePolicy({ group, member: memberB, settings, trigger, random: 1 });
+  assert.equal(policyA.explicit, false);
+  assert.equal(policyA.allow, false);
+  assert.equal(policyA.must, false);
+  assert.equal(policyA.reason, 'explicit-other');
+  assert.equal(policyB.explicit, true);
+  assert.equal(policyB.explicitScope, 'targeted');
+  assert.equal(policyB.allow, true);
+  assert.equal(policyB.must, true);
+  assert.equal(policyB.reason, 'explicit');
+
+  // auto 模式下用户只 @ 了乙：甲不应被随机主动发图连累。
+  const autoPolicyA = resolveGroupImagePolicy({
+    group, member: memberA, settings: { memberImageMode: 'auto' }, trigger, random: 0,
+  });
+  assert.equal(autoPolicyA.allow, false);
+  assert.equal(autoPolicyA.reason, 'explicit-other');
+  const autoPolicyB = resolveGroupImagePolicy({
+    group, member: memberB, settings: { memberImageMode: 'auto' }, trigger, random: 1,
+  });
+  assert.equal(autoPolicyB.must, true);
+  assert.equal(autoPolicyB.allow, true);
+
+  // 未 @ 的明确要图：导演选中的第一位成员可 must；后续成员不再重复发图。
+  const untargeted = { id: 'u-any', senderType: 'user', senderId: 'user', content: '发张照片' };
+  const first = resolveGroupImagePolicy({ group, member: memberA, settings, trigger: untargeted, random: 1, canTakeExplicitImage: true });
+  const later = resolveGroupImagePolicy({ group, member: memberB, settings, trigger: untargeted, random: 1, canTakeExplicitImage: false });
+  assert.equal(first.explicitScope, 'any');
+  assert.equal(first.allow, true);
+  assert.equal(first.must, true);
+  assert.equal(first.reason, 'explicit');
+  assert.equal(later.allow, false);
+  assert.equal(later.must, false);
+  assert.equal(later.fallback, false);
+  assert.equal(later.reason, 'explicit-claimed');
+
+  // @全体成员仍允许多人 must。
+  const allTrigger = { id: 'u-all', senderType: 'user', senderId: 'user', content: '@全体成员 发张照片', mentions: ['all'] };
+  const allA = resolveGroupImagePolicy({ group, member: memberA, settings, trigger: allTrigger, random: 1, canTakeExplicitImage: false });
+  const allB = resolveGroupImagePolicy({ group, member: memberB, settings, trigger: allTrigger, random: 1, canTakeExplicitImage: false });
+  assert.equal(allA.explicitScope, 'all');
+  assert.equal(allA.must, true);
+  assert.equal(allB.must, true);
+});
+
+test('主动发图频率档位：少/正常/多映射实际概率，默认保持旧 0.35/0.65', () => {
+  assert.equal(resolveAutoImageProbability({}, {}), 0.35);
+  assert.equal(resolveAutoImageProbability({}, { scene: true }), 0.65);
+  assert.equal(resolveAutoImageProbability({ memberImageAutoFrequency: 'low' }, {}), 0.15);
+  assert.equal(resolveAutoImageProbability({ memberImageAutoFrequency: 'low' }, { scene: true }), 0.35);
+  assert.equal(resolveAutoImageProbability({ memberImageAutoFrequency: 'high' }, {}), 0.6);
+  assert.equal(resolveAutoImageProbability({ memberImageAutoFrequency: 'high' }, { scene: true }), 0.85);
+  assert.equal(getImageAutoFrequencyProfile('bad').id, 'normal');
+
+  const group = { id: 'g', messages: [] };
+  const plain = { id: 'u1', senderType: 'user', content: '随便聊聊' };
+  const member = { id: 'm1', name: '甲' };
+  const lowSkip = resolveGroupImagePolicy({ group, member, settings: { memberImageAutoFrequency: 'low' }, trigger: plain, random: 0.2 });
+  assert.equal(lowSkip.reason, 'skip');
+  assert.equal(lowSkip.autoFrequency, 'low');
+  const normalHit = resolveGroupImagePolicy({ group, member, settings: { memberImageAutoFrequency: 'normal' }, trigger: plain, random: 0.2 });
+  assert.equal(normalHit.reason, 'auto-roll');
+  const highScene = resolveGroupImagePolicy({ group, member, settings: { memberImageAutoFrequency: 'high' }, trigger: { content: '今天天气真好，想出门' }, random: 0.8 });
+  assert.equal(highScene.reason, 'auto-roll');
+
+  const summary = describeGroupImageSettings({ memberImageMode: 'auto', memberImageAutoFrequency: 'high', memberImageCooldownTurns: 5 });
+  assert.equal(summary.modeLabel, '允许主动');
+  assert.equal(summary.frequencyLabel, '多');
+  assert.equal(summary.cooldown, 5);
+  assert.match(summary.summary, /普通 60% \/ 场景 85%/);
+  assert.equal(describeGroupImageSettings({ memberImageMode: 'off' }).summary, '发图：关闭');
+  assert.equal(describeGroupImageSettings({ memberImageMode: 'asked' }).summary, '发图：仅被要求');
 });
 
 console.log(`\n${passed} 项群聊媒体/资料纯逻辑测试全部通过。`);

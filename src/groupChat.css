@@ -1066,3 +1066,111 @@
   .group-msg-images.is-grid,.group-msg-images.is-many{width:min(240px,100%)}
   .group-msg-images.is-many{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
+
+
+/* ---------- T42 模式条 / 输入区提示 / 长聊窗口 / 兜底图标记 ---------- */
+.group-mode-bar{
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:6px;
+  padding:6px 14px;
+  border-bottom:1px solid var(--t-line,#e6e6e4);
+  background:var(--t-surface-2,#fafafa);
+  font-size:11.5px;
+  line-height:1.5;
+  color:var(--t-muted-strong,#6f6f6f);
+}
+.group-mode-chip{
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  min-height:26px;
+  padding:3px 9px;
+  border:1px solid var(--t-line,#e1e7e4);
+  border-radius:999px;
+  background:var(--t-surface,#fff);
+  color:var(--t-ink-2,#4b4b4b);
+  font:inherit;
+  font-size:11.5px;
+  cursor:pointer;
+  transition:border-color .15s ease,background .15s ease,color .15s ease;
+}
+.group-mode-chip:hover{border-color:var(--t-accent,#337f74);background:var(--t-accent-soft,#ececeb);color:var(--t-ink,#141414)}
+.group-mode-chip:focus-visible{outline:2px solid var(--t-accent,#337f74);outline-offset:1px}
+.group-mode-chip-label{color:var(--t-muted-strong,#6f6f6f)}
+.group-mode-chip b{font-weight:600;color:var(--t-ink,#141414)}
+.group-mode-chip em{font-style:normal;font-size:11px;font-weight:600;color:var(--t-accent,#337f74)}
+.group-mode-sep,.group-mode-sub{color:var(--t-muted-strong,#6f6f6f)}
+.group-mode-summary{margin-left:auto;color:var(--t-muted-strong,#6f6f6f);font-variant-numeric:tabular-nums}
+
+.group-composer-warn{
+  display:flex;
+  align-items:center;
+  gap:6px;
+  margin:0 0 6px;
+  padding:7px 10px;
+  border:1px solid var(--t-line,#e6e6e4);
+  border-radius:9px;
+  background:var(--t-accent-soft,#ececeb);
+  color:var(--t-ink-2,#4b4b4b);
+  font-size:12px;
+  line-height:1.5;
+}
+.group-composer-warn svg{flex:none;color:var(--t-accent,#337f74)}
+
+.group-chat-center{position:relative}
+.group-chat-jump{
+  position:absolute;
+  right:22px;
+  bottom:112px;
+  width:34px;
+  height:34px;
+  display:grid;
+  place-items:center;
+  border:1px solid var(--t-line,#dbe6e1);
+  border-radius:50%;
+  background:var(--t-surface,#fff);
+  color:var(--t-ink-2,#4b4b4b);
+  cursor:pointer;
+  z-index:6;
+  box-shadow:0 4px 14px rgba(0,0,0,.12);
+  transition:background .15s ease,border-color .15s ease,color .15s ease;
+}
+.group-chat-jump:hover{background:var(--t-surface-3,#efefee);border-color:var(--t-line-strong,#c9d2ce);color:var(--t-ink,#141414)}
+.group-chat-jump:focus-visible{outline:2px solid var(--t-accent,#337f74);outline-offset:1px}
+
+.group-load-earlier-wrap{display:flex;justify-content:center;margin:0 0 2px}
+.group-load-earlier-btn{
+  min-height:30px;
+  padding:0 14px;
+  border:1px solid var(--t-line,#dfe7e2);
+  border-radius:999px;
+  background:var(--t-surface,#fff);
+  color:var(--t-accent,#337f74);
+  font-size:12px;
+  font-weight:600;
+  cursor:pointer;
+}
+.group-load-earlier-btn:hover{background:var(--t-accent-soft,#eaf4f1);border-color:var(--t-accent,#337f74)}
+
+.group-msg-image.is-done{position:relative}
+.group-msg-image-fallback{
+  position:absolute;
+  left:6px;
+  top:6px;
+  padding:1px 7px;
+  border-radius:999px;
+  background:rgba(20,20,20,.68);
+  color:#fff;
+  font-size:11px;
+  line-height:1.5;
+  pointer-events:none;
+}
+.group-msg-flag.fallback{background:var(--t-accent-soft,#ececeb);color:var(--t-ink-2,#4b4b4b)}
+
+@media (max-width: 760px){
+  .group-mode-bar{padding:6px 10px}
+  .group-mode-summary{margin-left:0;width:100%}
+  .group-chat-jump{right:14px;bottom:124px}
+}

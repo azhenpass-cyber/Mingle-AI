@@ -11,6 +11,7 @@
 import {
   normalizeGroupProfile,
   GROUP_MEMBER_IMAGE_MODES,
+  GROUP_IMAGE_AUTO_FREQUENCIES,
 } from './groupChatCore.js';
 import {
   APPEARANCE_FIELD_DEFS,
@@ -655,22 +656,73 @@ function resolveCooldownTurns(settings) {
   return Math.min(20, Math.max(0, Math.round(parsed)));
 }
 
+/** 归一主动发图频率档位；非法值回退 normal（与旧默认概率一致）。 */
+export function normalizeImageAutoFrequency(value) {
+  const raw = cleanInline(value, 20).toLowerCase();
+  return GROUP_IMAGE_AUTO_FREQUENCIES.includes(raw) ? raw : 'normal';
+}
+
+/** 档位到标签与概率的映射（供 UI 显示实际概率，不随机）。 */
+export function getImageAutoFrequencyProfile(value) {
+  const id = normalizeImageAutoFrequency(value);
+  return IMAGE_AUTO_FREQUENCY_PROFILES[id] || IMAGE_AUTO_FREQUENCY_PROFILES.normal;
+}
+
+/** 根据设置解析主动发图概率：普通聊天用 baseProbability，命中场景词用 sceneProbability。 */
+export function resolveAutoImageProbability(settings, { scene = false, frequency } = {}) {
+  const profile = getImageAutoFrequencyProfile(frequency !== undefined ? frequency : settings?.memberImageAutoFrequency);
+  return scene ? profile.sceneProbability : profile.baseProbability;
+}
+
+/** 群发图设置的人话摘要（顶部模式条与设置面板共用，显示实际概率/冷却/每轮最多 1 张主动图）。 */
+export function describeGroupImageSettings(settings) {
+  const src = isObject(settings) ? settings : {};
+  const mode = resolveImageMode(src);
+  const maxPerTurn = resolveMaxImagesPerTurn(src);
+  const cooldown = resolveCooldownTurns(src);
+  const profile = getImageAutoFrequencyProfile(src.memberImageAutoFrequency);
+  const modeLabel = mode === 'off' ? '关闭' : (mode === 'asked' ? '仅被要求' : '允许主动');
+  const pct = (value) => `${Math.round(value * 100)}%`;
+  let summary = '发图：关闭';
+  if (mode === 'asked') summary = '发图：仅被要求';
+  else if (mode === 'auto') {
+    summary = `发图：允许主动（${profile.label}，普通 ${pct(profile.baseProbability)} / 场景 ${pct(profile.sceneProbability)}）`;
+  }
+  return {
+    mode,
+    modeLabel,
+    maxPerTurn,
+    cooldown,
+    frequency: profile.id,
+    frequencyLabel: profile.label,
+    baseProbability: profile.baseProbability,
+    sceneProbability: profile.sceneProbability,
+    summary,
+  };
+}
+
+export { GROUP_IMAGE_AUTO_FREQUENCIES };
+
 /* ------------------------------------------------------------------ */
 /* 群成员发图策略（每轮许可 + 冷却 + 明确要图 + 兜底）                    */
 /* ------------------------------------------------------------------ */
 
 const EXPLICIT_IMAGE_REQUEST_PATTERNS = [
   /(?:发|来|给|拍|晒|传|爆)(?:我)?(?:一|两|三|几|1|2|3)?(?:张|个|些)?(?:图|照片|相片|自拍|写真|照)/,
-  /(?:发|来|给|拍|晒|传|爆)(?:一|两|三|几|1|2|3)?(?:张|个|些)?(?:自拍|照片|相片|写真|图|照)/,
+  /(?:发|来|给|拍|晒|传|爆)(?:我)?(?:一|两|三|几|1|2|3)?(?:张|个|些)?(?:你的|你现在的|你今天的)?(?:自拍|照片|相片|写真|图|照|样子|穿搭)/,
+  /(?:发|来|整|上|晒)(?:点|些|几张|一点|一些|几张你的)(?:你的)?(?:照片|相片|自拍|写真|图|照|样子|穿搭)/,
   /爆照/,
   /(?:发|来|给|拍|晒|传)(?:我)?(?:看看|看一下|瞧瞧)(?:你的)?(?:照片|自拍|相片|写真|图|样子|长相)/,
   /(?:想|要|让|给我|来)?(?:看看|看一下)你的?(?:照片|自拍|相片|写真|样子|本人|真人|长什么样|长啥样|脸|穿搭|长相)/,
+  /(?:看看|看一下|瞧瞧)你(?:现在|今天)?(?:的)?(?:样子|穿搭|造型|照片|自拍|穿什么|什么样)/,
+  /(?:想|要|让|给我)?(?:看看|看一下)你?(?:现在|今天)?(?:什么样|穿什么)/,
   /(?:^|[，,。！!？?\s])看看你(?:吗|嘛|呗)?(?:[。！!？?~～\s]|$)/,
   /(?:想看|想看看|要看|要看看|让我看|给我看|发|来|晒)(?:一下|下)?你的?(?:照片|自拍|相片|写真|真人照|样子|长相)/,
   /(?:^|[，,。！!？?\s])你的?(?:照片|自拍|相片|写真|真人照)(?:呢|发|来|给我|看看)(?:[。！!？?~～\s]|$)/,
   /长什么样|长啥样/,
   /真人照/,
   /拍一张|拍张/,
+  /(?:给我|让我|我要|想)看看?(?:你)?(?:现在|今天)?(?:的样子|穿搭|穿什么)/,
   /\b(?:send|show|share|take)\b.{0,24}\b(?:me\b.{0,12})?(?:a\s+)?(?:photo|pic|picture|selfie)\b/i,
   /\b(?:can\s+i|may\s+i|let\s+me|i\s+want\s+to|wanna|want\s+to)\s+see\b.{0,20}\b(?:your\s+)?(?:photo|pic|picture|selfie)\b/i,
   /\b(?:see|show|send|share)\b.{0,20}\byour\s+(?:photo|pic|picture|selfie)\b/i,
@@ -682,6 +734,12 @@ const GROUP_IMAGE_SCENE_KEYWORDS = Object.freeze([
 ]);
 const AUTO_ROLL_BASE_PROBABILITY = 0.35;
 const AUTO_ROLL_SCENE_PROBABILITY = 0.65;
+/** T42：主动发图频率档位（少/正常/多）到实际概率的映射；默认档保持旧 0.35/0.65。 */
+const IMAGE_AUTO_FREQUENCY_PROFILES = Object.freeze({
+  low: Object.freeze({ id: 'low', label: '少', baseProbability: 0.15, sceneProbability: 0.35 }),
+  normal: Object.freeze({ id: 'normal', label: '正常', baseProbability: AUTO_ROLL_BASE_PROBABILITY, sceneProbability: AUTO_ROLL_SCENE_PROBABILITY }),
+  high: Object.freeze({ id: 'high', label: '多', baseProbability: 0.6, sceneProbability: 0.85 }),
+});
 const COOLDOWN_SKIPPED_STATUSES = new Set(['streaming', 'skipped', 'error', 'pending', 'queued', 'pass']);
 const COOLDOWN_PRIVATE_VISIBILITY = new Set(['private', 'whisper', 'dm', 'direct', 'secret', 'self', 'self-only']);
 const IMAGE_ERROR_STATUSES = new Set(['error', 'failed', 'failure', 'cancelled', 'canceled']);
@@ -772,23 +830,71 @@ function triggerTargetsMember(trigger, text, member) {
 
 const EXPLICIT_IMAGE_SEND_VERB = /(?:发|来|给|拍|晒|传|爆)(?:我)?(?:一|两|三|几|1|2|3)?(?:张|个|些)?(?:图|照片|相片|自拍|写真|照)/;
 
+/** 读取按钮/显式要图元数据中的目标成员（不走关键词猜测）；非显式请求返回 null。 */
+function directImageTargetOf(trigger) {
+  if (!isObject(trigger)) return null;
+  const meta = isObject(trigger.meta) ? trigger.meta : null;
+  if (!meta) return null;
+  if (meta.explicitImageRequest !== true && meta.askImage !== true && meta.directImageRequest !== true) return null;
+  const ids = [
+    meta.imageTargetMemberId,
+    ...(Array.isArray(meta.imageTargetMemberIds) ? meta.imageTargetMemberIds : []),
+  ]
+    .map((item) => cleanInline(item, 120).toLowerCase())
+    .filter(Boolean);
+  return { ids };
+}
+
+/**
+ * T42：判断 trigger 是否是“让 TA 发张图”按钮/调用方显式标记的要图请求。
+ * 只对目标成员生效；不依赖消息文本关键词，其他成员不会被连累成 must。
+ */
+export function isDirectImageRequest(trigger, options = {}) {
+  if (!isTriggerFromUser(trigger)) return false;
+  const direct = directImageTargetOf(trigger);
+  if (!direct) return false;
+  const member = isObject(options) ? options.member : null;
+  if (!member) return true;
+  if (!direct.ids.length) return true;
+  const names = memberMentionNames(member);
+  return direct.ids.some((id) => names.includes(id));
+}
+
+/** 判断明确要图的作用范围：all=@全体成员（允许多人）、targeted=@指定/指定成员按钮、any=未 @ 的群发要图（最多一人）。 */
+function explicitImageScopeOf(trigger, text) {
+  const direct = directImageTargetOf(trigger);
+  if (direct) return direct.ids.length ? 'targeted' : 'any';
+  const tokens = mentionTokensOf(trigger);
+  const all = tokens.some((token) => ALL_MENTION_TOKENS.has(token.toLowerCase()))
+    || /@(?:all|everyone)\b/i.test(text)
+    || text.includes('@全体成员')
+    || text.includes('@全体');
+  if (all) return 'all';
+  if (tokens.length > 0 || /@[^\s@]+/.test(text)) return 'targeted';
+  return 'any';
+}
+
 /**
  * 判断用户本轮消息是否明确要图/要照片/要自拍。
  * trigger 可为字符串或消息对象（读 content/text）；trigger 若来自 bot/system 或非 user 发送者一律不算。
  * 当 trigger.mentions 非空（或内容含 @名字）且传入 member 时，只对目标成员生效。
+ * 若 trigger.meta 带显式要图标记（“让 TA 发张图”按钮），按目标成员直接成立，不走关键词猜测。
  * 普通聊天（“这张照片拍得真好”“自拍杆坏了”“帮我拍一张合照”“图片里是什么”）不会被误判。
  */
 export function isExplicitImageRequest(trigger, options = {}) {
   if (!isTriggerFromUser(trigger)) return false;
   const raw = triggerText(trigger);
   const text = cleanInline(raw, 2000);
-  if (!text) return false;
   const member = isObject(options) ? options.member : null;
   if (member && !triggerTargetsMember(trigger, text, member)) return false;
+  if (isDirectImageRequest(trigger, options)) return true;
+  // 带显式目标成员元数据的请求严格只对目标成员生效，不回退到关键词命中。
+  if (directImageTargetOf(trigger)) return false;
+  if (!text) return false;
   const hasSendVerb = EXPLICIT_IMAGE_SEND_VERB.test(text);
   if (!hasSendVerb && /(?:图片|图像)里|(?:照片|相片)里|照片中/.test(text)) return false;
   if (!hasSendVerb && /(?:这是|那是|谁的|哪张|什么|怎么|为什么|是不是).{0,8}(?:照片|相片|写真|自拍|真人照)/.test(text)) return false;
-  if (/(?:不喜欢|讨厌|不拍|别拍|不要|别再|别|不用|不想)(?:再)?(?:发|来|给|拍|晒|传)?(?:我)?(?:一|两|三|几|张|个|些)?(?:自拍|照片|相片|写真|图|照)/.test(text) && !/想看|发给我|给我发/.test(text)) return false;
+  if (/(?:不喜欢|讨厌|不拍|别拍|不要|别再|别|不用|不想)(?:再)?(?:发|来|给|拍|晒|传)?(?:我)?(?:一|两|三|几|张|个|些|点)?(?:自拍|照片|相片|写真|图|照)/.test(text) && !/想看|发给我|给我发/.test(text)) return false;
   if (/(?:拍|照|发|来|给|晒|传).{0,6}(?:合照|合影|风景照|风景|全家福|证件照)/.test(text) && !/(?:自拍|你的照片|你自己的)/.test(text)) return false;
   return EXPLICIT_IMAGE_REQUEST_PATTERNS.some((pattern) => pattern.test(text));
 }
@@ -853,28 +959,42 @@ function isBotSenderMessage(message) {
   return role === 'bot' || role === 'assistant' || role === 'ai' || role === 'member';
 }
 
+function isUserSenderMessage(message) {
+  const role = cleanInline(message?.senderType ?? message?.sender_type ?? message?.role, 20).toLowerCase();
+  if (role) return role === 'user' || role === 'human' || role === 'owner';
+  const senderId = cleanInline(message?.senderId ?? message?.sender_id, 60).toLowerCase();
+  return senderId === 'user';
+}
+
+/**
+ * T42：发图冷却按“群主发言轮次”计算（与 UI 文案一致），并返回本群主轮次是否已发过图。
+ * 忽略非公开消息与失败占位图；最后一次有效历史图片之后的群主消息数 >= cooldown 即冷却结束。
+ * turnImageUsed=true 表示当前群主轮次已有图片（每群主轮次最多 1 张主动图）。
+ */
 function computeImageCooldown(group, cooldown) {
   const messages = Array.isArray(group?.messages) ? group.messages : [];
   let lastImageIndex = -1;
+  let lastUserIndex = -1;
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const message = messages[i];
     if (!isObject(message)) continue;
     if (!isPublicCooldownMessage(message)) continue;
-    if (hasImageAttachment(message)) {
-      lastImageIndex = i;
-      break;
-    }
+    if (lastImageIndex < 0 && hasImageAttachment(message)) lastImageIndex = i;
+    if (lastUserIndex < 0 && isUserSenderMessage(message)) lastUserIndex = i;
+    if (lastImageIndex >= 0 && lastUserIndex >= 0) break;
   }
-  if (lastImageIndex < 0) return { cooldownElapsed: true, turnsSince: Infinity };
-  let botMessages = 0;
+  if (lastImageIndex < 0) {
+    return { cooldownElapsed: true, turnsSince: Infinity, turnImageUsed: false };
+  }
+  const turnImageUsed = lastImageIndex > lastUserIndex;
+  let userTurns = 0;
   for (let i = lastImageIndex + 1; i < messages.length; i += 1) {
     const message = messages[i];
     if (!isObject(message)) continue;
-    if (cleanInline(message.senderType ?? message.role, 20).toLowerCase() === 'system') continue;
     if (!isPublicCooldownMessage(message)) continue;
-    if (isBotSenderMessage(message)) botMessages += 1;
+    if (isUserSenderMessage(message)) userTurns += 1;
   }
-  return { cooldownElapsed: botMessages >= cooldown, turnsSince: botMessages };
+  return { cooldownElapsed: userTurns >= cooldown, turnsSince: userTurns, turnImageUsed };
 }
 
 /**
@@ -885,13 +1005,18 @@ function computeImageCooldown(group, cooldown) {
  * - fallback=true 表示模型漏图时 runner 应补 1 条兜底图片请求。
  * - random：undefined 时使用 Math.random（生产）；数字/函数用于测试；null/非法值按不随机（不主动发图）。
  */
-export function resolveGroupImagePolicy({ group, member, settings, trigger, random } = {}) {
+export function resolveGroupImagePolicy({
+  group, member, settings, trigger, random, canTakeExplicitImage = true,
+} = {}) {
   const srcSettings = isObject(settings) ? settings : (isObject(group?.settings) ? group.settings : {});
   const mode = resolveImageMode(srcSettings);
   const maxPerTurn = resolveMaxImagesPerTurn(srcSettings);
   const cooldown = resolveCooldownTurns(srcSettings);
   const explicit = isExplicitImageRequest(trigger, { member });
+  const anyExplicitRequest = explicit || isDirectImageRequest(trigger) || isExplicitImageRequest(trigger);
+  const explicitScope = explicit ? explicitImageScopeOf(trigger, cleanInline(triggerText(trigger), 2000)) : '';
   const cooldownInfo = computeImageCooldown(group, cooldown);
+  const frequency = normalizeImageAutoFrequency(srcSettings.memberImageAutoFrequency);
   const base = {
     mode,
     allow: false,
@@ -900,17 +1025,30 @@ export function resolveGroupImagePolicy({ group, member, settings, trigger, rand
     reason: '',
     cooldownElapsed: cooldownInfo.cooldownElapsed,
     turnsSince: cooldownInfo.turnsSince,
+    turnImageUsed: cooldownInfo.turnImageUsed === true,
     cooldown,
     maxPerTurn,
     explicit,
+    explicitScope,
+    autoFrequency: frequency,
   };
   if (mode === 'off') return { ...base, reason: 'off' };
   if (explicit) {
+    // T42：未 @ 的明确要图只让导演选中的第一位/一位成员进入 must；已由别人回应后其余成员不再重复发图。
+    if (explicitScope === 'any' && canTakeExplicitImage === false) {
+      return { ...base, allow: false, must: false, fallback: false, reason: 'explicit-claimed' };
+    }
     return { ...base, allow: true, must: true, fallback: true, reason: 'explicit' };
   }
+  // 用户明确向别人要图时，其他成员本轮不再主动发图，避免连累无关成员。
+  if (anyExplicitRequest) return { ...base, reason: 'explicit-other' };
   if (mode === 'asked') return { ...base, reason: 'asked' };
+  // 每群主轮次最多 1 张主动图：即使冷却设为 0，本群主轮次已发过图也不再主动发。
+  if (cooldownInfo.turnImageUsed === true && cooldown === 0) {
+    return { ...base, reason: 'turn-image-limit', probability: 0 };
+  }
   if (!cooldownInfo.cooldownElapsed) return { ...base, reason: 'cooldown' };
-  const probability = hasSceneKeyword(trigger) ? AUTO_ROLL_SCENE_PROBABILITY : AUTO_ROLL_BASE_PROBABILITY;
+  const probability = resolveAutoImageProbability(srcSettings, { scene: hasSceneKeyword(trigger), frequency });
   let roll;
   if (typeof random === 'function') {
     try { roll = Number(random()); } catch { roll = NaN; }
@@ -1000,6 +1138,7 @@ export function buildFallbackGroupImageRequest({ group, member, state, trigger }
     prompt: uniqueStrings(parts).join(', '),
     fallback: true,
     reason: 'fallback',
+    source: 'fallback',
   };
 }
 
@@ -1059,8 +1198,12 @@ export function buildGroupImageInstruction({
       timingRule = policy.must === true
         ? '- 发图时机：用户这轮明确要图，本轮必须发图；正文保持 1–3 句短口语，并在正文之后另起一行输出完整 ```img 代码块。'
         : `- 发图时机：本轮已获准主动发图（最多 ${maxPerTurn} 张），请输出完整 \`\`\`img 代码块；漏写时系统会按你的外观补 1 张兜底图。`;
+    } else if (policy.reason === 'explicit-claimed') {
+      timingRule = '- 发图时机：本轮用户明确要图，但已经由另一位成员回应；你不要重复发图，不要输出 ```img 代码块。';
     } else if (policy.reason === 'cooldown') {
-      timingRule = '- 发图时机：本轮还在发图冷却中，不发图；不要输出 ```img 代码块。';
+      timingRule = `- 发图时机：本轮还在发图冷却中（按群主发言轮次计算，距离上次主动发图还不足 ${cooldown} 个群主轮次），不发图；不要输出 \`\`\`img 代码块。`;
+    } else if (policy.reason === 'turn-image-limit') {
+      timingRule = '- 发图时机：本群主轮次已有成员发过图（每群主轮次最多 1 位成员主动发图），本轮不发图；不要输出 ```img 代码块。';
     } else if (mode === 'asked') {
       timingRule = '- 发图时机：本轮用户没有明确要图，不发图；不要输出 ```img 代码块。';
     } else {
@@ -1069,7 +1212,7 @@ export function buildGroupImageInstruction({
   } else {
     timingRule = mode === 'asked'
       ? '- 发图时机：只有用户在这轮明确要求你发图、要照片/自拍/表情包时才可以发图；用户没有明确要求时不要发图。'
-      : `- 发图时机：可以主动发图，但要控制频率，不要每轮都发；只有出现值得配图的画面、场景或互动时才发${cooldown > 0 ? `，连续发图尽量间隔约 ${cooldown} 轮以上` : ''}。`;
+      : `- 发图时机：可以主动发图，但要控制频率，不要每轮都发；只有出现值得配图的画面、场景或互动时才发${cooldown > 0 ? `，连续发图尽量间隔约 ${cooldown} 轮以上（按群主发言轮次计算）` : ''}，且每群主轮次最多 1 位成员主动发图。`;
   }
   const introRule = policyValid && policy.allow !== true
     ? `- 你是群成员「${name}」。本轮不发图，正常短口语聊天即可。`

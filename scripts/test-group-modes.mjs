@@ -120,6 +120,9 @@ test('模式显示文案与选项：四种模式齐全、中文正确、非法�
   assert.equal(getReplyModeLabel('bad'), '智能讨论');
   assert.equal(getReplyModeDescription('free'), REPLY_MODE_DESCRIPTIONS.free);
   assert.equal(getReplyModeDescription('bad'), REPLY_MODE_DESCRIPTIONS.smart);
+  // T42：全员回复文案解释两个上限取较小值，不再承诺所有成员都一定发言。
+  assert.match(REPLY_MODE_DESCRIPTIONS.all, /较小值/);
+  assert.match(REPLY_MODE_DESCRIPTIONS.all, /上限/);
 
   assert.deepEqual(
     REPLY_MODE_OPTIONS.map((option) => option.id),
@@ -668,23 +671,34 @@ test('normalizeCooldownMs：负数归零、字符串/小数取整、非法回退
 // 结束原因 / 状态提示
 // ---------------------------------------------------------------------------
 
-test('describeBurstEnd：所有结束原因代码都有已知文案与标志', () => {
+test('describeBurstEnd：所有结束原因代码都有已知文案与标志（正常结束安静，异常才提示）', () => {
+  const silentCodes = new Set(['director-end', 'bot-to-bot-disabled']);
   const codes = Object.values(BURST_END_REASONS).filter((code) => code !== 'retry');
   for (const code of codes) {
     const info = describeBurstEnd(code);
     assert.equal(info.known, true, `${code} 应已知`);
     assert.equal(info.reason, code);
-    assert.equal(info.systemMessage, true, `${code} 默认应追加系统消息`);
-    assert.ok(info.message.length > 0, `${code} 应有系统消息文案`);
     assert.equal(typeof info.hint, 'string');
+    if (silentCodes.has(code)) {
+      assert.equal(info.systemMessage, false, `${code} 是正常结束，不应追加系统消息`);
+      assert.equal(info.message, '', `${code} 不应有例行结束文案：${info.message}`);
+      assert.equal(getBurstEndMessage(code), '');
+    } else {
+      assert.equal(info.systemMessage, true, `${code} 应追加系统消息`);
+      assert.ok(info.message.length > 0, `${code} 应有系统消息文案`);
+      assert.equal(info.message.includes('本轮 AI 对话结束'), false, `${code} 不应使用例行结束文案`);
+    }
   }
   assert.equal(describeBurstEnd('user').stopped, true);
   assert.equal(describeBurstEnd('user').message, '群主停止了本轮 AI 讨论');
   assert.equal(describeBurstEnd('limit').stopped, false);
-  assert.equal(describeBurstEnd('limit').message, '本轮 AI 对话结束');
+  assert.match(describeBurstEnd('limit').message, /发言上限/);
+  assert.match(describeBurstEnd('limit').message, /再发一条消息/);
   assert.ok(describeBurstEnd('limit').hint.includes('上限'));
-  assert.equal(describeBurstEnd('director-end').message, '本轮 AI 对话结束');
-  assert.equal(describeBurstEnd('bot-to-bot-disabled').message, '本轮 AI 对话结束');
+  assert.equal(describeBurstEnd('director-end').message, '');
+  assert.equal(describeBurstEnd('director-end').systemMessage, false);
+  assert.equal(describeBurstEnd('bot-to-bot-disabled').message, '');
+  assert.equal(describeBurstEnd('bot-to-bot-disabled').systemMessage, false);
   assert.ok(describeBurstEnd('bot-to-bot-disabled').hint.includes('互聊'));
   assert.equal(describeBurstEnd('no-members').message, '没有可发言的群成员。');
   assert.equal(describeBurstEnd('error-limit').isError, true);
@@ -692,11 +706,11 @@ test('describeBurstEnd：所有结束原因代码都有已知文案与标志', (
   assert.equal(describeBurstEnd('timeout').stopped, false);
   assert.equal(describeBurstEnd('client-unavailable').isError, true);
   assert.equal(describeBurstEnd('director-error').isError, true);
-  assert.equal(getBurstEndMessage('bot-to-bot-disabled'), '本轮 AI 对话结束');
+  assert.equal(getBurstEndMessage('bot-to-bot-disabled'), '');
   assert.equal(getBurstEndMessage('no-members'), '没有可发言的群成员。');
 });
 
-test('describeBurstEnd：retry 不追加消息、未知原因回退、可覆盖消息', () => {
+test('describeBurstEnd：retry 不追加消息、未知原因安静回退、可覆盖消息', () => {
   const retry = describeBurstEnd('retry');
   assert.equal(retry.known, true);
   assert.equal(retry.message, '');
@@ -705,8 +719,8 @@ test('describeBurstEnd：retry 不追加消息、未知原因回退、可覆盖�
   const unknown = describeBurstEnd(' future-code ');
   assert.equal(unknown.reason, 'future-code');
   assert.equal(unknown.known, false);
-  assert.equal(unknown.message, '本轮 AI 对话结束');
-  assert.equal(unknown.systemMessage, true);
+  assert.equal(unknown.message, '');
+  assert.equal(unknown.systemMessage, false);
 
   const overridden = describeBurstEnd('director-error', { message: '导演接口失败' });
   assert.equal(overridden.message, '导演接口失败');
@@ -714,8 +728,8 @@ test('describeBurstEnd：retry 不追加消息、未知原因回退、可覆盖�
   assert.equal(overridden.known, true);
 
   assert.equal(describeBurstEnd(null).known, false);
-  assert.equal(describeBurstEnd(null).message, '本轮 AI 对话结束');
-  assert.equal(describeBurstEnd(undefined).systemMessage, true);
+  assert.equal(describeBurstEnd(null).message, '');
+  assert.equal(describeBurstEnd(undefined).systemMessage, false);
 });
 
 test('getBurstStatusText：未开始/讨论中/正在输入/正在停止/剩余条数', () => {
@@ -826,7 +840,10 @@ test('源码静态检查：面板 props、六项设置、停止按钮与主题 C
   }
   assert.equal(/from\s+['"]electron['"]/.test(panel), false);
   const panelImports = [...panel.matchAll(/from\s+['"]([^'"]+)['"]/g)].map((match) => match[1]);
-  assert.ok(panelImports.every((spec) => spec === 'react' || spec === './groupModes.js'), '面板不应引入新依赖');
+  assert.ok(
+    panelImports.every((spec) => ['react', './groupModes.js', './groupMedia.js'].includes(spec)),
+    `面板不应引入新依赖：${panelImports.join(', ')}`,
+  );
 
   const source = readProjectFile('src/groupModes.js');
   for (const exportName of [

@@ -74,6 +74,8 @@ export const GROUP_DIRECTOR_MODES = Object.freeze(['rules', 'llm']);
 export const GROUP_SENDER_TYPES = Object.freeze(['user', 'bot', 'system']);
 export const GROUP_AVATAR_STATUSES = Object.freeze(['none', 'generating', 'ready', 'error']);
 export const GROUP_MEMBER_IMAGE_MODES = Object.freeze(['off', 'asked', 'auto']);
+/** T42：主动发图频率档位（少/正常/多），概率映射集中在 groupMedia.js。 */
+export const GROUP_IMAGE_AUTO_FREQUENCIES = Object.freeze(['low', 'normal', 'high']);
 /** skipped 供 G04 标记 PASS（不进入正文/上下文，但可计一次调用）。 */
 export const GROUP_MESSAGE_STATUSES = Object.freeze(['done', 'streaming', 'error', 'stopped', 'skipped']);
 export const GROUP_MEMBER_COLORS = Object.freeze(['#337f74', '#ca7158', '#5576ad', '#9368a4', '#a77a36', '#52616b']);
@@ -363,6 +365,11 @@ export function normalizeGroupSettings(raw) {
     'promptPricePerMillion', 'completionPricePerMillion',
     'budgetEnabled', 'budgetLimit', 'budgetHardStop', 'budgetWarnRatio',
   ];
+  // T42：主动发图频率仅在显式存在时保留，避免改变旧群/旧测试的默认 settings 形状。
+  if (Object.prototype.hasOwnProperty.call(src, 'memberImageAutoFrequency')) {
+    const freqRaw = asText(src.memberImageAutoFrequency).trim().toLowerCase();
+    base.memberImageAutoFrequency = GROUP_IMAGE_AUTO_FREQUENCIES.includes(freqRaw) ? freqRaw : 'normal';
+  }
   if (costKeys.some((key) => Object.prototype.hasOwnProperty.call(src, key))) {
     base.promptPricePerMillion = floatInRange(src.promptPricePerMillion, 0, 0, 1000000);
     base.completionPricePerMillion = floatInRange(src.completionPricePerMillion, 0, 0, 1000000);

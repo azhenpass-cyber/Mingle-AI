@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
-  AtSign, Bell, CircleAlert, Hand, Info, Megaphone, MessageCircle, Mic, MicOff, MoreHorizontal, Pencil, Pin, PinOff, Reply, Save,
+  AtSign, Bell, CircleAlert, Hand, Image as ImageIcon, Info, Megaphone, MessageCircle, Mic, MicOff, MoreHorizontal, Pencil, Pin, PinOff, Reply, Save,
   Smartphone, Trash2, Undo2, UserMinus, Users, X,
 } from 'lucide-react';
 import { confirmDialog } from './confirm.js';
@@ -81,13 +82,15 @@ function MemberAvatar({ member, size = 28 }) {
  * “…”菜单的统一点击外部/按 Esc 关闭逻辑。
  * 用 capture 监听，Esc 先关菜单，不连带关闭外层群设置弹窗。
  */
-function useMenuDismiss(open, onClose, ref) {
+function useMenuDismiss(open, onClose, ref, extraRef = null) {
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   useEffect(() => {
     if (!open) return undefined;
     const handlePointer = (event) => {
-      if (ref.current && !ref.current.contains(event.target)) closeRef.current?.();
+      const insideRoot = ref.current && ref.current.contains(event.target);
+      const insidePop = extraRef && extraRef.current && extraRef.current.contains(event.target);
+      if (!insideRoot && !insidePop) closeRef.current?.();
     };
     const handleKey = (event) => {
       if (event.key !== 'Escape') return;
@@ -103,7 +106,65 @@ function useMenuDismiss(open, onClose, ref) {
       document.removeEventListener('touchstart', handlePointer, true);
       document.removeEventListener('keydown', handleKey, true);
     };
-  }, [open, ref]);
+  }, [open, ref, extraRef]);
+}
+
+/**
+ * T42：菜单通过 portal 渲染到 body + 固定定位，避免被群消息/成员列表的滚动容器裁剪；
+ * 空间不足时自动向上翻转，并随窗口滚动/缩放重新定位。
+ */
+function usePortalMenuPosition(open, triggerRef, popRef) {
+  const [pos, setPos] = useState(null);
+  useEffect(() => {
+    if (!open) {
+      setPos(null);
+      return undefined;
+    }
+    const update = () => {
+      const trigger = triggerRef.current;
+      if (!trigger) return;
+      const rect = trigger.getBoundingClientRect();
+      const popRect = popRef.current?.getBoundingClientRect?.();
+      const width = popRect?.width || 160;
+      const height = popRect?.height || 200;
+      const margin = 8;
+      const viewportW = window.innerWidth || 1024;
+      const viewportH = window.innerHeight || 768;
+      const left = Math.min(viewportW - width - margin, Math.max(margin, rect.right - width));
+      let top = rect.bottom + 4;
+      if (top + height > viewportH - margin && rect.top - height - 4 >= margin) {
+        top = rect.top - height - 4;
+      } else {
+        top = Math.min(viewportH - height - margin, top);
+      }
+      setPos({ top: Math.max(margin, top), left });
+    };
+    update();
+    window.addEventListener('resize', update);
+    window.addEventListener('scroll', update, true);
+    return () => {
+      window.removeEventListener('resize', update);
+      window.removeEventListener('scroll', update, true);
+    };
+  }, [open, triggerRef, popRef]);
+  return pos;
+}
+
+function PortalMenu({ open, popRef, pos, label, children }) {
+  if (!open) return null;
+  if (typeof document === 'undefined' || !document.body) return null;
+  return createPortal(
+    <div
+      ref={popRef}
+      className="gqi-menu-pop is-portal"
+      role="menu"
+      aria-label={label}
+      style={{ top: pos?.top ?? -9999, left: pos?.left ?? -9999 }}
+    >
+      {children}
+    </div>,
+    document.body,
+  );
 }
 
 /* -------------------------------------------------------------------------- */
@@ -478,20 +539,25 @@ export function GroupMemberActions({
   onPat,
   onOpenProfile,
   onPrivateChat,
+  onAskImage,
   menu = false,
   className = '',
 }) {
   const allowed = typeof canManage === 'boolean' ? canManage : (group ? isGroupOwner(group, actorId) : true);
   const [menuOpen, setMenuOpen] = useState(false);
   const rootRef = useRef(null);
-  useMenuDismiss(menuOpen, () => setMenuOpen(false), rootRef);
+  const triggerRef = useRef(null);
+  const popRef = useRef(null);
+  useMenuDismiss(menuOpen, () => setMenuOpen(false), rootRef, popRef);
+  const menuPos = usePortalMenuPosition(menuOpen, triggerRef, popRef);
   if (!member || !allowed) return null;
   const hasMute = typeof onToggleMute === 'function';
   const hasKick = typeof onKick === 'function';
   const hasPat = showPat && typeof onPat === 'function';
   const hasProfile = typeof onOpenProfile === 'function';
   const hasPrivate = typeof onPrivateChat === 'function';
-  if (!hasMute && !hasKick && !hasPat && !hasProfile && !hasPrivate) return null;
+  const hasAskImage = typeof onAskImage === 'function';
+  if (!hasMute && !hasKick && !hasPat && !hasProfile && !hasPrivate && !hasAskImage) return null;
 
   const muted = member.muted === true;
   const name = memberDisplayName(member);
@@ -532,6 +598,17 @@ export function GroupMemberActions({
       disabled: false,
       run: () => { closeMenu(); onPrivateChat(member.id, member); },
     } : null,
+    hasAskImage ? {
+      key: 'ask-image',
+      label: '让 TA 发张图',
+      title: member.enabled === false
+        ? `${name} 已停用，无法发图`
+        : (member.muted === true ? `${name} 已静音，解除静音后可发图` : `让 ${name} 发一张图（只对 TA 明确要图）`),
+      icon: <ImageIcon size={13} aria-hidden="true" />,
+      danger: false,
+      disabled: busy || member.enabled === false || member.muted === true,
+      run: () => { closeMenu(); if (!busy) onAskImage(member.id, member); },
+    } : null,
     hasMute ? {
       key: 'mute',
       label: muted ? '解除禁言' : '禁言',
@@ -563,6 +640,7 @@ export function GroupMemberActions({
       <div className={`gqi-menu gqi-member-menu${className ? ` ${className}` : ''}`} ref={rootRef}>
         <button
           type="button"
+          ref={triggerRef}
           className="gqi-icon-btn gqi-menu-trigger"
           title={`${name} 的更多操作`}
           aria-label={`${name} 的更多操作`}
@@ -572,24 +650,22 @@ export function GroupMemberActions({
         >
           <MoreHorizontal size={16} aria-hidden="true" />
         </button>
-        {menuOpen ? (
-          <div className="gqi-menu-pop" role="menu" aria-label={`${name} 的管理操作`}>
-            {actions.map((action) => (
-              <button
-                key={action.key}
-                type="button"
-                role="menuitem"
-                className={`gqi-menu-item${action.danger ? ' danger' : ''}`}
-                disabled={busy}
-                title={action.title}
-                onClick={(event) => { event.stopPropagation(); action.run(); }}
-              >
-                {action.icon}
-                <span>{action.label}</span>
-              </button>
-            ))}
-          </div>
-        ) : null}
+        <PortalMenu open={menuOpen} popRef={popRef} pos={menuPos} label={`${name} 的管理操作`}>
+          {actions.map((action) => (
+            <button
+              key={action.key}
+              type="button"
+              role="menuitem"
+              className={`gqi-menu-item${action.danger ? ' danger' : ''}`}
+              disabled={busy || action.disabled === true}
+              title={action.title}
+              onClick={(event) => { event.stopPropagation(); action.run(); }}
+            >
+              {action.icon}
+              <span>{action.label}</span>
+            </button>
+          ))}
+        </PortalMenu>
       </div>
     );
   }
@@ -601,7 +677,7 @@ export function GroupMemberActions({
           key={action.key}
           type="button"
           className={`gqi-btn ${action.danger ? 'gqi-btn-danger' : 'gqi-btn-quiet'}`}
-          disabled={busy}
+          disabled={busy || action.disabled === true}
           title={action.title}
           aria-label={action.title}
           onClick={(event) => { event.stopPropagation(); action.run(); }}
@@ -630,6 +706,7 @@ export function GroupMessageActions({
   onRecall,
   onPin,
   onUnpin,
+  onAskImage,
   compact = false,
   confirmDelete = true,
   busy = false,
@@ -640,14 +717,25 @@ export function GroupMessageActions({
   const perms = permissions || (group && messageId ? getMessagePermissions(group, messageId, actorId) : null);
   const [menuOpen, setMenuOpen] = useState(false);
   const rootRef = useRef(null);
-  useMenuDismiss(menuOpen, () => setMenuOpen(false), rootRef);
+  const triggerRef = useRef(null);
+  const popRef = useRef(null);
+  useMenuDismiss(menuOpen, () => setMenuOpen(false), rootRef, popRef);
+  const menuPos = usePortalMenuPosition(menuOpen, triggerRef, popRef);
   if (!messageId || !perms) return null;
   const allowPin = perms.canPin === true && canManage !== false;
   const showReply = perms.canReply === true && typeof onReply === 'function';
   const showRecall = perms.canRecall === true && typeof onRecall === 'function';
   const showDelete = perms.canDelete === true && typeof onDelete === 'function';
   const showPin = allowPin && (pinned ? typeof onUnpin === 'function' : typeof onPin === 'function');
-  if (!showReply && !showRecall && !showDelete && !showPin) return null;
+  const messageSenderId = typeof message === 'object' && message ? String(message.senderId || '') : '';
+  const messageSenderType = typeof message === 'object' && message ? String(message.senderType || '') : '';
+  const showAskImage = typeof onAskImage === 'function'
+    && Boolean(messageSenderId)
+    && messageSenderId !== 'user'
+    && messageSenderId !== 'system'
+    && messageSenderType !== 'user'
+    && messageSenderType !== 'system';
+  if (!showReply && !showRecall && !showDelete && !showPin && !showAskImage) return null;
   const closeMenu = () => setMenuOpen(false);
 
   async function handleDelete() {
@@ -675,6 +763,15 @@ export function GroupMessageActions({
       danger: false,
       disabled: false,
       run: () => onReply(messageId),
+    } : null,
+    showAskImage ? {
+      key: 'ask-image',
+      label: '让 TA 发张图',
+      title: busy ? 'AI 正在回复，稍后再让 TA 发图' : '让这位成员发一张图（只对 TA 明确要图）',
+      icon: <ImageIcon size={13} aria-hidden="true" />,
+      danger: false,
+      disabled: busy,
+      run: () => { if (!busy) onAskImage(messageSenderId, message); },
     } : null,
     showPin ? {
       key: 'pin',
@@ -713,6 +810,7 @@ export function GroupMessageActions({
       >
         <button
           type="button"
+          ref={triggerRef}
           className="gqi-icon-btn gqi-menu-trigger"
           title="消息操作"
           aria-label="消息操作"
@@ -722,28 +820,26 @@ export function GroupMessageActions({
         >
           <MoreHorizontal size={16} aria-hidden="true" />
         </button>
-        {menuOpen ? (
-          <div className="gqi-menu-pop" role="menu" aria-label="消息操作">
-            {actions.map((action) => (
-              <button
-                key={action.key}
-                type="button"
-                role="menuitem"
-                className={`gqi-menu-item${action.danger ? ' danger' : ''}`}
-                disabled={action.disabled}
-                title={action.title}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  closeMenu();
-                  action.run();
-                }}
-              >
-                {action.icon}
-                <span>{action.label}</span>
-              </button>
-            ))}
-          </div>
-        ) : null}
+        <PortalMenu open={menuOpen} popRef={popRef} pos={menuPos} label="消息操作">
+          {actions.map((action) => (
+            <button
+              key={action.key}
+              type="button"
+              role="menuitem"
+              className={`gqi-menu-item${action.danger ? ' danger' : ''}`}
+              disabled={action.disabled}
+              title={action.title}
+              onClick={(event) => {
+                event.stopPropagation();
+                closeMenu();
+                action.run();
+              }}
+            >
+              {action.icon}
+              <span>{action.label}</span>
+            </button>
+          ))}
+        </PortalMenu>
       </div>
     );
   }
