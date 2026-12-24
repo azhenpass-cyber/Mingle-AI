@@ -50,6 +50,7 @@ Windows x64 桌面 AI 聊天与图片创作工具。本软件不提供任何 AI 
   - 模型与服务：聊天 API、模型设置、语音服务（朗读引擎 / 语音设置）；生图接口与参数在独立的「生图设置」页。
   - 用户身份：显示名称与头像颜色用于聊天气泡署名、侧栏头像和对话导出；「用户描述」会作为最高优先级固定块始终注入聊天（在角色锁之后、角色卡之前，与预设/世界书冲突时以用户身份为准），「用户外观标签」只用于首次生成你的角色外观档案种子（英文逗号标签；之后由每轮 AI 的 `<appearance>` 数据块更新档案并用于配图约束，不再直接拼进提示词）。
   - 正则：只作用于聊天中 AI 回复的显示，不修改原文、不发送给模型；支持启用/停用开关、标志位、错误提示、实时效果预览、导入 / 导出 JSON（兼容 SillyTavern `regex_scripts` 的 `findRegex` / `replaceString` / `disabled`，导入时严格遵循文件里的默认开关状态）。正则替换出的 `html` 代码块（如状态栏卡片）默认在隔离沙箱 iframe 中渲染显示，可在「设置 → 正则」用「渲染 html 代码块」开关关闭；预设列表行尾「…」菜单新增「设为默认」。
+  - 首启与成本护栏：首次打开为三步「连接聊天模型 → 选择示例角色/导入/新建 → 第一句话」向导（内置本地示例角色，可跳过，数据目录/ComfyUI 后置）；统一 token 估算并标「估算，不是账单」，预设/世界书显示启用条目与估算 token，聊天发送前显示 token 预检并支持超预算阻止/确认；群设置新增「成本」页（含私聊用量、预算硬停与估算/真实来源标注）。生图设置可切换「世界书优先 / 软件规则」并显示真实规则预览与旧世界书冲突提示；群聊新建默认从已有角色卡多选成员（世界书自动识别可选并按来源分组），支持「让 TA 发张图」定向请求、发图频率档位、群聊 120 条窗口与系统消息预览过滤；小手机解锁直达资料/私聊/密语并记住解锁，成员便签进入 state 保存/备份，关键触摸热区 ≥44px；夜墨及五套主题对比度/字号基线、免责声明纸本样式已修正。
   - 导入规则：导入预设、世界书、正则时严格遵循文件里的默认开关状态（支持 `enabled` / `disable` / `disabled`），不会强制全部打开或全部关闭；SillyTavern 世界书对象格式与角色卡内置世界书均按条目原状态导入。
   - 记忆：会话长记忆（AI 总结）+ 全局长期记忆。会话长记忆可设置短记忆长度（最近 N 条原文发给模型，默认 50）、自动总结间隔（每 N 条可总结消息自动总结一次，0 = 仅手动）、长记忆 API（跟随会话或指定聊天接口），记忆策略为滚动摘要；全局记忆条目带独立开关，随每次对话注入系统提示词。
   - 插件与设置：Tavo 插件管理（安装 .tpg/.zip、启用/停用、按 manifest 自动渲染设置表单、卸载、更新）；数据目录（显示便携/系统用户目录模式、复制/打开文件夹、回退原因）、数据统计、导出全部数据备份（含图片与头像文件、不含接口密钥）和导入恢复备份（会保留本机已有接口密钥）。反馈/报错 ZIP 默认只包含版本、日志、接口名称/地址/模型/路径和最近报错，不包含当前对话文本与界面截图；需要时在反馈弹窗中手动勾选。
@@ -107,7 +108,7 @@ AI 协作
 ### 测试与主要模块
 
 ```powershell
-npm test                 # 36 个脚本全部通过：聊天配图、模型、提示词、导入兼容、appCore、sessionModel、chatMeta、imagePresets、texttools、providerUrl、workflows-extra、workflow-open、security、role-guard、content-pack、worldinfo-extra、prompt-slots、prompt-budget、structured-memory、image-rule、data-root、user-identity、story-state、appearance-archive、worldbook-image、dev-tools、group-core、group-director、group-prompt、group-media、group-private、group-runner、group-modes、group-qq、group-settings、group-ui
+npm test                 # 39 个脚本全部通过：聊天配图、模型、提示词、导入兼容、appCore、sessionModel、chatMeta、imagePresets、texttools、providerUrl、workflows-extra、workflow-open、security、role-guard、content-pack、worldinfo-extra、prompt-slots、prompt-budget、structured-memory、image-rule、data-root、user-identity、story-state、appearance-archive、worldbook-image、dev-tools、group-core、group-director、group-prompt、group-media、group-private、group-runner、group-modes、group-qq、group-settings、group-ui、first-run、theme-contrast、token-estimate
 npm run test:data-root   # 16 项数据目录/迁移/ComfyUI 探测纯逻辑测试（无 Electron）
 npm run test:story-state # 27 项剧情阶段判断/规则/解析测试（无 Electron）
 npm run test:appearance-archive # 36 项角色外观档案（种子/解析/合并/约束/无衣物清理）测试（无 Electron）

@@ -17,7 +17,7 @@
 
 ```powershell
 npm install                 # 首次安装
-npm test                    # 36 个脚本全部通过：chat-images / models / image-prompt / import-compat / app-core / session-model / chat-meta / image-presets / texttools / provider-url / workflows-extra / workflow-open / security / role-guard / content-pack / worldinfo-extra / prompt-slots / prompt-budget / structured-memory / image-rule / data-root / user-identity / story-state / appearance-archive / worldbook-image / dev-tools / group-core / group-director / group-prompt / group-media / group-private / group-runner / group-modes / group-qq / group-settings / group-ui
+npm test                    # 39 个脚本全部通过：chat-images / models / image-prompt / import-compat / app-core / session-model / chat-meta / image-presets / texttools / provider-url / workflows-extra / workflow-open / security / role-guard / content-pack / worldinfo-extra / prompt-slots / prompt-budget / structured-memory / image-rule / data-root / user-identity / story-state / appearance-archive / worldbook-image / dev-tools / group-core / group-director / group-prompt / group-media / group-private / group-runner / group-modes / group-qq / group-settings / group-ui / first-run / theme-contrast / token-estimate
 npm run test:data-root      # 16 项数据目录/迁移/ComfyUI 探测纯逻辑测试（无 Electron）
 npm run test:worldbook-image # 18 项世界书优先生图测试（无 Electron）
 npm run test:dev-tools      # 14 项调试工具纯逻辑（参数/state 摘要/提示词验收/测试数据准备）
@@ -122,7 +122,7 @@ npm start
 截至 2026-12-24：
 
 - 仓库已初始化并推送；`main` 包含 UX 优化、双栏布局、生图高级参数收纳、导入兼容测试与工作流脱敏。
-- 测试：`npm test` 36 个脚本全部通过 + `npm run test:workflows` 1 项通过。
+- 测试：`npm test` 39 个脚本全部通过 + `npm run test:workflows` 1 项通过。
 - 第二批参考项目任务：T21 防出戏、T22 提示词槽位、T23 上下文预算、T24 世界书高级语义、T25 结构化长期记忆、T26 内容包核心已完成并验收；T27/T28 低优先登记。
 - T30 开放工作流导入 + 提示词节点手动映射已完成并验收：任意 API 格式工作流照收、未知节点原样透传、提示词节点可手动映射与搜索、主进程去掉强制 `CLIPTextEncode` 依赖；实现见 `改动记录/2026-12-23 T30-开放工作流导入.md`，测试见 `scripts/test-workflow-open.mjs`。
 - T31 便携数据目录 + 首次启动 ComfyUI 检测已完成并验收：数据根解析/回退、旧数据迁移计划与确认、首次启动卡片、本机 ComfyUI 短超时探测；实现见 `改动记录/2026-12-23 T31-便携数据目录与首次启动.md`，测试见 `scripts/test-data-root.mjs`（15 项）。T30 的 `workflowPrompt.cjs`、`src/workflows.js`、`src/workflows.jsx` 未被 T31 修改。
@@ -139,6 +139,7 @@ npm start
 - GM 根因修复与群聊口语化（2026-12-24）：定位群聊 GM 输出主因为共享 GM 角色卡原文 + 世界书 GM 机制条目/指令（预设非主因）；`groupPrompt.js`/`groupPrivate.js` 不再注入共享卡 systemPrompt/postHistory，世界书剔除 GM 机制条目/行与非本群 NPC 核心卡，角色卡/预设/世界书/后置指令与历史 GM 消息统一清洗；新增“像真人群聊/私聊”风格段（1–3 句短口语、不逐条回应/不总结/不客服腔、@ 最多 1 个、可 PASS、给长度示例）；头像仅新增“重新生成全部头像”（成员抽屉保留“重新生成头像”），不改头像画风。记录：`改动记录/2026-12-24 GM根因修复与群聊口语化.md`。
 - 群聊专用预设、主动发图与真实手机（2026-12-24）：新增 `src/groupPreset.js`（群聊专用 463 字轻量预设 + 私聊变体，不写入 `state.presets`、只在手机设置 App 展示，成员显式 presetId 优先，绝不回退全局 `defaultPresetId`；实测单成员提示词约 75,210→15,647 字符 / 约 18,900→3,912 token 估算）；群聊/私聊 `groupPrompt/groupRunner/groupPrivate` 接入群聊预设；`groupMedia.js` 新增 `isExplicitImageRequest` / `resolveGroupImagePolicy`（off/asked/auto、明确要图+发送者/@过滤、冷却、0.35/0.65 概率）/ `buildFallbackGroupImageRequest`（仅当前成员外观、风格识别）；`groupRunner` 严格执行策略（off/拒绝态清空 img、maxPerTurn 截断、模型漏图兜底、must PASS 兜底）；`GroupMemberDrawer.jsx`/`groupMemberDrawer.css` 重构为真实手机（锁屏上滑解锁、主屏 App 网格与 Dock：私聊/相册/动态/密语/资料/便签/日历/设置，设置只读展示群聊专用预设，保留全部既有功能）。记录：`改动记录/2026-12-24 群聊专用预设-主动发图-真实手机.md`。
 - 正则 HTML 渲染与预设默认菜单（2026-12-24）：预设列表行「…」菜单新增「设为默认/当前默认」（复用 `onSetActivePreset`）；正则替换出的 ```html 代码块在最小沙箱 iframe（`sandbox="allow-scripts"`，无 same-origin/弹窗/表单/顶层导航）中渲染并自动高度，`settings.renderHtmlBlocks` 默认开启，可在「设置 → 正则」关闭（单聊/群聊/手机私聊一致，流式期间仍按代码块显示）；记录：`改动记录/2026-12-24 正则HTML渲染与预设默认菜单.md`。
+- 用户视角七项任务 T37–T43 已完成并集成（2026-12-24）：T37 首启三步「连接聊天模型 → 选择角色 → 第一句话」向导 + 本地示例角色 + 聊天接口真实短请求测试与中文错误映射 + 跳过 + 数据目录/ComfyUI 后置；T38 建群默认从已有角色卡多选成员、世界书自动识别可选并按来源分组、共享卡变可选设定卡、模型列表/批量应用/备用接口/保存摘要；T39 新增统一 `src/tokenEstimate.js`（标注估算不是账单）、预设/世界书体积与 token 提示、聊天发送前预检与超预算阻止/确认、`GroupCostPanel` 挂到群设置「成本」页、群执行器接 `costTracking` + `evaluateBudget` 硬停、私聊按完整提示词估算、主进程被动透传 provider usage；T40 生图设置新增「世界书优先 / 软件规则」切换、无效区灰显、预览按真实分支、旧世界书轻量冲突提示；T41 小手机解锁直达资料/私聊/密语并记住解锁、锁屏仅私聊/密语未读可跳转、密语未读/线程定位分离、修复 `.gmd-body` 滚动、成员便签迁入 `state.groupMemberNotes`（含旧 localStorage 迁移与失败提示）、触摸热区 ≥44px 与安全区；T42 去掉例行“本轮 AI 对话结束”系统消息并修正侧栏预览、顶部显示回复/互聊/发图模式、新增「让 TA 发张图」定向请求、未 @ 明确要图仅第一位 `must`、冷却按群主轮次且每轮最多 1 张主动图、发图频率档位、兜底图标注来源、群聊 120 条窗口/显示更早/回到底部、portal 防裁剪菜单、修复 T38 单成员角色卡与无设定卡回退；T43 清理 ink 硬编码、提升五主题 muted/danger/seal 对比度、字号基线（手机气泡 14px）、修正免责声明 `.disclaimer-dialog` 与纸本样式。新增/更新测试：`test-first-run` 9、`test-theme-contrast` 22、`test-token-estimate` 17、`test-app-core` 19、`test-group-core` 52、`test-group-prompt` 69、`test-group-runner` 51、`test-group-media` 27、`test-group-private` 23、`test-group-ui` 36 等；`npm test` 39 脚本、`test:workflows`、`build` 通过。记录：`改动记录/2026-12-24 T37…` 至 `T43…` 与 `改动记录/2026-12-24 用户视角七项任务集成与打包.md`。未启动 Electron GUI 真实视觉/模型抽样；未做真实接口付费测试。
 - 便携包：`release-package/Mingle AI-0.1.0-win.zip`（本地构建，不入库）。
 - 可继续优化的方向见 `改动记录/2026-12-23 UX体验优化记录.md` 与 `2026-12-23 第二轮界面与导入优化.md` 的“未完成/后续”：
   - 设置搜索字段级定位

@@ -16,49 +16,51 @@
    - 未完成项、风险、需要主 Agent 集成的事项
 5. 如果发现写入范围与当前工作区未提交改动冲突，停止并先报告，不要覆盖别人的改动。
 
-## 用户视角审视后续任务（2026-12-24，待领取）
+## 用户视角审视后续任务（2026-12-24，已完成并提交）
 
 > 来源：6 个智能体从新用户/信息架构、群聊+真实手机、预设/世界书/正则/生图/成本、隐私/数据/发布、视觉/无障碍/性能、红队/产品战略审视后，按用户影响与可落地性选出的七项。详细规格、写入范围、不要改与验收：`改动记录/2026-12-24 用户视角审视七项任务.md`。
 >
+> 状态：T37–T43 已由并行智能体完成、主 Agent 集成验收并本地提交（记录见各任务记录与 `2026-12-24 用户视角七项任务集成与打包.md`），不要重复领取。以下保留原始规格便于查阅。
+>
 > 冲突提示：T37/T39/T40/T41/T42 都可能改 `src/App.jsx`；T38/T41/T42 都可能改 `src/GroupChat.jsx` / `src/GroupMemberDrawer.jsx`；T39/T40 都改 `src/settings.jsx`/`App.jsx`。同一文件同一时间只允许一个智能体；请按顺序领取或在报告中说明修改范围，由集成者合并。T43 纯 CSS 可优先并行。
 
-- **T37 三步「开始聊天」向导 + 示例角色**（待领取）
+- **T37 三步「开始聊天」向导 + 示例角色**（已完成）
   - 目标：首启从“数据目录+ComfyUI”改为「配聊天接口 → 选示例角色/导入/新建 → 第一句话」；示例角色程序本地提供；数据目录/ComfyUI/工作流后置可选；首启卡片不再残留遮挡输入区。
   - 写入：`src/FirstRunSetup.jsx`、`src/firstRun.css`、`src/App.jsx`、`src/CharacterStartScreen.jsx`、`src/characters.jsx`（仅新建基础/高级分组需要）、`src/settings.jsx/.css`（仅迁移设置项）、测试、文档。
   - 验收：`npm test`、`test:workflows`、`build` 通过；新增首启/示例角色/跳过/无 ComfyUI 依赖测试；不调用真实付费接口。
   - 详见：`改动记录/2026-12-24 用户视角审视七项任务.md#T37`。
 
-- **T38 群聊支持「从已有角色卡选成员」并改进建群默认值**（待领取）
+- **T38 群聊支持「从已有角色卡选成员」并改进建群默认值**（已完成）
   - 目标：成员来源默认“从已有角色卡选择”（多选 persona，不要求世界书外观标签）；世界书自动识别作为可选来源并可限定扫描范围/显示来源；共享卡可选不强制；空状态给出手动添加；成员模型改可搜索选择器/批量应用/备用接口入口。
   - 写入：`src/GroupChat.jsx`、`src/groupChatCore.js`、`src/groupChat.css`、`src/GroupChatModesPanel.jsx`（如群设置需要）、`scripts/test-group-core.mjs`、`scripts/test-group-ui.mjs`、`scripts/test-group-prompt.mjs`（如需）、文档。
   - 验收：只有一张普通角色卡也能建群；自动识别来源可见；`npm test`、`test:workflows`、`build` 通过。
   - 详见同记录 `#T38`。
 
-- **T39 成本护栏 v1：Token 透明 + 统一口径 + 群成本面板挂载**（待领取）
+- **T39 成本护栏 v1：Token 透明 + 统一口径 + 群成本面板挂载**（已完成）
   - 目标：预设/世界书列表显示启用条目/字符/估算 token 与超大预警；发送前显示固定块/历史/预算并在固定块超预算时阻止/确认；统一 token 估算口径并标“估算”；挂载 `GroupCostPanel` 到群设置/群页（修复 props）；未接硬停前不展示误导性硬停承诺；私聊用量按完整私聊提示词估算；有真实 usage 时透传并注明来源。
   - 写入：`src/App.jsx`、`src/appCore.js`、`src/library.js`/`library.jsx`、`src/settings.jsx`/`.css`、`src/worldinfo.js`、`src/promptBudget.js`、`src/GroupCostPanel.jsx`、`src/GroupChat.jsx`、`src/GroupChatModesPanel.jsx`、`src/groupChatCore.js`、`src/groupRunner.js`、`src/groupUsage.js`、`main.cjs`（仅真实 usage 如需要）、相关测试、文档。
   - 验收：体积/token 可见；超预算有阻止/确认；成本面板真实可达；估算/真实来源标注清楚；`npm test`、`test:workflows`、`build` 通过。
   - 详见同记录 `#T39`。
 
-- **T40 生图规则单一真相：`世界书优先 / 软件规则` UI 切换 + 正确预览**（待领取）
+- **T40 生图规则单一真相：`世界书优先 / 软件规则` UI 切换 + 正确预览**（已完成）
   - 目标：设置页提供 `imageRuleSource` 选择器；当前模式无效的旧规则区折叠/灰化并显示“当前生效”；“预览当前规则文本”按真实分支生成；检测旧世界书 `<image>`/旧规则冲突并提示；保持 T35 默认 worldbook 与旧哈希兼容。
   - 写入：`src/settings.jsx`/`.css`、`src/App.jsx`、`src/appCore.js`、`src/chatImages.js`、`src/imageRule.js`（如需 helper）、`test-image-rule`/`test-worldbook-image`/`test-app-core`/`test-group-ui`（如源码检查）、文档。
   - 验收：切换持久化；worldbook 模式不显示可编辑旧规则且预览为真实 worldbook 规则；software 模式预览/请求一致；`npm test`、`test:workflows`、`build` 通过。
   - 详见同记录 `#T40`。
 
-- **T41 小手机体验减摩擦：跳过/记住解锁、直达资料页、通知跳转与滚动修复**（待领取）
+- **T41 小手机体验减摩擦：跳过/记住解锁、直达资料页、通知跳转与滚动修复**（已完成）
   - 目标：打开 `initialTab='profile'` 解锁后直达资料页；同一会话/成员不因 key 重挂载每次强制锁屏（可加跳过锁屏偏好，保留一键锁屏）；锁屏只显示私聊/密语未读且可点击跳对应 App；密语未读用 `whisperUnread`、chip 传 threadId；修复自动滚动容器（`.gmd-body` 或独立列表）；便签优先迁入 `state.groupMemberNotes` 纳入保存/备份/迁移，或至少明示不备份且保存失败可见；关键触摸目标适度 ≥44px。
   - 写入：`src/GroupMemberDrawer.jsx`、`src/groupMemberDrawer.css`、`src/GroupChat.jsx`（仅 openMemberDrawer/key/初始 tab/密语线程）、`src/appCore.js`、`src/App.jsx`（仅便签迁 state/迁移需要）、`src/groupChatCore.js`、`src/groupPrivate.js`（如需未读/定位 helper）、`main.cjs`（仅备份/迁移 state 字段）、相关测试、文档。
   - 验收：头像/姓名打开解锁后直达资料；已解锁不重复锁；私聊/密语新消息滚动到底；便签数据安全路径明确；`npm test`、`test:workflows`、`build` 通过。
   - 详见同记录 `#T41`。
 
-- **T42 群聊去机器流程 + 「让 TA 发张图」与发图控制**（待领取）
+- **T42 群聊去机器流程 + 「让 TA 发张图」与发图控制**（已完成）
   - 目标：正常结束不再追加“本轮 AI 对话结束”并让侧栏预览跳过系统消息；顶部/输入区显示回复模式/AI互聊/发图模式并修正“全员回复”文案；增加指定成员「让 TA 发张图」入口；未 @ 的明确要图只让一个目标 `must`，`@全体` 才多人；冷却语义与文案统一（按用户轮次/每用户轮最多 1 张）；主动频率档位/概率可见；补充关键词与反例；兜底图标来源/减少通用模板感；可选补群聊 120 条窗口/回到底部/菜单裁剪。
   - 写入：`src/groupRunner.js`、`src/groupMedia.js`、`src/groupPrompt.js`（仅 cue/文案/组规则）、`src/GroupChat.jsx`、`src/GroupChatModesPanel.jsx`、`src/groupModes.js`、`src/groupChatCore.js`、`src/GroupChatInteractions.jsx`、`src/groupChat.css`/`groupChatModes.css`/`groupChatInteractions.css`、`src/GroupMemberDrawer.jsx`（仅如加按钮，需与 T41 串行）、相关测试、文档。
   - 验收：正常轮无结束系统行/侧栏预览正确；模式可见；未 @ 要图最多一人发图；按钮只对目标成员生效；冷却/文案一致；`npm test`、`test:workflows`、`build` 通过。
   - 详见同记录 `#T42`。
 
-- **T43 夜墨/主题可读性 + 字号基线 + 免责声明选择器修复**（待领取，可优先并行）
+- **T43 夜墨/主题可读性 + 字号基线 + 免责声明选择器修复**（已完成）
   - 目标：修复 ink 主题 `.task-row/.md th/.md blockquote/.msg-attachments/.msg-model/.msg-error/.msg-streaming/.toast button`/停止按钮等硬编码浅色背景对比度；提高 mist/classic danger、ink/classic seal-soft、侧栏 muted 对比；可点击 10–11.5px 控件提到 ≥12px（badge/元信息 ≥11px）；手机私聊/密语正文 13→14px；修正群聊正文选择器 `.group-msg-bubble`；`paper.css` `.disclaimer-card`→`.disclaimer-dialog`。
   - 写入：`src/paper.css`、`src/themes.css`、`src/chat.css`、`src/groupChat.css`、`src/groupMemberDrawer.css`、`src/dialogs.css`、`src/firstRun.css`、`src/disclaimer.css`、`src/imageStudio.css`（如需）、测试（如 CSS source check）、文档；不改 JSX 逻辑。
   - 验收：ink 关键区域对比度达标；字号基线达标；免责声明纸本样式生效；`npm test`、`test:workflows`、`build` 通过。
@@ -312,7 +314,7 @@ T1–T5 已由其他对话的智能体完成并报告，主 Agent 已验收、�
 
 ## 当前基线（供领取任务时参考）
 
-- `npm test`：595 项（34 个测试脚本：chat-images 12、models 14、image-prompt 18、import-compat 6、app-core 15、session-model 9、chat-meta 10、image-presets 10、texttools 9、provider-url 5、workflows-extra 12、workflow-open 14、security 17、role-guard 8、content-pack 13、worldinfo-extra 16、prompt-slots 5、prompt-budget 6、structured-memory 3、image-rule 15、data-root 16、user-identity 10、story-state 27、appearance-archive 36、worldbook-image 18、dev-tools 14、group-core 39、group-director 37、group-prompt 37、group-runner 23、group-modes 35、group-qq 18、group-settings 28、group-ui 16）
+- `npm test`：39 个测试脚本全部通过（含 first-run / theme-contrast / token-estimate；单项计数见 `改动记录/2026-12-24 用户视角七项任务集成与打包.md`；历史基线 34 个测试脚本：chat-images 12、models 14、image-prompt 18、import-compat 6、app-core 15、session-model 9、chat-meta 10、image-presets 10、texttools 9、provider-url 5、workflows-extra 12、workflow-open 14、security 17、role-guard 8、content-pack 13、worldinfo-extra 16、prompt-slots 5、prompt-budget 6、structured-memory 3、image-rule 15、data-root 16、user-identity 10、story-state 27、appearance-archive 36、worldbook-image 18、dev-tools 14、group-core 39、group-director 37、group-prompt 37、group-runner 23、group-modes 35、group-qq 18、group-settings 28、group-ui 16）
 - `npm run test:workflows`：1 项
 - `npm run build`：通过
 - 便携包：`release-package/Mingle AI-0.1.0-win.zip`（本地构建，不入库）
