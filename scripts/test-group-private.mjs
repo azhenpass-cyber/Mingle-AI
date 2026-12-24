@@ -633,5 +633,72 @@ await test('summarizeUsage：私聊统计进入群合计与成员行', () => {
   assert.equal(rowA.hasUsage, true);
 });
 
+await test('私聊 GM 根因修复：共享 GM 卡原文/世界书机制条目/历史 GM 输出不进私聊提示词', () => {
+  const sharedPersona = {
+    id: 'persona-gm', name: '星澄学园',
+    systemPrompt: 'GM_CARD_MARKER：你是故事讲述者/主持人（GM）与旁白，负责推进事件、扮演所有 NPC。',
+    description: 'SHARED_GM_DESC：GM 与旁白，负责扮演所有 NPC。',
+    postHistoryInstructions: 'POST_SHARED_MARKER：输出 NPC 状态栏与行动选项。',
+  };
+  const sharedMember = { ...MEMBER_A, personaId: 'persona-gm', personaName: '星澄学园', autoDetected: true, source: 'worldbook', worldBookIds: ['wb-shared'] };
+  const others = [
+    { ...MEMBER_B, personaId: 'persona-gm', personaName: '星澄学园', autoDetected: true, source: 'worldbook', worldBookIds: ['wb-shared'] },
+  ];
+  const group = makeGroup({ personaId: 'persona-gm', members: [sharedMember, ...others], settings: { singleRoleCard: true, contextMessages: 30 } });
+  const state = {
+    ...makeState(),
+    personas: [sharedPersona, ...makeState().personas],
+    worldBooks: [{
+      id: 'wb-shared', name: '共享世界书', enabled: true,
+      entries: [
+        { id: 'su-core', name: 'NPC｜甲｜核心卡（完整）', keywords: ['甲'], content: 'SU_CORE_MARKER：甲是学生。', enabled: true, constant: true },
+        { id: 'gm-status', name: '机制层：NPC状态栏', keywords: [], content: '【强制输出：NPC状态栏（每次必带）】\nNPC状态栏：\n- 好感A：50/100', enabled: true, constant: true },
+        { id: 'gm-aff', name: '机制层：NPC好感度系统（常驻）', keywords: [], content: '【NPC好感度】好感度数值 0–100。', enabled: true, constant: true },
+        { id: 'gm-line', name: '角色资料层：演员表', keywords: [], content: '使用规则：GM可直接让相应教师自然入场。\n保留普通设定：校园是大学部。', enabled: true, constant: true },
+        { id: 'npc-other', name: 'NPC｜叶沫｜核心卡（完整）', keywords: ['叶沫'], content: 'NPC_YE_MARKER：叶沫是英语老师。', enabled: true, constant: true },
+      ],
+    }],
+  };
+  const thread = makeDirectThread([
+    msg(1, 'user', '你好'),
+    msg(2, 'bot', 'GM_MSG：我也在。\n【推进·前往食堂】\n旁白：大家来到食堂。\n1. 去打饭\n2. 去占座'),
+    msg(3, 'bot', '【推进·前往食堂】\n旁白：全是旁白。\n1. 选项一\n2. 选项二'),
+  ]);
+  const messages = buildPrivateMessages({ group, member: sharedMember, state, thread, userName: '阿振' });
+  const system = messages[0].content;
+  const all = messages.map((item) => item.content).join('\n');
+  assert.equal(system.includes('GM_CARD_MARKER'), false, '共享卡 systemPrompt 不应注入');
+  assert.equal(system.includes('SHARED_GM_DESC'), false, '共享卡 GM 简介行应被剔除');
+  assert.equal(system.includes('POST_SHARED_MARKER'), false, '共享卡后置指令不应注入');
+  assert.equal(system.includes('每次必带'), false, 'GM 状态栏条目应被剔除');
+  assert.equal(system.includes('好感度数值 0–100'), false, 'GM 好感度条目应被剔除');
+  assert.equal(system.includes('GM可直接让相应教师自然入场'), false, 'GM 指令行应被剔除');
+  assert.match(system, /保留普通设定：校园是大学部。/);
+  assert.equal(system.includes('NPC_YE_MARKER'), false, '非本群 NPC 核心卡应被剔除');
+  assert.match(system, /SU_CORE_MARKER/);
+  assert.match(system, /本群聊不注入共享角色卡正文|本次私聊不注入共享角色卡正文/);
+  // 历史消息里混合 GM 输出保留正常正文；纯 GM 消息整条跳过。
+  assert.match(all, /GM_MSG：我也在。/);
+  assert.equal(all.includes('【推进·前往食堂】'), false);
+  assert.equal(all.includes('旁白：大家来到食堂'), false);
+  assert.equal(all.includes('去打饭'), false);
+  assert.equal(all.includes('全是旁白'), false);
+  assert.equal(all.includes('选项一'), false);
+});
+
+await test('像真人私聊：私聊提示词包含短口语/反总结/反客服从容约束', () => {
+  const group = makeGroup();
+  const state = makeState();
+  const thread = makeDirectThread([msg(1, 'user', '在干嘛')]);
+  const messages = buildPrivateMessages({ group, member: MEMBER_A, state, thread, userName: '阿振' });
+  const system = messages[0].content;
+  assert.ok(system.includes('【说话方式 · 像真人私聊（最高优先级；优先于文风预设）】'));
+  assert.ok(system.includes('1–2 句短口语'));
+  assert.ok(system.includes('不要总结对方的话'));
+  assert.ok(system.includes('像客服、心理医生或标准 AI 助手'));
+  assert.ok(system.includes('禁止套话'));
+  assert.ok(system.includes('不是每条都要长篇回应'));
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exitCode = 1;

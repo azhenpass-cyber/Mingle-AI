@@ -527,13 +527,17 @@ test('小手机·群设置：角色发图模式/张数/冷却、私聊/密语/�
   for (const key of ['memberImageMode', 'memberImageMaxPerTurn', 'memberImageCooldownTurns', 'privateChatEnabled', 'whisperEnabled', 'momentsEnabled', 'memberAvatarAuto']) {
     assert.ok(modesPanel.includes(key), `设置面板缺少字段：${key}`);
   }
-  for (const label of ['角色发图模式', '每次最多张数', '主动发图冷却轮数', '角色发图与私聊', '批量生成头像', '正在生成头像…', '仅被要求', '允许主动', '成员私聊', '悄悄话', '成员动态', '自动生成头像']) {
+  for (const label of ['角色发图模式', '每次最多张数', '主动发图冷却轮数', '角色发图与私聊', '批量生成头像', '重新生成全部头像', '正在生成头像…', '仅被要求', '允许主动', '成员私聊', '悄悄话', '成员动态', '自动生成头像']) {
     assert.ok(modesPanel.includes(label), `设置面板缺少文案：${label}`);
   }
   assert.ok(modesPanel.includes('onGenerateAvatars'));
   assert.ok(modesPanel.includes('missingAvatarIds'));
+  assert.ok(modesPanel.includes('regeneratableAvatarIds'));
+  assert.ok(modesPanel.includes('handleRegenerateAllAvatars'));
   assert.ok(modesPanel.includes('avatarStatus'));
-  assert.ok(modesPanel.includes("onGenerateAvatars(group.id, missingAvatarIds)"));
+  assert.ok(modesPanel.includes("runAvatarBatch(missingAvatarIds, '生成')"));
+  assert.ok(modesPanel.includes("runAvatarBatch(regeneratableAvatarIds, '重新生成')"));
+  assert.ok(modesPanel.includes("onGenerateAvatars(group.id, ids)"));
   assert.ok(modesPanel.includes('group?.members'));
   // GroupChat 把 group/members/回调传给设置面板
   assert.ok(ui.includes('members={groupMembers}'));
@@ -545,6 +549,7 @@ test('小手机·群设置：角色发图模式/张数/冷却、私聊/密语/�
   assert.match(modesCss, /\.gcm-switch-list/);
   assert.match(modesCss, /\.gcm-batch/);
   assert.match(modesCss, /\.gcm-batch-btn/);
+  assert.match(modesCss, /\.gcm-batch-btn-secondary/);
 });
 
 test('小手机·成员操作菜单：查看资料与小手机 / 私聊入口', () => {

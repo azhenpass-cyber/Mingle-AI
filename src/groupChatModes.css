@@ -461,6 +461,19 @@
   background: var(--t-accent-soft, #e6f1ed);
 }
 
+.gcm-batch-btn-secondary {
+  border-color: var(--t-line, #d6dfdb);
+  color: var(--t-ink-2, #3b4a46);
+}
+
+.gcm-batch-btn-secondary .gcm-batch-icon {
+  color: var(--t-muted-strong, #55635f);
+}
+
+.gcm-batch-btn-secondary:hover:not(:disabled) {
+  background: var(--t-surface-3, #f1f4f2);
+}
+
 .gcm-batch-btn:disabled {
   opacity: 0.55;
   cursor: default;

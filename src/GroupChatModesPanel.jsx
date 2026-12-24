@@ -80,6 +80,13 @@ export default function GroupChatModesPanel({
       .filter(Boolean),
     [memberList],
   );
+  const regeneratableAvatarIds = useMemo(
+    () => memberList
+      .filter((member) => member && member.enabled !== false && Boolean(member.avatar))
+      .map((member) => member.id)
+      .filter(Boolean),
+    [memberList],
+  );
   const anyAvatarGenerating = useMemo(
     () => memberList.some((member) => member && member.avatarStatus === 'generating'),
     [memberList],
@@ -140,13 +147,34 @@ export default function GroupChatModesPanel({
       panelNotify(memberList.length ? '所有已启用的成员都已经有头像了。' : '群里还没有可生成头像的成员。', 'info');
       return;
     }
+    await runAvatarBatch(missingAvatarIds, '生成');
+  }
+
+  async function handleRegenerateAllAvatars() {
+    if (avatarBatchDisabled) return;
+    if (!group?.id) {
+      panelNotify('保存群聊后，才能重新生成头像。', 'info');
+      return;
+    }
+    if (typeof onGenerateAvatars !== 'function') {
+      panelNotify('当前没有接入头像生成，请先确认已配置生图接口。', 'info');
+      return;
+    }
+    if (!regeneratableAvatarIds.length) {
+      panelNotify(memberList.length ? '还没有已生成头像的成员，请先批量生成头像。' : '群里还没有可重新生成头像的成员。', 'info');
+      return;
+    }
+    await runAvatarBatch(regeneratableAvatarIds, '重新生成');
+  }
+
+  async function runAvatarBatch(ids, actionLabel) {
     setAvatarBatchBusy(true);
-    setBatchNote(`正在为 ${missingAvatarIds.length} 位成员生成头像…`);
+    setBatchNote(`正在为 ${ids.length} 位成员${actionLabel}头像…`);
     try {
-      await onGenerateAvatars(group.id, missingAvatarIds);
-      setBatchNote(`已提交 ${missingAvatarIds.length} 位成员的头像生成任务。`);
+      await onGenerateAvatars(group.id, ids);
+      setBatchNote(`已提交 ${ids.length} 位成员的${actionLabel}头像任务。`);
     } catch (error) {
-      panelNotify(`批量生成头像失败：${error?.message || '未知错误'}`, 'error');
+      panelNotify(`批量${actionLabel}头像失败：${error?.message || '未知错误'}`, 'error');
     } finally {
       setAvatarBatchBusy(false);
     }
@@ -397,7 +425,7 @@ export default function GroupChatModesPanel({
                 <button
                   type="button"
                   className="gcm-batch-btn"
-                  disabled={avatarBatchDisabled}
+                  disabled={avatarBatchDisabled || !missingAvatarIds.length}
                   title={typeof onGenerateAvatars !== 'function' ? '当前未接入头像生成' : '为缺少头像的已启用成员批量生成头像'}
                   onClick={handleBatchAvatars}
                 >
@@ -406,14 +434,30 @@ export default function GroupChatModesPanel({
                     : <span className="gcm-batch-icon" aria-hidden="true">✦</span>}
                   <span>{avatarBatchBusy || anyAvatarGenerating ? '正在生成头像…' : '批量生成头像'}</span>
                 </button>
+                <button
+                  type="button"
+                  className="gcm-batch-btn gcm-batch-btn-secondary"
+                  disabled={avatarBatchDisabled || !regeneratableAvatarIds.length}
+                  title={typeof onGenerateAvatars !== 'function'
+                    ? '当前未接入头像生成'
+                    : '重新生成已有头像的成员头像（会覆盖当前头像）'}
+                  onClick={handleRegenerateAllAvatars}
+                >
+                  {avatarBatchBusy || anyAvatarGenerating
+                    ? <span className="gcm-spinner" aria-hidden="true" />
+                    : <span className="gcm-batch-icon" aria-hidden="true">↻</span>}
+                  <span>重新生成全部头像</span>
+                </button>
                 <span className="gcm-batch-hint">
                   {anyAvatarGenerating
                     ? '有成员的头像正在生成中，请稍候…'
                     : (!memberList.length
                       ? '群里还没有成员。'
                       : (missingAvatarIds.length
-                        ? `将为缺少头像的 ${missingAvatarIds.length} 位已启用成员生成头像。`
-                        : '所有已启用的成员都有头像了。'))}
+                        ? `将为缺少头像的 ${missingAvatarIds.length} 位已启用成员生成头像；已有头像的 ${regeneratableAvatarIds.length} 位可用右侧按钮重新生成。`
+                        : (regeneratableAvatarIds.length
+                          ? `所有已启用的成员都有头像了；如需换一张，可点「重新生成全部头像」。`
+                          : '还没有可生成头像的成员。')))}
                 </span>
                 {batchNote ? <span className="gcm-batch-note" role="status">{batchNote}</span> : null}
               </div>

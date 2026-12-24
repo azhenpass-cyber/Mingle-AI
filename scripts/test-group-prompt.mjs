@@ -1032,17 +1032,74 @@ test('单张角色卡：共享 GM 卡只作世界观背景，身份锁只认成�
   assert.match(sys, /共享角色卡「星澄学园」只提供世界观与背景设定/);
   assert.match(sys, /其中要求你扮演 GM\/旁白\/所有 NPC 的部分不适用于群聊/);
   assert.match(sys, /【共享角色卡使用规则/);
-  assert.match(sys, /【共享角色卡原文（世界观与背景设定参考/);
+  // GM 根因修复：共享角色卡 systemPrompt / postHistoryInstructions 不再注入原文。
+  assert.equal(sys.includes('【共享角色卡原文'), false);
+  assert.equal(sys.includes('GM_CARD_MARKER'), false);
+  assert.equal(sys.includes('POST_SHARED_MARKER'), false);
+  assert.equal(sys.includes('SHARED_DESC_MARKER'), false);
+  assert.equal(sys.includes('<<<共享角色卡开始>>>'), false);
+  assert.match(sys, /本群聊不注入共享角色卡正文/);
+  assert.match(sys, /PRESET_SHARED_MARKER/);
   assert.equal(sys.includes('【你的角色卡与创作设定'), false);
   assert.equal(sys.includes('【角色卡】'), false);
   assert.equal(sys.includes('角色卡名：「星澄学园」'), false);
-  const fenceStart = sys.indexOf('<<<共享角色卡开始>>>');
-  const cardMarker = sys.indexOf('GM_CARD_MARKER');
-  const fenceEnd = sys.indexOf('<<<共享角色卡结束>>>');
-  assert.ok(fenceStart >= 0 && cardMarker > fenceStart && cardMarker < fenceEnd, '共享角色卡原文应被围在数据围栏内');
-  assert.match(sys, /GM_CARD_MARKER：你是星澄学园/);
-  assert.match(sys, /POST_SHARED_MARKER/);
-  assert.match(sys, /PRESET_SHARED_MARKER/);
+});
+
+test('单张角色卡：GM 根因修复，共享卡原文/世界书 GM 机制/非成员 NPC 核心卡从源头剔除', () => {
+  const { group, state, messages, book } = createSharedFixtures();
+  // 追加真实痛点条目：GM 机制条目、演员表 GM 指令、非成员 NPC 核心卡。
+  const extraBook = {
+    ...book,
+    entries: [
+      ...book.entries,
+      {
+        id: 'gm-status', name: '机制层：NPC状态栏', keywords: [], constant: true, enabled: true,
+        content: '【强制输出：NPC状态栏（每次必带）】\nNPC状态栏：\n- 好感A：<当前值>/100',
+      },
+      {
+        id: 'gm-affection', name: '机制层：NPC好感度系统（常驻）', keywords: [], constant: true, enabled: true,
+        content: '【NPC好感度（Affection）】\n- 每位主要NPC拥有独立好感度数值 A，范围 0–100。',
+      },
+      {
+        id: 'actor-table', name: '角色资料层：任课教师演员表（短卡）', keywords: [], constant: true, enabled: true,
+        content: '【任课教师】\n- 苏惜妍：班主任/语文\n使用规则：GM可直接让相应教师自然入场。',
+      },
+      {
+        id: 'npc-ye', name: 'NPC｜叶沫｜核心卡（完整）', keywords: ['叶沫'], constant: false, enabled: true,
+        content: 'NPC_YE_MARKER：叶沫是英语老师，GM 负责扮演她。',
+      },
+      {
+        id: 'npc-world', name: 'NPC｜星澄学园｜核心卡（完整）', keywords: ['星澄学园'], constant: true, enabled: true,
+        content: 'WORLD_STAGE_MARKER：星澄学园是舞台。',
+      },
+    ],
+  };
+  const sharedState = { ...state, worldBooks: [extraBook] };
+  const prompt = buildGroupMemberPrompt({
+    group: { ...group, members: group.members.map((m) => ({ ...m, worldBookIds: [extraBook.id] })) },
+    member: group.members[0],
+    state: sharedState,
+    transcript: [...messages, makeMessage(4, 'user', '叶沫老师呢？')],
+  });
+  const sys = prompt.system;
+  // 共享卡原文与 GM 后置指令不注入。
+  assert.equal(sys.includes('GM_CARD_MARKER'), false);
+  assert.equal(sys.includes('POST_SHARED_MARKER'), false);
+  // GM 机制条目/指令行被剔除，但保留纯角色设定。
+  assert.equal(sys.includes('强制输出：NPC状态栏'), false);
+  assert.equal(sys.includes('NPC状态栏：'), false);
+  assert.equal(sys.includes('每位主要NPC拥有独立好感度数值'), false);
+  assert.equal(sys.includes('GM可直接让相应教师自然入场'), false);
+  assert.match(sys, /苏惜妍：班主任\/语文/);
+  // 非本群成员 NPC 核心卡不进世界观资料。
+  assert.equal(sys.includes('NPC_YE_MARKER'), false);
+  assert.equal(sys.includes('WORLD_STAGE_MARKER'), false);
+  // 本群成员自己的角色参考仍保留，其他成员核心卡仅作背景。
+  assert.match(prompt.worldbook.ownReference, /SU_CORE_MARKER/);
+  assert.match(sys, /LIN_CORE_MARKER/);
+  // 原有身份锁仍生效。
+  assert.match(sys, /你现在唯一的群成员身份是「苏惜妍」/);
+  assert.match(sys, /不是 GM、旁白、主持人/);
 });
 
 test('单张角色卡：成员只演自己，禁止替群主/其他成员写动作、对白、旁白', () => {
@@ -1119,7 +1176,7 @@ test('单张角色卡：保留公告/共享记录/成员名单/用户身份/摘�
   const order = [
     '【最高优先级 · 群成员身份锁',
     '【用户身份（最高优先级）】',
-    '【共享角色卡原文',
+    '【共享角色卡与世界观背景',
     '【群聊规则与成员',
     '【记忆与摘要',
     '【共享公开群聊记录',
@@ -1230,7 +1287,7 @@ test('单张角色卡：未显式写 singleRoleCard 或 group.personaId 时，�
   const p4 = buildGroupMemberPrompt({ group, member: memberNoPersona, state, transcript: messages });
   assert.equal(p4.sharedPersona, true);
   assert.match(p4.system, /共享角色卡「星澄学园」只提供世界观与背景设定/);
-  assert.match(p4.system, /GM_CARD_MARKER/);
+  assert.equal(p4.system.includes('GM_CARD_MARKER'), false);
 });
 
 test('旧多角色卡群兼容：成员各自不同角色卡时，即使 singleRoleCard=true 也保持原身份行为', () => {
@@ -1441,4 +1498,51 @@ test('密语只对已启用成员使用：未启用成员不出现在可密语�
   assert.equal(/可密语对象（已启用成员）：[^\n]*林兰馨/.test(prompt.system), false);
 });
 
+test('GM 根因修复：历史消息里的 GM 输出从上下文剔除，不再作为 few-shot 诱导', () => {
+  const { group, state, messages } = createSharedFixtures();
+  const mixed = makeMessage(5, 'bot', 'SU_MSG：我也去。\n【推进·前往食堂】\n旁白：大家来到食堂。\n1. 去打饭\n2. 去占座\nNPC状态栏：\n【苏惜妍】\n- 好感A：52/100', {
+    senderId: 'gm-shared-1', senderName: '苏惜妍', turnIndex: 3,
+  });
+  const pureGm = makeMessage(6, 'bot', '【推进·前往食堂】\n旁白：大家来到食堂。\n1. 去打饭\n2. 去占座', {
+    senderId: 'gm-shared-2', senderName: '林兰馨', turnIndex: 4,
+  });
+  const detailsGm = makeMessage(7, 'bot', '秦书瑶：晚上见。\n<details><summary>NPC状态栏</summary>\n【秦书瑶】好感A 60/100\n</details>', {
+    senderId: 'gm-shared-3', senderName: '秦书瑶', turnIndex: 5,
+  });
+  const prompt = buildGroupMemberPrompt({
+    group,
+    member: group.members[0],
+    state,
+    transcript: [...messages, mixed, pureGm, detailsGm],
+    trigger: mixed,
+  });
+  assert.match(prompt.transcript, /SU_MSG：我也去。/);
+  assert.equal(prompt.transcript.includes('【推进·前往食堂】'), false);
+  assert.equal(prompt.transcript.includes('旁白：大家来到食堂'), false);
+  assert.equal(prompt.transcript.includes('好感A：52/100'), false);
+  assert.equal(prompt.transcript.includes('去打饭'), false);
+  assert.equal(prompt.transcript.includes('林兰馨：【推进'), false);
+  assert.match(prompt.transcript, /秦书瑶：晚上见。/);
+  assert.equal(prompt.transcript.includes('NPC状态栏'), false);
+  assert.equal(prompt.transcript.includes('60/100'), false);
+});
+
+test('像真人群聊：成员提示词与当前提示包含反机器味/反客服腔/短口语/少 @/可 PASS 约束', () => {
+  const prompt = buildSharedPrompt('苏惜妍');
+  const sys = prompt.system;
+  const cue = prompt.messages[1].content;
+  assert.match(sys, /【说话方式 · 像真人群聊（最高优先级；优先于文风预设）】/);
+  assert.match(sys, /像真人在微信\/QQ群里打字/);
+  assert.match(sys, /1–3 句/);
+  assert.match(sys, /不要逐条回应所有人/);
+  assert.match(sys, /不要替大家总结局面或打圆场/);
+  assert.match(sys, /@ 最多 1 个/);
+  assert.match(sys, /AI\/客服\/心理咨询腔/);
+  assert.match(sys, /不要“首先\/其次/);
+  assert.match(sys, /我理解你的感受/);
+  assert.match(sys, /不要全员温柔懂事、有问必答/);
+  assert.match(sys, /直接输出 PASS/);
+  assert.match(cue, /像真人群聊一样说话/);
+  assert.match(cue, /别写小作文、别总结、别客服腔、别逐条回应所有人/);
+});
 console.log(`\n${passed} 项群成员提示词测试全部通过。`);
