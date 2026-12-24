@@ -29,6 +29,12 @@ export const MAX_ANNOUNCEMENT_CHARS = 2000;
 export const MAX_SUMMARY_CHARS = 20000;
 /** 成员来源：worldbook=由世界书角色自动识别；persona=绑定角色卡；manual=手动添加。 */
 export const GROUP_MEMBER_SOURCES = Object.freeze(['worldbook', 'persona', 'manual']);
+/** 建群/改群弹窗的成员来源模式：persona=从已有角色卡选择（默认）；worldbook=从世界书自动识别。 */
+export const GROUP_MEMBER_SOURCE_MODES = Object.freeze(['persona', 'worldbook']);
+export const GROUP_MEMBER_SOURCE_MODE_LABELS = Object.freeze({
+  persona: '从已有角色卡选择',
+  worldbook: '从世界书自动识别',
+});
 /** 自动识别时保留的外观标签最大长度。 */
 export const MAX_APPEARANCE_TAGS_CHARS = 4000;
 /** 成员资料（签名/简介/标签）与头像字段上限。 */
@@ -506,8 +512,11 @@ export function trimGroupMessages(messages, maxMessages = MAX_GROUP_MESSAGES) {
 
 /** 成员共享同一张角色卡时返回该 personaId；成员各自绑定不同角色卡时返回 ''。 */
 function inferSharedPersonaId(members) {
+  const list = Array.isArray(members) ? members : [];
+  // T38：从已有角色卡选择的成员（source=persona）各自独立，不推断为群共享角色卡。
+  if (list.some((member) => member?.source === 'persona')) return '';
   const ids = new Set();
-  for (const member of Array.isArray(members) ? members : []) {
+  for (const member of list) {
     const id = clip(member?.personaId, 160);
     if (id) ids.add(id);
   }
@@ -517,6 +526,7 @@ function inferSharedPersonaId(members) {
 /**
  * 解析 settings.singleRoleCard：
  * - 显式布尔值优先；
+ * - 从已有角色卡选择的成员（source=persona）默认 false；
  * - 旧群缺失该字段时按成员角色卡分布推断：成员各自绑定不同角色卡 => false（保持旧多角色卡群可用）；
  *   共享同一张卡或没有角色卡 => true。
  */
@@ -526,8 +536,10 @@ function resolveSingleRoleCardFlag(rawSettings, members) {
     && src.singleRoleCard !== undefined && src.singleRoleCard !== null && src.singleRoleCard !== '') {
     return boolOr(src.singleRoleCard, true);
   }
+  const list = Array.isArray(members) ? members : [];
+  if (list.some((member) => member?.source === 'persona')) return false;
   const ids = new Set();
-  for (const member of Array.isArray(members) ? members : []) {
+  for (const member of list) {
     const id = clip(member?.personaId, 160);
     if (id) ids.add(id);
   }
@@ -719,59 +731,299 @@ function detectedAliasesOf(appearance, name, { userName, personaName }) {
   return out;
 }
 
+/** 世界书条目展示名（与 imageAppearance 的角色名规则一致：NPC｜角色名｜… 取中间）。 */
+function worldbookEntryCharacterName(entry) {
+  const raw = asText(entry?.name).replace(/\s+/g, ' ').trim();
+  const parts = raw.split(/[｜|]/).map((part) => part.trim()).filter(Boolean);
+  if (parts.length >= 2) return parts[1];
+  return raw || asText(Array.isArray(entry?.keywords) ? entry.keywords[0] : '').trim() || '角色';
+}
+
+function bookSourceOf(book) {
+  return {
+    id: clip(book?.id, 160),
+    name: clip(book?.name, 120) || '未命名世界书',
+  };
+}
+
+function personaExplicitBookIds(persona) {
+  const ids = new Set();
+  if (!isObject(persona)) return ids;
+  for (const key of ['worldBookIds', 'worldbookIds', 'worldBooks', 'worldbooks']) {
+    for (const item of Array.isArray(persona[key]) ? persona[key] : []) {
+      const id = clip(item, 160);
+      if (id) ids.add(id);
+    }
+  }
+  for (const key of ['worldBookId', 'worldbookId']) {
+    const id = clip(persona[key], 160);
+    if (id) ids.add(id);
+  }
+  return ids;
+}
+
 /**
- * 从已启用世界书自动识别可加入群聊的角色（单张角色卡建群用）。
+ * 找出与某张角色卡关联/自带的世界书（仅已启用）：
+ * - 角色卡显式带有 worldBookId / worldBookIds 时按 id 关联；
+ * - 世界书名称（如「角色名 · 世界书」）或描述（导入自角色卡「角色名」）包含角色名；
+ * - 世界书条目名/角色名/关键词与角色卡同名（含普通世界书，不要求外观标签）。
+ * 不修改入参；无关联返回 []。
+ */
+export function resolvePersonaWorldBooks(persona, worldBooks = []) {
+  if (!isObject(persona)) return [];
+  const books = (Array.isArray(worldBooks) ? worldBooks : []).filter((book) => book && book.enabled !== false);
+  const explicitIds = personaExplicitBookIds(persona);
+  const personaName = clip(persona.name, MAX_MEMBER_NAME_CHARS);
+  const personaKey = personaName.toLowerCase();
+  const compactPersona = personaKey.replace(/\s+/g, '');
+  const out = [];
+  for (const book of books) {
+    const bookId = clip(book.id, 160);
+    let linked = Boolean(bookId) && explicitIds.has(bookId);
+    if (!linked && personaKey) {
+      const bookName = asText(book.name).trim().toLowerCase();
+      const compactBook = bookName.replace(/\s+/g, '');
+      const bookDesc = asText(book.description).trim().toLowerCase();
+      if (compactPersona && (
+        compactBook === compactPersona
+        || compactBook.startsWith(`${compactPersona}·`)
+        || compactBook.endsWith(`·${compactPersona}`)
+        || compactBook.includes(`${compactPersona}·世界书`)
+      )) linked = true;
+      if (!linked && bookDesc.includes(`角色卡「${personaKey}」`)) linked = true;
+    }
+    if (!linked && personaKey) {
+      const entries = Array.isArray(book.entries) ? book.entries : [];
+      linked = entries.some((entry) => {
+        if (!entry || entry.enabled === false) return false;
+        const entryName = worldbookEntryCharacterName(entry).toLowerCase();
+        const rawName = asText(entry.name).trim().toLowerCase();
+        if (entryName === personaKey || rawName === personaKey) return true;
+        const keywords = Array.isArray(entry.keywords) ? entry.keywords : [];
+        return keywords.some((keyword) => asText(keyword).trim().toLowerCase() === personaKey);
+      });
+    }
+    if (linked) out.push(book);
+  }
+  return out;
+}
+
+/** 某张角色卡关联/自带世界书的 id 列表（仅已启用，按世界书顺序去重）。 */
+export function resolvePersonaWorldBookIds(persona, worldBooks = []) {
+  const ids = [];
+  for (const book of resolvePersonaWorldBooks(persona, worldBooks)) {
+    const id = clip(book.id, 160);
+    if (id && !ids.includes(id)) ids.push(id);
+  }
+  return ids;
+}
+
+/**
+ * 解析自动识别扫描范围：
+ * - scanAll=true 时返回全部已启用世界书；
+ * - 否则只返回所选角色卡（personas 或 personaIds 对应角色卡）关联/自带的世界书；
+ * - 没有选中角色卡或没有关联世界书时返回空数组（由界面提示用户选卡或显式勾选“扫描全部已启用世界书”）。
+ */
+export function resolveDetectionWorldBooks(input = {}) {
+  const src = isObject(input) ? input : {};
+  const enabledBooks = (Array.isArray(src.worldBooks) ? src.worldBooks : []).filter((book) => book && book.enabled !== false);
+  if (boolOr(src.scanAll, false)) {
+    return { books: enabledBooks, scanAll: true, totalEnabled: enabledBooks.length };
+  }
+  const allPersonas = Array.isArray(src.personas) ? src.personas : [];
+  const selectedIds = (Array.isArray(src.personaIds) ? src.personaIds : [])
+    .map((id) => clip(id, 160))
+    .filter(Boolean);
+  let scopePersonas = allPersonas;
+  if (selectedIds.length) {
+    const byId = new Map(allPersonas.filter(isObject).map((item) => [clip(item.id, 160), item]));
+    scopePersonas = selectedIds.map((id) => byId.get(id)).filter(Boolean);
+  }
+  const books = [];
+  const seen = new Set();
+  for (const persona of scopePersonas) {
+    for (const book of resolvePersonaWorldBooks(persona, enabledBooks)) {
+      const key = clip(book.id, 160) || clip(book.name, 120);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      books.push(book);
+    }
+  }
+  return { books, scanAll: false, totalEnabled: enabledBooks.length };
+}
+
+/**
+ * 从已启用世界书自动识别可加入群聊的角色（单张角色卡/从世界书识别用）。
  *
  * 纯函数：不读 API Key、不访问网络、不修改入参、不写状态。
  * - 复用 collectCharacterAppearances(worldBooks, settings)，只取带外观标签的角色；
  * - 过滤 isUser（用户固定外观生成的 synthetic user）以及与 settings.userName 同名/同别名的条目；
  * - 过滤与 persona.name 同名的共享角色卡本身（GM/旁白卡不作为成员；传 persona: null 可关闭）；
  * - 传入 existing（现有成员数组/名称数组/群对象）时，已存在的角色不重复返回；
- * - 同名角色合并 aliases，appearanceTags 取第一个非空值。
+ * - 同名角色合并 aliases，appearanceTags 取第一个非空值，并合并来源世界书；
+ * - 结果附带 worldBookIds 与 sources（[{id, name}]），供界面按世界书显示来源。
  *
- * @returns {Array<{name: string, aliases: string[], appearanceTags: string}>}
+ * @returns {Array<{name: string, aliases: string[], appearanceTags: string, worldBookIds: string[], sources: Array<{id: string, name: string}>}>}
  */
 export function detectGroupCharacters(input = {}) {
   const src = isObject(input) ? input : {};
-  const books = Array.isArray(src.worldBooks) ? src.worldBooks : [];
+  const books = (Array.isArray(src.worldBooks) ? src.worldBooks : []).filter((book) => book && book.enabled !== false);
   const settings = isObject(src.settings) ? src.settings : {};
   const persona = isObject(src.persona) ? src.persona : null;
   const personaName = clip(persona?.name, MAX_MEMBER_NAME_CHARS);
   const userName = clip(settings.userName, MAX_MEMBER_NAME_CHARS);
   const userNameKey = userName.toLowerCase();
   const existing = existingMemberTokens(src.existing);
-  const rawAppearances = collectCharacterAppearances(books, settings);
   const out = [];
   const byName = new Map();
 
-  for (const appearance of Array.isArray(rawAppearances) ? rawAppearances : []) {
-    if (!appearance || appearance.isUser === true) continue;
-    const name = clip(appearance.name, MAX_MEMBER_NAME_CHARS);
-    if (!name) continue;
-    const nameKey = name.toLowerCase();
-    if (GENERIC_USER_ALIASES.includes(nameKey)) continue;
-    const aliases = detectedAliasesOf(appearance, name, { userName, personaName });
-    if (userNameKey && (nameKey === userNameKey || aliases.some((alias) => alias.toLowerCase() === userNameKey))) continue;
-    // 共享角色卡本身（GM/旁白卡）不作为群成员。
-    if (personaName && nameKey === personaName.toLowerCase()) continue;
-    if (existing.has(nameKey) || aliases.some((alias) => existing.has(alias.toLowerCase()))) continue;
+  for (const book of books) {
+    const source = bookSourceOf(book);
+    const rawAppearances = collectCharacterAppearances([book], settings);
+    for (const appearance of Array.isArray(rawAppearances) ? rawAppearances : []) {
+      if (!appearance || appearance.isUser === true) continue;
+      const name = clip(appearance.name, MAX_MEMBER_NAME_CHARS);
+      if (!name) continue;
+      const nameKey = name.toLowerCase();
+      if (GENERIC_USER_ALIASES.includes(nameKey)) continue;
+      const aliases = detectedAliasesOf(appearance, name, { userName, personaName });
+      if (userNameKey && (nameKey === userNameKey || aliases.some((alias) => alias.toLowerCase() === userNameKey))) continue;
+      // 共享角色卡本身（GM/旁白卡）不作为群成员。
+      if (personaName && nameKey === personaName.toLowerCase()) continue;
+      if (existing.has(nameKey) || aliases.some((alias) => existing.has(alias.toLowerCase()))) continue;
 
-    const appearanceTags = clip(appearance.tags || appearance.moss || '', MAX_APPEARANCE_TAGS_CHARS);
-    const duplicate = byName.get(nameKey);
-    if (duplicate) {
-      for (const alias of aliases) {
-        if (duplicate.aliases.length >= MAX_ALIASES_PER_MEMBER) break;
-        if (alias.toLowerCase() === nameKey) continue;
-        if (!duplicate.aliases.some((item) => item.toLowerCase() === alias.toLowerCase())) duplicate.aliases.push(alias);
+      const appearanceTags = clip(appearance.tags || appearance.moss || '', MAX_APPEARANCE_TAGS_CHARS);
+      const duplicate = byName.get(nameKey);
+      if (duplicate) {
+        for (const alias of aliases) {
+          if (duplicate.aliases.length >= MAX_ALIASES_PER_MEMBER) break;
+          if (alias.toLowerCase() === nameKey) continue;
+          if (!duplicate.aliases.some((item) => item.toLowerCase() === alias.toLowerCase())) duplicate.aliases.push(alias);
+        }
+        if (!duplicate.appearanceTags && appearanceTags) duplicate.appearanceTags = appearanceTags;
+        if (source.id && !duplicate.worldBookIds.includes(source.id)) duplicate.worldBookIds.push(source.id);
+        if (!duplicate.sources.some((item) => item.id === source.id && item.name === source.name)) duplicate.sources.push(source);
+        continue;
       }
-      if (!duplicate.appearanceTags && appearanceTags) duplicate.appearanceTags = appearanceTags;
-      continue;
+      const item = { name, aliases, appearanceTags, worldBookIds: source.id ? [source.id] : [], sources: [source] };
+      byName.set(nameKey, item);
+      out.push(item);
     }
-    const item = { name, aliases, appearanceTags };
-    byName.set(nameKey, item);
-    out.push(item);
   }
   return out;
+}
+
+/**
+ * 按世界书分组返回自动识别结果：{ characters, groups }。
+ * groups 按世界书首次出现顺序排列，characters 为角色名列表（同名跨书时在两本书下都列出）。
+ */
+export function detectGroupCharactersGrouped(input = {}) {
+  const characters = detectGroupCharacters(input);
+  const groups = [];
+  const byBook = new Map();
+  for (const character of characters) {
+    for (const source of character.sources || []) {
+      const key = source.id || source.name;
+      let group = byBook.get(key);
+      if (!group) {
+        group = { id: source.id || '', name: source.name || '未命名世界书', characters: [] };
+        byBook.set(key, group);
+        groups.push(group);
+      }
+      if (!group.characters.includes(character.name)) group.characters.push(character.name);
+    }
+  }
+  return { characters, groups };
+}
+
+/**
+ * 由已有角色卡生成群成员输入（成员来源 persona）。
+ * 不要求世界书/外观标签/共享角色卡；不修改入参；persona 非法返回 null。
+ */
+export function createPersonaMemberInput(persona, overrides = {}) {
+  if (!isObject(persona)) return null;
+  const personaId = clip(persona.id, 160);
+  if (!personaId) return null;
+  const extra = isObject(overrides) ? overrides : {};
+  const personaName = clip(persona.name, MAX_MEMBER_NAME_CHARS) || DEFAULT_MEMBER_NAME;
+  const name = clip(extra.name, MAX_MEMBER_NAME_CHARS) || personaName;
+  const aliases = [];
+  if (Array.isArray(extra.aliases)) {
+    for (const item of extra.aliases) {
+      const alias = clip(item, MAX_ALIAS_CHARS);
+      if (!alias || aliases.some((existing) => existing.toLowerCase() === alias.toLowerCase())) continue;
+      aliases.push(alias);
+      if (aliases.length >= MAX_ALIASES_PER_MEMBER) break;
+    }
+  }
+  const worldBookIds = [];
+  if (Array.isArray(extra.worldBookIds)) {
+    for (const item of extra.worldBookIds) {
+      const id = clip(item, 160);
+      if (!id || worldBookIds.includes(id)) continue;
+      worldBookIds.push(id);
+      if (worldBookIds.length >= MAX_WORLDBOOKS_PER_MEMBER) break;
+    }
+  }
+  return {
+    id: clip(extra.id, 120),
+    name,
+    personaName,
+    personaId,
+    providerId: clip(extra.providerId, 160),
+    model: clip(extra.model, 200),
+    fallbackProviderId: clip(extra.fallbackProviderId, 160),
+    fallbackModel: clip(extra.fallbackModel, 200),
+    enabled: extra.enabled !== false,
+    muted: extra.muted === true,
+    source: 'persona',
+    autoDetected: false,
+    aliases,
+    worldBookIds,
+    avatar: asText(extra.avatar ?? persona.avatar).trim(),
+    color: asText(extra.color ?? persona.color).trim(),
+    joinedAt: clip(extra.joinedAt, 40),
+  };
+}
+
+/**
+ * 保存前摘要：将创建/保存 N 位成员，每轮最多 X 条 AI 发言，使用 A / B / C 接口模型。
+ * - 最多 AI 发言数取 maxConsecutiveBotTurns 与 maxTurnsPerBurst 的较小值（与 nextTurnBudget 一致）；
+ * - 只统计已选且启用的成员；同一接口+模型去重；未绑定接口时明确提示；
+ * - 纯函数，不修改入参。
+ */
+export function summarizeGroupDraft(members = [], options = {}) {
+  const opts = isObject(options) ? options : {};
+  const providers = Array.isArray(opts.providers) ? opts.providers : [];
+  const settings = normalizeGroupSettings(isObject(opts.settings) ? opts.settings : {});
+  const mode = opts.mode === 'edit' ? 'edit' : 'create';
+  const list = (Array.isArray(members) ? members : [])
+    .filter((member) => isObject(member) && member.selected !== false);
+  const maxAiTurns = Math.min(settings.maxConsecutiveBotTurns, settings.maxTurnsPerBurst);
+  const enabled = list.filter((member) => member.enabled !== false);
+  const endpoints = [];
+  const seen = new Set();
+  for (const member of enabled) {
+    const provider = providers.find((item) => item && item.id === member.providerId) || null;
+    const providerName = clip(provider?.name, 80) || (member.providerId ? '已删除接口' : '未绑定接口');
+    const model = clip(member.model, 200) || clip(provider?.model, 200) || '默认模型';
+    const label = provider
+      ? `${providerName} · ${model}`
+      : `${providerName}${member.model ? ` · ${clip(member.model, 200)}` : ''}`;
+    if (seen.has(label)) continue;
+    seen.add(label);
+    endpoints.push(label);
+  }
+  const shown = endpoints.slice(0, 3);
+  let endpointText = '尚未绑定接口模型';
+  if (shown.length) {
+    endpointText = `使用 ${shown.join(' / ')}${endpoints.length > shown.length ? ` 等 ${endpoints.length} 种接口模型` : ''}`;
+  } else if (list.length && !enabled.length) {
+    endpointText = '所有成员均已停用';
+  }
+  const verb = mode === 'edit' ? '保存后保留' : '将创建';
+  const text = `${verb} ${list.length} 位成员，每轮最多 ${maxAiTurns} 条 AI 发言，${endpointText}`;
+  return { memberCount: list.length, maxAiTurns, endpoints, text };
 }
 
 // ---------------------------------------------------------------------------

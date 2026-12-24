@@ -67,6 +67,7 @@ const RequestPreviewDialog = lazy(() => import('./RequestPreviewDialog.jsx').the
 const QuickPromptEditor = lazy(() => import('./QuickPromptEditor.jsx').then((module) => ({ default: module.QuickPromptEditor })));
 import { EmotionPortrait } from './EmotionPortrait.jsx';
 import { FirstRunSetup } from './FirstRunSetup.jsx';
+import { needsFirstRunSetup, suggestedFirstLine } from './firstRun.js';
 import { DisclaimerDialog } from './DisclaimerDialog.jsx';
 import './disclaimer.css';
 import {
@@ -153,6 +154,9 @@ export default function App() {
   const [groupCreateSignal, setGroupCreateSignal] = useState(0);
   const [groupReadMap, setGroupReadMap] = useState(() => loadGroupReadMap());
   const [firstRunOpen, setFirstRunOpen] = useState(false);
+  // T37：第 3 步进入聊天后的引导条与完成后的可选卡片（不遮挡输入区）。
+  const [firstRunChatActive, setFirstRunChatActive] = useState(false);
+  const [firstRunSuccess, setFirstRunSuccess] = useState(false);
   const [sessionId, setSessionId] = useState('');
   const [personaId, setPersonaId] = useState('');
   const [query, setQuery] = useState('');
@@ -298,7 +302,9 @@ export default function App() {
   const selectionMenuOpenRef = useRef(false);
   const memoryAutoTriedRef = useRef(new Set());
   const lastPluginErrorRef = useRef('');
-  const firstRunComfyIdRef = useRef('');
+  const firstRunChatActiveRef = useRef(false);
+  const firstRunSessionIdRef = useRef('');
+  firstRunChatActiveRef.current = firstRunChatActive;
 
   const groupReadMapRef = useRef(groupReadMap);
   groupReadMapRef.current = groupReadMap;
@@ -1556,9 +1562,13 @@ export default function App() {
       const hasPersonas = (next.personas || []).length > 0;
       const startupSession = hasPersonas ? (lastSavedSession || newestSession) : null;
       next.lastSessionId = startupSession?.id || '';
-      const needsFirstRun = next.settings.firstRunDone !== true && !(next.providers || []).length;
+      const needsFirstRun = needsFirstRunSetup(next.settings, next.providers);
       setState(next);
       setFirstRunOpen(needsFirstRun);
+      setFirstRunChatActive(false);
+      firstRunChatActiveRef.current = false;
+      firstRunSessionIdRef.current = '';
+      setFirstRunSuccess(false);
       setSessionId(startupSession?.id || '');
       setPersonaId(startupSession ? (startupSession.personaId || next.personas[0]?.id || '') : '');
       setDimensions(next.settings.defaultImageSize || '768x1360');
@@ -1579,6 +1589,15 @@ export default function App() {
       setReady(true);
     }).catch((error) => { setToast(`读取本地数据失败：${error.message}`, 'error'); setReady(true); });
   }, []);
+
+  // T37：如果首启期间打开了设置页（如启动跳转或外部入口），视为跳过向导，避免关闭设置后首启卡片/遮罩残留再次弹出。
+  useEffect(() => {
+    if (!firstRunOpen || !settingsTarget.open) return;
+    setFirstRunOpen(false);
+    setFirstRunChatActive(false);
+    firstRunChatActiveRef.current = false;
+    setState((old) => (old.settings?.firstRunDone === true ? old : { ...old, settings: { ...old.settings, firstRunDone: true } }));
+  }, [firstRunOpen, settingsTarget.open]);
 
   // 插件桥接：让插件访问当前状态/输入框/消息操作
   useEffect(() => {
@@ -2929,12 +2948,21 @@ export default function App() {
   }
   function startNewSessionForPersona(personaItem) {
     if (!personaItem?.id) { openNewChatPicker(); return; }
+    // 示例角色在起始页/选择弹窗里首次使用时才写入 state.personas；已有同 sampleKey 的角色直接复用。
+    let target = (stateRef.current.personas || []).find((item) => item.id === personaItem.id || (personaItem.sampleKey && item.sampleKey === personaItem.sampleKey)) || null;
+    if (!target && personaItem.sampleKey) {
+      target = normalizePersona({ ...personaItem, builtin: false, createdAt: personaItem.createdAt || stamp(), updatedAt: stamp() });
+      const next = { ...stateRef.current, personas: [...(stateRef.current.personas || []), target] };
+      stateRef.current = next;
+      setState(next);
+    }
+    if (!target) { openNewChatPicker(); return; }
     setPersonaPickerOpen(false);
-    if (Array.isArray(personaItem.greetings) && personaItem.greetings.length > 1) {
-      setGreetingPicker(personaItem);
+    if (Array.isArray(target.greetings) && target.greetings.length > 1) {
+      setGreetingPicker(target);
       return;
     }
-    newSession(personaItem.id, 0);
+    newSession(target.id, 0);
   }
   async function deleteSelectedSessions() {
     if (!selectedIds.length) return;
@@ -3626,6 +3654,7 @@ export default function App() {
       persistDraftsToStorage();
       setState((old) => ({ ...old, sessions: old.sessions.map((item) => (item.id === session.id ? { ...item, title, messages: [...history, placeholder], updatedAt: stamp() } : item)) }));
       setText(''); setAttachments([]);
+      if (firstRunChatActiveRef.current && firstRunSessionIdRef.current === session.id) completeFirstRunChat();
       beginStream({ sid: session.id, messageId: placeholder.id, versionIndex: 0, provider, personaObj, history, source: opts.source || 'reply' });
       pluginHost.emit('input:afterSend', { type: 'input:afterSend', text: content, chatId: tavoChatId(session.id), source: opts.source || 'ui' });
     } finally {
@@ -4591,69 +4620,116 @@ export default function App() {
     });
   }
 
-  /* ---------- 首次启动：ComfyUI 检测与数据目录 ---------- */
-  /** 只在本机检测成功且当前没有 ComfyUI 接口时创建；绝不覆盖用户已有接口。 */
-  function ensureFirstRunComfyProvider(rawUrl) {
-    const normalized = normalizeProviderBaseUrl(rawUrl, 'comfyui') || rawUrl;
-    if (!normalized) return false;
-    if (stateRef.current.providers.some((item) => item.type === 'image' && item.kind === 'comfyui')) return false;
-    if (!firstRunComfyIdRef.current) firstRunComfyIdRef.current = id();
-    const providerId = firstRunComfyIdRef.current;
-    setState((old) => {
-      if (old.providers.some((item) => item.type === 'image' && item.kind === 'comfyui')) return old;
-      const provider = {
-        id: providerId, type: 'image', kind: 'comfyui', name: 'ComfyUI 本地',
-        baseUrl: normalized, model: '', generatePath: '/prompt', historyPath: '/history', viewPath: '/view',
-      };
-      return {
-        ...old,
-        providers: [...old.providers, provider],
-        settings: { ...old.settings, activeImageProviderId: provider.id },
-      };
-    });
-    return true;
+  /* ---------- T37 首次启动：三步开始聊天向导 ---------- */
+  /** 第 1 步测试通过后保存当前聊天接口；不改动用户已有其他接口。 */
+  function handleFirstRunSaveProvider(provider) {
+    if (!provider || !String(provider.baseUrl || '').trim()) throw new Error('请先填写接口地址。');
+    addProvider(provider);
   }
 
-  function handleFirstRunComfyDetected(result) {
-    if (!result?.reachable || !result?.url) return;
-    const url = normalizeProviderBaseUrl(result.url, 'comfyui') || result.url;
-    const created = ensureFirstRunComfyProvider(url);
-    setToast(created
-      ? `已检测到本机 ComfyUI（${url}），并创建「ComfyUI 本地」接口。`
-      : `已检测到本机 ComfyUI（${url}）。已有 ComfyUI 接口保持不变。`, 'info');
-  }
-
-  function handleFirstRunCustomUrl(url) {
-    const normalized = normalizeProviderBaseUrl(url, 'comfyui') || url;
-    if (!normalized) return false;
-    // 本次首次启动自动创建的本地接口可以随用户填写的地址更新；
-    // 用户在其它地方已配置的 ComfyUI 接口绝不覆盖。
-    const autoId = firstRunComfyIdRef.current;
-    if (autoId && stateRef.current.providers.some((item) => item.id === autoId && item.type === 'image' && item.kind === 'comfyui')) {
-      setState((old) => ({
-        ...old,
-        providers: old.providers.map((item) => (item.id === autoId && item.kind === 'comfyui' ? { ...item, baseUrl: normalized } : item)),
-      }));
-      setToast(`已更新「ComfyUI 本地」地址为 ${normalized}。`, 'info');
-      return true;
+  /**
+   * 第 2 步选定角色（示例 / 已有 / 快速新建 / 导入）后：
+   * 保存角色与卡片自带的世界书/正则，直接进入带开场白或预填示例的新会话（第 3 步）。
+   */
+  function handleFirstRunStartChat(payload = {}) {
+    const st = stateRef.current;
+    const rawPersona = payload?.persona;
+    if (!rawPersona || typeof rawPersona !== 'object') return false;
+    const source = payload?.source || '';
+    let personas = Array.isArray(st.personas) ? st.personas.slice() : [];
+    let targetPersona = rawPersona;
+    if (source === 'existing') {
+      const found = personas.find((item) => item.id === rawPersona.id);
+      if (!found) return false;
+      targetPersona = found;
+    } else {
+      const existingIndex = personas.findIndex((item) => item.id === rawPersona.id || (rawPersona.sampleKey && item.sampleKey === rawPersona.sampleKey));
+      if (existingIndex >= 0) {
+        targetPersona = personas[existingIndex];
+      } else {
+        targetPersona = normalizePersona({
+          ...rawPersona,
+          id: source === 'import' ? id() : (rawPersona.id || id()),
+          builtin: false,
+          createdAt: rawPersona.createdAt || stamp(),
+          updatedAt: stamp(),
+        });
+        personas = [...personas, targetPersona];
+      }
     }
-    const existing = stateRef.current.providers.some((item) => item.type === 'image' && item.kind === 'comfyui');
-    if (existing) {
-      setToast(`已保存自定义 ComfyUI 地址（${normalized}）。已有 ComfyUI 接口保持不变。`, 'info');
-      return true;
+    let worldBooks = Array.isArray(st.worldBooks) ? st.worldBooks.slice() : [];
+    let regexRules = Array.isArray(st.regexRules) ? st.regexRules.slice() : [];
+    if (payload?.worldBook && typeof payload.worldBook === 'object') {
+      const wb = normalizeWorldBook({ ...payload.worldBook, id: id(), builtin: false, createdAt: stamp(), updatedAt: stamp() });
+      worldBooks = [...worldBooks, wb];
     }
-    const created = ensureFirstRunComfyProvider(normalized);
-    setToast(created
-      ? `已使用自定义 ComfyUI 地址（${normalized}）并创建「ComfyUI 本地」接口。`
-      : `已保存自定义 ComfyUI 地址（${normalized}）。已有 ComfyUI 接口保持不变。`, 'info');
-    return true;
-  }
-
-  function finishFirstRun(reason = '') {
+    if (payload?.card && typeof payload.card === 'object') {
+      const rules = normalizeRegexImport(payload.card) || [];
+      if (rules.length) {
+        const keys = new Set(regexRules.map((rule) => `${rule.pattern}\u0000${rule.flags}\u0000${rule.replacement}`));
+        const fresh = rules.filter((rule) => {
+          const key = `${rule.pattern}\u0000${rule.flags}\u0000${rule.replacement}`;
+          if (keys.has(key)) return false;
+          keys.add(key);
+          return true;
+        });
+        regexRules = [...regexRules, ...fresh];
+      }
+    }
+    const userName = st.settings?.userName || '你';
+    const defaultPresetId = resolveSessionPreset(st.presets, st.settings?.defaultPresetId)?.id || DEFAULT_PRESET_ID;
+    const session = buildSession(personas, targetPersona.id, 0, userName, defaultPresetId);
+    const next = {
+      ...st,
+      personas,
+      ...(worldBooks.length !== (st.worldBooks || []).length ? { worldBooks } : {}),
+      ...(regexRules.length !== (st.regexRules || []).length ? { regexRules } : {}),
+      sessions: [session, ...(st.sessions || [])],
+      lastSessionId: session.id,
+    };
+    stateRef.current = next;
+    setState(next);
+    firstRunSessionIdRef.current = session.id;
+    firstRunChatActiveRef.current = true;
     setFirstRunOpen(false);
-    setState((old) => ({ ...old, settings: { ...old.settings, firstRunDone: true } }));
-    if (reason === 'later') setToast('已跳过首次设置，可随时在「设置 → 设置」中检测 ComfyUI 或填写自定义地址。', 'info');
+    setFirstRunChatActive(true);
+    setFirstRunSuccess(false);
+    setSessionId(session.id);
+    setPersonaId(targetPersona.id);
+    closeSettings();
+    setGroupView(false);
+    setText(session.messages?.length ? '' : suggestedFirstLine(targetPersona));
+    try { window.setTimeout(() => composerTextareaRef.current?.focus(), 80); } catch { /* ignore */ }
+    return true;
   }
+
+  /** 关闭首启向导（跳过 / 打开完整设置 / 跳过第 3 步引导）时一律写入 firstRunDone，之后不再自动弹出或遮挡输入区。 */
+  function finishFirstRun(reason = '') {
+    firstRunChatActiveRef.current = false;
+    firstRunSessionIdRef.current = '';
+    setFirstRunOpen(false);
+    setFirstRunChatActive(false);
+    setState((old) => ({ ...old, settings: { ...old.settings, firstRunDone: true } }));
+    if (reason === 'later') setToast('已跳过开始向导：可随时在「设置 → 模型与服务」配置聊天接口，或在起始页使用示例角色。', 'info');
+    else if (reason === 'chat-skip') setToast('已收起新手引导，可以继续聊天。', 'info');
+  }
+
+  function openFirstRunFullSettings(section = 'models', panel = 'chat-api') {
+    finishFirstRun('settings');
+    openSettings(section, panel);
+  }
+
+  /** 第 3 步：用户在首启会话里发出第一条消息后结束流程，并显示「图片创作 / 群聊 / 导入角色」可选卡片。 */
+  function completeFirstRunChat() {
+    if (!firstRunChatActiveRef.current) return;
+    firstRunChatActiveRef.current = false;
+    firstRunSessionIdRef.current = '';
+    setFirstRunChatActive(false);
+    setFirstRunSuccess(true);
+    setState((old) => ({ ...old, settings: { ...old.settings, firstRunDone: true } }));
+  }
+
+  function dismissFirstRunSuccess() { setFirstRunSuccess(false); }
 
   function acceptDisclaimer() {
     const next = {
@@ -6485,6 +6561,14 @@ export default function App() {
           <div className="chat-api-banner-copy"><b>还没有可用的聊天接口</b><span>配置一个聊天模型后，就可以给「{persona.name || '角色'}」发送消息；也可以先连接本地 Ollama。</span></div>
           <button type="button" className="save-button" onClick={openChatApiSettings}><Settings2 size={14} />配置聊天接口</button>
         </div>}
+        {firstRunChatActive && current && persona && current.id === firstRunSessionIdRef.current && <div className="first-run-coach" role="status">
+          <span className="first-run-coach-step">第 3 步 / 3 · 第一句话</span>
+          <div className="first-run-coach-copy">
+            <b>发出第一句话，就完成新手向导</b>
+            <span>{current.messages?.length ? `开场白已准备好；回复「${persona.name || '角色'}」或直接输入你想说的第一句话。` : '已为你预填一句示例，也可以改成你自己的想法后发送。'}</span>
+          </div>
+          <button type="button" className="test-button" onClick={() => finishFirstRun('chat-skip')}>跳过引导</button>
+        </div>}
 
         <div className={`chat-body${chatBackgroundSrc ? ' has-chat-background' : ''}`} ref={chatBodyRef} onScroll={handleChatScroll}>
           <PluginFragmentMount mount="/chat/body/start" />
@@ -6580,6 +6664,15 @@ export default function App() {
           {busy && !streamingMessageId && <div className="thinking"><span className="message-avatar"><Sparkles size={15} /></span><div><span className="eyebrow">正在生成</span><span className="thinking-dots"><i /><i /><i /></span></div></div>}
           <div ref={endRef} />
         </div></div>
+        {firstRunSuccess && current && persona && <section className="first-run-success" aria-label="下一步建议">
+          <div className="first-run-success-copy"><b>第一句话已经发出，开始聊天了！</b><span>还可以试试这些可选功能（也可以关掉这张卡片继续聊）：</span></div>
+          <div className="first-run-success-actions">
+            <button type="button" onClick={() => { setFirstRunSuccess(false); goView('images'); }}><ImageIcon size={14} />试试图片创作</button>
+            <button type="button" onClick={() => { setFirstRunSuccess(false); closeSettings(); openGroupList(); }}><MessageSquarePlus size={14} />试试群聊</button>
+            <button type="button" onClick={() => { setFirstRunSuccess(false); setPendingCharacterCreate(false); setPendingCharacterImport(true); openSettings('characters'); }}><UserRound size={14} />导入自己的角色</button>
+          </div>
+          <button type="button" className="icon-button first-run-success-close" title="关闭建议" aria-label="关闭建议" onClick={dismissFirstRunSuccess}><X size={14} /></button>
+        </section>}
         {current && persona && <>
         {!atBottom && <button className="chat-jump" onClick={scrollChatToBottom} title="回到底部"><ChevronDown size={17} /></button>}
         <form className="composer-wrap" onSubmit={sendMessage}>
@@ -6872,13 +6965,12 @@ export default function App() {
       onClose={() => setFeedbackOpen(false)}
       onExport={exportFeedbackZip}
     />}
-    {firstRunOpen && !settingsTarget.open && <FirstRunSetup
-      onDetected={handleFirstRunComfyDetected}
-      onCustomUrl={handleFirstRunCustomUrl}
-      onFinish={finishFirstRun}
-      onFinishLater={() => finishFirstRun('later')}
-      onOpenWorkflows={() => { finishFirstRun('workflow'); openSettings('workflows'); }}
-      onOpenImageSettings={() => { finishFirstRun('image'); openSettings('image'); }}
+    {firstRunOpen && state.settings?.disclaimerAccepted === true && !settingsTarget.open && !firstRunChatActive && <FirstRunSetup
+      personas={state.personas}
+      onSaveProvider={handleFirstRunSaveProvider}
+      onStartChat={handleFirstRunStartChat}
+      onSkip={() => finishFirstRun('later')}
+      onOpenSettings={openFirstRunFullSettings}
     />}
     {ready && state.settings?.disclaimerAccepted !== true && <DisclaimerDialog onAccept={acceptDisclaimer} />}
     {toast && <div className={`toast toast-${toast.type || 'success'}`} role={toast.type === 'error' || toast.type === 'warning' ? 'alert' : 'status'}>

@@ -22,7 +22,7 @@ html[data-theme="paper"] {
   --t-input: #fdfbf7;
   --t-ink: #1d1b18;
   --t-ink-2: #4c4842;
-  --t-muted: #6f685e;
+  --t-muted: #5f594f;
   --t-muted-strong: #57514a;
   --t-line: rgba(29, 27, 24, .12);
   --t-line-strong: rgba(29, 27, 24, .24);
@@ -32,6 +32,8 @@ html[data-theme="paper"] {
   --t-badge: #b23a26;
   --t-danger: #b23a26;
   --t-danger-soft: #f3ddd7;
+  --t-success: #256a45;
+  --t-success-soft: #e3efe6;
   --t-rail-bg: #eae5da;
   --t-rail-ink: #6f685e;
   --t-rail-active-bg: #fbf9f4;
@@ -53,7 +55,7 @@ html[data-theme="mist"] {
   --t-input: #fdfeff;
   --t-ink: #18222c;
   --t-ink-2: #465566;
-  --t-muted: #62707f;
+  --t-muted: #536170;
   --t-muted-strong: #4c5968;
   --t-line: rgba(24, 34, 44, .12);
   --t-line-strong: rgba(24, 34, 44, .24);
@@ -61,8 +63,10 @@ html[data-theme="mist"] {
   --t-accent-ink: #fbfcfd;
   --t-accent-soft: #dfe8f1;
   --t-badge: #2f5f8a;
-  --t-danger: #b0453a;
+  --t-danger: #a53e33;
   --t-danger-soft: #f1ddd9;
+  --t-success: #256e4b;
+  --t-success-soft: #e3f1eb;
   --t-rail-bg: #e3e8ee;
   --t-rail-ink: #62707f;
   --t-rail-active-bg: #fbfcfd;
@@ -84,7 +88,7 @@ html[data-theme="sand"] {
   --t-input: #fffdf8;
   --t-ink: #2c241c;
   --t-ink-2: #5b4f43;
-  --t-muted: #74695c;
+  --t-muted: #62584c;
   --t-muted-strong: #5e5448;
   --t-line: rgba(44, 36, 28, .13);
   --t-line-strong: rgba(44, 36, 28, .26);
@@ -94,6 +98,8 @@ html[data-theme="sand"] {
   --t-badge: #9c4a2a;
   --t-danger: #9c4a2a;
   --t-danger-soft: #f0ded2;
+  --t-success: #2f6a38;
+  --t-success-soft: #e6efe1;
   --t-rail-bg: #ebe2d3;
   --t-rail-ink: #74695c;
   --t-rail-active-bg: #fdfaf4;
@@ -123,16 +129,18 @@ html[data-theme="ink"] {
   --t-accent-ink: #171719;
   --t-accent-soft: #26262a;
   --t-badge: #d4664d;
-  --t-danger: #e07a63;
-  --t-danger-soft: rgba(224, 122, 99, .14);
+  --t-danger: #e8846b;
+  --t-danger-soft: rgba(232, 132, 107, .14);
+  --t-success: #86cfa1;
+  --t-success-soft: #26312b;
   --t-rail-bg: #0b0b0d;
   --t-rail-ink: #9a968d;
   --t-rail-active-bg: #171719;
   --t-rail-active-ink: #ece9e2;
   --t-shadow: 0 18px 50px rgba(0, 0, 0, .6);
-  --p-seal: #d4664d;
+  --p-seal: #e88a72;
   --p-seal-ink: #190e0b;
-  --p-seal-soft: rgba(212, 102, 77, .16);
+  --p-seal-soft: rgba(232, 138, 114, .16);
   --p-hard: rgba(0, 0, 0, .5);
   --p-sidebar: #0b0b0d;
   --p-hover: rgba(236, 233, 226, .05);
@@ -146,22 +154,24 @@ html[data-theme="classic"] {
   --t-input: #fdfefd;
   --t-ink: #1f302d;
   --t-ink-2: #465955;
-  --t-muted: #5f706b;
+  --t-muted: #4f5f5a;
   --t-muted-strong: #4a5c57;
   --t-line: rgba(31, 48, 45, .12);
   --t-line-strong: rgba(31, 48, 45, .24);
-  --t-accent: #2f7468;
+  --t-accent: #2c6f63;
   --t-accent-ink: #f7fcfb;
   --t-accent-soft: #dceae6;
   --t-badge: #2f7468;
-  --t-danger: #b04d40;
+  --t-danger: #a34034;
   --t-danger-soft: #f3e1de;
+  --t-success: #286b51;
+  --t-success-soft: #e3f1ec;
   --t-rail-bg: #e4eae7;
   --t-rail-ink: #5f706b;
   --t-rail-active-bg: #fbfdfc;
   --t-rail-active-ink: #1f302d;
   --t-shadow: 0 14px 40px rgba(31, 48, 45, .12);
-  --p-seal: #2f7468;
+  --p-seal: #2c6f63;
   --p-seal-ink: #f2fbf8;
   --p-seal-soft: #d9eae5;
   --p-hard: rgba(31, 48, 45, .12);
@@ -336,13 +346,13 @@ html[data-theme] .search-field.tavo-search {
   border-bottom: 1px solid var(--t-line);
   border-radius: 0;
   background: transparent;
-  color: var(--t-muted);
+  color: var(--t-muted-strong);
   transition: border-color .15s ease;
 }
 html[data-theme] .tavo-search:focus-within { border-bottom-color: var(--t-ink); background: transparent; box-shadow: none; }
 html[data-theme] .tavo-search input { font-size: 12px; color: var(--t-ink); }
 html[data-theme] .tavo-search svg { width: 13px; height: 13px; }
-html[data-theme] .tavo-search kbd { background: var(--t-surface-3); border-color: var(--t-line); color: var(--t-muted); font-family: var(--p-mono); }
+html[data-theme] .tavo-search kbd { background: var(--t-surface-3); border-color: var(--t-line); color: var(--t-muted-strong); font-family: var(--p-mono); }
 
 html[data-theme] .tavo-list-head { padding: 2px 2px 2px; }
 html[data-theme] .tavo-list-title {
@@ -351,7 +361,7 @@ html[data-theme] .tavo-list-title {
   border-radius: 4px;
   color: var(--t-muted-strong);
   font-family: var(--p-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   letter-spacing: .08em;
 }
@@ -397,40 +407,40 @@ html[data-theme] .tavo-session-avatar { width: 24px; height: 24px; flex-basis: 2
 html[data-theme] .tavo-sidebar .session-row .session-select { min-height: 40px; padding: 4px 5px; gap: 7px; }
 html[data-theme] .tavo-sidebar .session-row .session-actions button { width: 20px; height: 20px; }
 html[data-theme] .tavo-sidebar .session-row .session-copy b { font-family: var(--p-serif); font-size: 13px; font-weight: 600; color: var(--t-ink); }
-html[data-theme] .tavo-sidebar .session-row .session-copy small { font-size: 11px; color: var(--t-muted); }
-html[data-theme] .tavo-sidebar .session-row .session-select time { font-family: var(--p-mono); font-size: 11px; color: var(--t-muted); }
+html[data-theme] .tavo-sidebar .session-row .session-copy small { font-size: 11px; color: var(--t-muted-strong); }
+html[data-theme] .tavo-sidebar .session-row .session-select time { font-family: var(--p-mono); font-size: 11px; color: var(--t-muted-strong); }
 html[data-theme] .tavo-sidebar .session-row .session-actions { background: var(--t-surface); border: 1px solid var(--t-line); border-radius: 3px; }
 html[data-theme] .tavo-sidebar .session-row .session-actions button { border-radius: 3px; }
 html[data-theme] .tavo-sidebar .session-row .session-actions button:hover { background: var(--t-surface-3); color: var(--t-ink); }
 html[data-theme] .tavo-sidebar .batch-bar { border-radius: 4px; }
-html[data-theme] .tavo-sidebar .session-empty { color: var(--t-muted); font-size: 12px; }
+html[data-theme] .tavo-sidebar .session-empty { color: var(--t-muted-strong); font-size: 12px; }
 
 /* 侧栏群聊分组 */
 html[data-theme] .group-side-section { margin: 4px 0 0; padding: 4px 0 0; border-top: 1px solid var(--t-line); border-radius: 0; background: transparent; }
 html[data-theme] .group-side-head { padding: 2px 6px 4px; }
-html[data-theme] .group-side-title { height: 26px; padding: 0 4px; border-radius: 4px; color: var(--t-muted-strong); font-family: var(--p-mono); font-size: 11px; font-weight: 500; letter-spacing: .08em; }
+html[data-theme] .group-side-title { height: 26px; padding: 0 4px; border-radius: 4px; color: var(--t-muted-strong); font-family: var(--p-mono); font-size: 12px; font-weight: 500; letter-spacing: .08em; }
 html[data-theme] .group-side-title:hover, html[data-theme] .group-side-title.active { background: var(--p-hover); color: var(--t-ink); }
 html[data-theme] .group-side-title svg { color: var(--p-seal); }
 html[data-theme] .group-side-title em { font-family: var(--p-mono); font-size: 11px; border-radius: 3px; background: var(--t-surface-3); color: var(--t-muted-strong); }
-html[data-theme] .group-side-add { border-radius: 3px; color: var(--t-muted); }
+html[data-theme] .group-side-add { border-radius: 3px; color: var(--t-muted-strong); }
 html[data-theme] .group-side-add:hover { background: var(--t-surface); color: var(--t-ink); }
 html[data-theme] .group-side-row { border-radius: 4px; padding: 5px 6px; gap: 6px; }
 html[data-theme] .group-side-row .group-avatar { width: 22px; height: 22px; }
 html[data-theme] .group-side-row:hover { background: var(--p-hover); }
 html[data-theme] .group-side-row.active { background: var(--t-surface); box-shadow: 2px 2px 0 var(--p-hard); }
 html[data-theme] .group-side-name-line b { font-family: var(--p-serif); font-size: 12.5px; font-weight: 600; color: var(--t-ink); }
-html[data-theme] .group-side-name-line time { font-family: var(--p-mono); font-size: 11px; color: var(--t-muted); }
-html[data-theme] .group-side-preview { font-size: 11px; color: var(--t-muted); }
+html[data-theme] .group-side-name-line time { font-family: var(--p-mono); font-size: 11px; color: var(--t-muted-strong); }
+html[data-theme] .group-side-preview { font-size: 11px; color: var(--t-muted-strong); }
 html[data-theme] .group-side-unread { background: var(--p-seal); color: var(--p-seal-ink); border-radius: 999px; font-family: var(--p-mono); font-size: 11px; }
-html[data-theme] .group-side-empty { color: var(--t-muted); font-size: 12px; }
+html[data-theme] .group-side-empty { color: var(--t-muted-strong); font-size: 12px; }
 html[data-theme] .group-side-create { border-radius: 4px; border: 1px solid var(--t-line-strong); background: var(--t-surface); color: var(--t-ink-2); }
 html[data-theme] .group-side-create:hover { border-color: var(--t-ink); color: var(--t-ink); background: var(--t-surface); }
 
 /* 侧栏底部：只保留本地状态与反馈入口（三角色/图片/设置按钮已移至顶部标签栏） */
 html[data-theme] .tavo-side-bottom { padding: 6px 4px 0; margin-top: 6px; border-top: 1px solid var(--t-line); display: flex; flex-direction: column; gap: 2px; }
-html[data-theme] .tavo-side-bottom .local-status { padding: 2px 2px; font-family: var(--p-mono); font-size: 11px; color: var(--t-muted); }
+html[data-theme] .tavo-side-bottom .local-status { padding: 2px 2px; font-family: var(--p-mono); font-size: 11px; color: var(--t-muted-strong); }
 html[data-theme] .tavo-side-bottom .status-dot { background: var(--t-accent); box-shadow: 0 0 0 3px var(--t-accent-soft); }
-html[data-theme] .feedback-side-btn { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 4px; border: 0; border-radius: 4px; background: transparent; color: var(--t-muted); font-size: 12px; text-align: left; cursor: pointer; }
+html[data-theme] .feedback-side-btn { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 4px; border: 0; border-radius: 4px; background: transparent; color: var(--t-muted-strong); font-size: 12px; text-align: left; cursor: pointer; }
 html[data-theme] .feedback-side-btn:hover { color: var(--t-ink); background: var(--p-hover); }
 html[data-theme] .tavo-side-nav { display: none; }
 
@@ -530,6 +540,8 @@ html[data-theme] .composer-policy.composer-policy-link { width: 28px; padding: 0
 html[data-theme] .composer-policy:hover { border-color: var(--t-line-strong); color: var(--t-ink); }
 html[data-theme] .composer-policy select { font-size: 12px; color: inherit; }
 html[data-theme] .model-hint { font-family: var(--p-mono); font-size: 11px; color: var(--t-muted); }
+html[data-theme] .model-hint.model-picker-trigger { background: var(--t-surface-2); border-color: var(--t-line-strong); color: var(--t-ink-2); }
+html[data-theme] .model-hint.model-picker-trigger:hover { background: var(--p-seal-soft); border-color: var(--p-seal); color: var(--t-ink); }
 html[data-theme] .composer-right > span { font-family: var(--p-mono); font-size: 11px; color: var(--t-muted); }
 html[data-theme] .send-button {
   width: 28px;
@@ -544,7 +556,7 @@ html[data-theme] .send-button {
   box-shadow: 2px 2px 0 var(--p-hard);
 }
 html[data-theme] .send-button:hover:not(:disabled) { background: var(--p-seal); opacity: .88; }
-html[data-theme] .send-button.stop, html[data-theme] .send-button.stop:hover:not(:disabled) { background: var(--t-danger, #b5483f); color: #fff; }
+html[data-theme] .send-button.stop, html[data-theme] .send-button.stop:hover:not(:disabled) { background: var(--t-danger, #b5483f); color: var(--t-surface, #fff); }
 html[data-theme] .send-button.stop-labeled { width: auto; min-width: 60px; padding: 0 10px; font-size: 12px; }
 html[data-theme] .quick-prompt-bar { gap: 6px; margin-bottom: 8px; padding-bottom: 2px; }
 html[data-theme] .composer-pop { width: min(880px, 100%); margin: 0 auto 5px; }
@@ -1133,8 +1145,7 @@ html[data-theme] body .app-frame .group-chat-center { background: var(--t-bg); }
 html[data-theme] body .app-frame .group-messages-inner { max-width: 760px; }
 html[data-theme] body .app-frame .group-msg-name b,
 html[data-theme] body .app-frame .group-msg-author { font-family: var(--p-serif); }
-html[data-theme] body .app-frame .group-msg-body,
-html[data-theme] body .app-frame .group-msg-text { font-size: 15px; line-height: 1.8; }
+html[data-theme] body .app-frame .group-msg-bubble { font-size: 14px; line-height: 1.8; }
 html[data-theme] body .app-frame .group-composer-wrap { background: linear-gradient(transparent, var(--t-bg) 22px); }
 html[data-theme] body .app-frame .group-composer { border: 1px solid var(--t-line-strong); border-radius: 5px; background: var(--t-surface); box-shadow: 4px 4px 0 var(--p-hard); }
 html[data-theme] body .app-frame .group-send-btn { border-radius: 4px; background: var(--p-seal); color: var(--p-seal-ink); box-shadow: 2px 2px 0 var(--p-hard); }
@@ -1232,10 +1243,15 @@ html[data-theme] body .app-frame .toast.toast-warning { background: var(--t-ink)
 html[data-theme] body .app-frame .toast-action { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 
 /* 首次启动 / 免责声明 / 表情立绘等浮层 */
+html[data-theme] body .app-frame .disclaimer-dialog,
 html[data-theme] body .app-frame .disclaimer-card,
 html[data-theme] body .app-frame .first-run-card { border: 1px solid var(--t-line-strong); border-radius: 4px; background: var(--t-surface); box-shadow: 8px 8px 0 var(--p-hard), var(--t-shadow); }
+html[data-theme] body .app-frame .disclaimer-dialog h2,
 html[data-theme] body .app-frame .disclaimer-card h2,
 html[data-theme] body .app-frame .first-run-card h2 { font-family: var(--p-serif); }
+html[data-theme] body .app-frame .disclaimer-dialog .disclaimer-body { color: var(--t-ink-2); }
+html[data-theme] body .app-frame .disclaimer-dialog .disclaimer-check { border: 1px solid var(--t-line-strong); border-radius: 4px; background: var(--t-surface-2); color: var(--t-ink-2); }
+html[data-theme] body .app-frame .disclaimer-dialog .disclaimer-url { color: var(--p-seal); }
 
 /* 输入类通用 */
 html[data-theme] body .app-frame input[type="text"],
@@ -1303,6 +1319,50 @@ html[data-theme] body .app-frame .group-composer:focus-within { border-color: va
 html[data-theme] body .app-frame .group-composer textarea { font-size: 15px; line-height: 1.7; color: var(--t-ink); }
 html[data-theme] body .app-frame .group-composer .group-quick-prompt,
 html[data-theme] body .app-frame .group-composer button:not(.group-send-btn) { font-size: 12px; }
+
+/* ============================================================
+   T43：夜墨 / 主题可读性 —— 硬编码浅色清理与按钮对比
+   高优先级覆盖 chat.css / dialogs.css 中残留的浅色固定值，
+   全部改用主题变量（--t-* / --p-*），确保 ink 暗色下可读。
+   ============================================================ */
+html[data-theme] body .app-frame .task-row { background: var(--t-surface-2); border-color: var(--t-line); }
+html[data-theme] body .app-frame .task-status { background: var(--t-surface-3); color: var(--t-ink-2); }
+html[data-theme] body .app-frame .task-row.running .task-status { background: var(--t-accent-soft); color: var(--t-accent); }
+html[data-theme] body .app-frame .task-row.done .task-status { background: var(--t-success-soft); color: var(--t-success); }
+html[data-theme] body .app-frame .task-row.error .task-status { background: var(--t-danger-soft); color: var(--t-danger); }
+html[data-theme] body .app-frame .task-row.cancelled .task-status { background: var(--t-surface-3); color: var(--t-muted); }
+html[data-theme] body .app-frame .task-main b { color: var(--t-ink); }
+html[data-theme] body .app-frame .task-main small { color: var(--t-muted); }
+html[data-theme] body .app-frame .task-row.error .task-main small { color: var(--t-danger); }
+html[data-theme] body .app-frame .task-head h3 { color: var(--t-ink); }
+html[data-theme] body .app-frame .task-head h3 span { background: var(--t-surface-3); color: var(--t-muted-strong); }
+html[data-theme] body .app-frame .task-actions button { border-color: var(--t-line); background: var(--t-surface); color: var(--t-ink-2); }
+html[data-theme] body .app-frame .task-actions button:hover { border-color: var(--t-line-strong); background: var(--t-surface-3); color: var(--t-ink); }
+
+html[data-theme] body .app-frame .md th { background: var(--t-surface-3); color: var(--t-ink); }
+html[data-theme] body .app-frame .md table th, html[data-theme] body .app-frame .md table td { border-color: var(--t-line); }
+html[data-theme] body .app-frame .md blockquote { border-left-color: var(--p-seal); background: var(--t-surface-2); color: var(--t-ink-2); }
+html[data-theme] body .app-frame .md code { background: var(--t-surface-3); color: var(--t-ink); }
+html[data-theme] body .app-frame .md-code-head { background: var(--t-surface-3); border-bottom-color: var(--t-line); color: var(--t-muted); }
+html[data-theme] body .app-frame .md-code-head button { color: var(--t-ink-2); }
+html[data-theme] body .app-frame .md-code-head button:hover { background: var(--t-surface-2); color: var(--t-ink); }
+
+html[data-theme] body .app-frame .msg-model { background: var(--t-surface-3); color: var(--t-ink-2); }
+html[data-theme] body .app-frame .msg-streaming { color: var(--p-seal); }
+html[data-theme] body .app-frame .msg-error { background: var(--t-danger-soft); color: var(--t-danger); }
+html[data-theme] body .app-frame .msg-attachments span { border-color: var(--t-line); background: var(--t-surface-2); color: var(--t-ink-2); }
+html[data-theme] body .app-frame .chat-image-think { color: var(--t-muted); }
+
+html[data-theme] body .app-frame .toast { background: var(--t-ink); color: var(--t-surface); }
+html[data-theme] body .app-frame .toast > svg { color: inherit; }
+html[data-theme] body .app-frame .toast button { color: inherit; opacity: .72; }
+html[data-theme] body .app-frame .toast button:hover { opacity: 1; background: color-mix(in srgb, currentColor 14%, transparent); }
+
+/* 可选：群聊模式/互动面板统一纸本圆角与宋体标题（不改 JS） */
+html[data-theme] body .app-frame .gcm-panel,
+html[data-theme] body .app-frame .gqi-panel { border: 1px solid var(--t-line-strong); border-radius: 4px; background: var(--t-surface); box-shadow: 2px 2px 0 var(--p-hard); }
+html[data-theme] body .app-frame .gcm-title,
+html[data-theme] body .app-frame .gqi-panel-title { font-family: var(--p-serif); }
 
 /* ---------- 响应式 ---------- */
 @media (max-width: 1180px) {

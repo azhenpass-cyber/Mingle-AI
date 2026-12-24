@@ -56,59 +56,143 @@ test('GroupChat：使用 G01 core 的建群/消息/@ 解析与自动识别，不
   assert.ok(core.includes('isUser'));
 });
 
-test('单张角色卡建群：只选一张共享角色卡，自动识别角色，不再手动加成员', () => {
-  assert.ok(ui.includes('detectCharactersFromWorldBooks'));
-  assert.ok(ui.includes('角色卡（群共享）'));
-  assert.ok(ui.includes('自动识别'));
-  assert.ok(ui.includes('全选'));
-  assert.ok(ui.includes('已选'));
-  assert.ok(ui.includes('detectCharactersFromWorldBooks(worldBooks, settings, persona)'));
-  assert.ok(ui.includes('detectCharactersFromWorldBooks(worldBooks, settings, nextPersona)'));
-  // 群级 personaId / singleRoleCard；成员 personaId 同群、source=worldbook、autoDetected=true
-  assert.ok(ui.includes('personaId: draft.personaId'));
-  assert.ok(ui.includes('singleRoleCard: true'));
+test('T38 成员来源：默认从已有角色卡选择，世界书自动识别可选，共享设定卡不自动成为成员', () => {
+  assert.ok(ui.includes('function detectCharactersInScope'));
+  assert.ok(ui.includes('detectGroupCharactersGrouped'));
+  assert.ok(ui.includes('resolveDetectionWorldBooks'));
+  assert.ok(ui.includes('resolvePersonaWorldBookIds'));
+  assert.ok(ui.includes('createPersonaMemberInput'));
+  assert.ok(core.includes('export function detectGroupCharactersGrouped'));
+  assert.ok(core.includes('export function resolveDetectionWorldBooks'));
+  assert.ok(core.includes('export function createPersonaMemberInput'));
+  for (const label of ['成员来源', '从已有角色卡选择', '从世界书自动识别', '群设定卡/主持卡（可选）', '不会自动成为成员']) {
+    assert.ok(ui.includes(label), `缺少成员来源文案：${label}`);
+  }
+  // 默认 persona 来源；新建不默认第一张卡、不静默全选
+  assert.ok(ui.includes("memberSource: 'persona'"));
+  assert.ok(ui.includes('function changeMemberSource'));
+  assert.ok(ui.includes('GROUP_MEMBER_SOURCE_MODES'));
+  assert.ok(ui.includes("sharedPersonaId: '',"));
+  assert.ok(ui.includes('rows: [],'));
+  assert.ok(ui.includes('selectAll: false'));
+  assert.ok(ui.includes('selected: previous ? previous.selected !== false : selectAll === true'));
+  // 自动识别扫描范围：默认只扫所选角色卡关联世界书 + 显式“扫描全部已启用世界书”开关
+  assert.ok(ui.includes('scanAllWorldBooks'));
+  assert.ok(ui.includes('扫描全部已启用世界书'));
+  assert.ok(ui.includes('默认只扫描所选角色卡关联/自带的世界书'));
+  assert.ok(ui.includes('function toggleScanAllWorldBooks'));
+  // 识别结果按世界书分组显示来源
+  for (const marker of ['识别来源（按世界书分组）', 'group-detect-groups', 'group-detect-group', 'row.sources.map((item) => item.name)', '来源：']) {
+    assert.ok(ui.includes(marker), `缺少来源展示：${marker}`);
+  }
+  assert.ok(ui.includes('sources: Array.isArray(character.sources) ? character.sources : []'));
+  // 角色卡多选成员
+  assert.ok(ui.includes('group-persona-picker'));
+  assert.ok(ui.includes('group-persona-pick'));
+  assert.ok(ui.includes('togglePersonaMember'));
+  assert.ok(ui.includes('personaRowFor'));
+  assert.ok(ui.includes('resolvePersonaWorldBookIds(persona, worldBooks)'));
+  assert.ok(ui.includes('personaId: row.personaId'));
+  assert.ok(ui.includes("source: 'persona'"));
+  assert.ok(ui.includes('autoDetected: false'));
+  // 世界书自动识别成员（共享设定卡可选，personaId 可空）
+  assert.ok(ui.includes('personaId: sharedPersonaId || \'\''));
   assert.ok(ui.includes("source: 'worldbook'"));
   assert.ok(ui.includes('autoDetected: true'));
   assert.ok(ui.includes("personaName: ''"));
   assert.ok(ui.includes('worldBookIds'));
-  // 不再逐个成员选角色卡，也没有“添加成员”行
-  assert.equal(ui.includes('addRow'), false);
-  assert.equal(ui.includes('UserPlus'), false);
-  assert.equal(ui.includes('添加成员'), false);
-  assert.equal(ui.includes('群名片'), false);
-  assert.equal(ui.includes('至少选择 1 个角色卡'), false);
-  // 每个角色可单独选接口/模型，并保留启用/静音（收进更多设置）
-  for (const label of ['接口', '模型', '启用', '静音（不主动发言）', '更多设置', '保留成员']) {
+  // 保存不再强制共享角色卡/至少勾选自动识别角色
+  assert.equal(ui.includes('if (sharedMode && !sharedPersonaId)'), false);
+  assert.equal(ui.includes('至少勾选 1 位自动识别的角色作为 AI 成员'), false);
+  assert.ok(ui.includes('if (sharedPersonaId && !sharedPersona)'));
+  assert.ok(ui.includes('至少选择 1 位成员'));
+  assert.ok(ui.includes('singleRoleCard: draft.singleRoleCard === true'));
+  assert.ok(ui.includes('nextSettings.singleRoleCard = draft.singleRoleCard === true'));
+  assert.ok(ui.includes('settings: { ...(draft.settings || {}), singleRoleCard: draft.singleRoleCard === true }'));
+  // 空状态与技术文案改成普通用户能懂的提示 + 手动从角色卡添加入口
+  assert.ok(ui.includes('先选成员：可直接选已有角色卡，也可让软件从世界书识别'));
+  assert.ok(ui.includes('手动从角色卡添加'));
+  assert.ok(ui.includes('没有从已扫描的世界书里识别到带外观/资料的角色'));
+  assert.equal(ui.includes('群成员只能来自角色卡与自动识别角色'), false);
+  assert.equal(ui.includes('群成员只能来自角色卡/自动识别角色，不能添加真人'), false);
+  // 每个成员可单独选接口/模型，并保留启用/静音（收进更多设置）
+  for (const label of ['接口', '模型', '启用', '静音（不主动发言）', '更多设置', '保留成员', '接口已删除']) {
     assert.ok(ui.includes(label), `缺少界面文案：${label}`);
   }
   assert.match(ui, /provider\.type === 'chat'/);
-  assert.ok(ui.includes('群成员只能来自角色卡与自动识别角色'));
-  assert.ok(ui.includes('群成员只能来自角色卡/自动识别角色，不能添加真人'));
-  // @ 候选：单卡模式下不把共享 GM 卡名当作成员匹配名/说明，避免 @星澄学园 列出所有成员
+  // @ 候选与共享卡模式：T38 persona 群即使选了群设定卡仍显示成员各自角色卡
   assert.ok(ui.includes('sharedCardMode'));
   assert.ok(ui.includes('...(sharedCardMode ? [] : [member.personaName, persona?.name])'));
   assert.ok(ui.includes('const cardName = !sharedCardMode && persona?.name'));
-  // 单卡/自动识别成员：消息头与成员面板都不再显示共享 GM 卡名
   assert.ok(ui.includes('const showRoleCard = Boolean(persona?.name)'));
   assert.ok(ui.includes('&& !sharedCardMode'));
   assert.ok(ui.includes("&& member?.autoDetected !== true"));
   assert.ok(ui.includes('const showRoleCard = Boolean(persona)'));
   assert.ok(ui.includes("&& member.autoDetected !== true"));
   assert.ok(ui.includes('{showRoleCard ? <span className="group-msg-rolecard">'));
+  // 不再逐个成员选角色卡/添加成员行（T38 改为角色卡多选候选）
+  assert.equal(ui.includes('addRow'), false);
+  assert.equal(ui.includes('UserPlus'), false);
+  assert.equal(ui.includes('群名片'), false);
+  assert.equal(ui.includes('至少选择 1 个角色卡'), false);
 });
 
-test('旧群编辑兼容：共享角色卡可重选重新识别，保留接口/模型；旧多角色卡群保持原成员', () => {
-  assert.ok(ui.includes('保持旧版多角色卡（不重新识别）'));
+test('T38 成员接口/模型：模型列表+手输、批量应用/复制上一成员、备用接口入口与保存摘要', () => {
+  // 模型：datalist 列表 + 手输 + 刷新；不把 baseUrl/apiKey 写进组件
+  assert.ok(ui.includes('listModels'));
+  assert.ok(ui.includes('datalist'));
+  assert.ok(ui.includes('group-model-options-'));
+  assert.ok(ui.includes('刷新模型列表'));
+  assert.ok(ui.includes('正在获取模型列表…'));
+  assert.equal(/apiKey|baseUrl|Authorization/.test(ui), false);
+  // 备用接口/模型入口（收在成员更多设置）
+  for (const label of ['备用接口（可选）', '备用模型（可选）', '不使用备用接口', '备用接口已删除', '备用模型（可选）']) {
+    assert.ok(ui.includes(label), `缺少备用接口文案：${label}`);
+  }
+  assert.ok(ui.includes('fallbackProviderId'));
+  assert.ok(ui.includes('fallbackModel'));
+  assert.ok(ui.includes('changeFallbackProvider'));
+  // 批量/复制
+  for (const label of ['应用到所有成员', '复制上一成员配置']) {
+    assert.ok(ui.includes(label), `缺少批量配置文案：${label}`);
+  }
+  assert.ok(ui.includes('function applyRowToAll'));
+  assert.ok(ui.includes('function copyPreviousRow'));
+  // 保存前摘要
+  assert.ok(ui.includes('summarizeGroupDraft'));
+  assert.ok(ui.includes('saveSummary.text'));
+  assert.ok(ui.includes('group-editor-summary'));
+  assert.ok(core.includes('将创建'));
+  assert.ok(core.includes('每轮最多'));
+  assert.ok(core.includes('export function summarizeGroupDraft'));
+  // CSS
+  for (const sel of [
+    '.group-source-switch', '.group-source-option', '.group-persona-picker', '.group-persona-pick',
+    '.group-detect-scope', '.group-detect-groups', '.group-detect-group', '.group-member-edit-actions',
+    '.group-editor-summary', '.group-model-refresh-btn',
+  ]) {
+    assert.ok(css.includes(sel), `缺少样式：${sel}`);
+  }
+});
+
+test('旧群编辑兼容：共享角色卡可重选识别，保留接口/模型；旧多角色卡群保持原成员', () => {
   assert.ok(ui.includes('legacyGroup'));
+  assert.ok(ui.includes('这是旧版多角色卡群'));
   assert.ok(ui.includes('bindingFromRows'));
-  assert.ok(ui.includes('已绑定的接口/模型已保留'));
   assert.ok(ui.includes('重新识别'));
   assert.ok(ui.includes('existingOnly: true'));
-  assert.ok(ui.includes('selected: previous ? true : selectAll'));
+  assert.ok(ui.includes('existingOnly: true'));
   assert.ok(ui.includes('personaId: sharedPersonaId'));
+  // 旧共享卡/自动识别群初始仍扫描全部已启用世界书并保留既有成员
+  assert.ok(ui.includes('const scanAllWorldBooks = true;'));
+  assert.ok(ui.includes('detectedRowsFor({'));
+  assert.ok(ui.includes('selected: row.selected !== false'));
   // 旧群保存时保留原成员字段与角色卡
   assert.ok(ui.includes('const source = row.source || {}'));
-  assert.ok(ui.includes('personaName: rowPersona.name || source.personaName'));
+  assert.ok(ui.includes('personaName: rowPersona.name || row.personaName || source.personaName'));
+  // 旧成员 worldBookIds / 备用接口在 rowFromMember 保留
+  assert.ok(ui.includes('worldBookIds: Array.isArray(member?.worldBookIds) ? member.worldBookIds : []'));
+  assert.ok(ui.includes("fallbackProviderId: member?.fallbackProviderId || ''"));
 });
 
 test('GroupChat：G04 执行器通过 props 接入，支持停止与单成员重试', () => {
@@ -250,9 +334,16 @@ test('GroupChat：无 provider / 无成员 / 无 runner 均有明确提示和配
   assert.ok(ui.includes('这个群还没有 AI 成员'));
   assert.ok(ui.includes('群聊执行器尚未接入'));
   assert.ok(ui.includes("onOpenSettings?.('models', 'chat-api')"));
-  // 没有自动识别到角色时给出世界书入口，而不是手动加成员
-  assert.ok(ui.includes('没有从已启用的世界书里识别到角色'));
+  // 识别不到角色时给出“手动从角色卡添加”入口，而不是只让检查外观标签
+  assert.ok(ui.includes('没有从已扫描的世界书里识别到带外观/资料的角色'));
+  assert.ok(ui.includes('手动从角色卡添加'));
   assert.ok(ui.includes("onOpenSettings?.('worldbooks')"));
+  // 落地页/空群文案：普通用户能懂，先选成员
+  assert.ok(ui.includes('选好成员，开个群聊'));
+  assert.ok(ui.includes('先选成员：可直接选已有角色卡，也可让软件从世界书识别'));
+  assert.ok(ui.includes('先在群设置里添加 AI 成员'));
+  assert.equal(ui.includes('群成员只能来自角色卡与自动识别角色'), false);
+  assert.equal(ui.includes('请检查世界书是否启用、角色条目是否包含外观标签'), false);
 });
 
 test('App：群聊状态归一、侧边栏入口、群聊页面与 G04 接线', () => {

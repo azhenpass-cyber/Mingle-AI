@@ -70,7 +70,7 @@
   border: 0;
   border-radius: 9px;
   background: var(--t-accent, #337f74);
-  color: #fff;
+  color: var(--t-accent-ink, #fff);
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
@@ -80,7 +80,8 @@
   cursor: not-allowed;
 }
 .disclaimer-actions .save-button:not(:disabled):hover {
-  background: var(--t-accent-strong, #23695e);
+  background: var(--p-seal, var(--t-accent-strong, #23695e));
+  color: var(--p-seal-ink, var(--t-accent-ink, #fff));
 }
 @media (max-width: 560px) {
   .disclaimer-dialog {

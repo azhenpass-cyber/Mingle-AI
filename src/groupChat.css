@@ -749,6 +749,52 @@
 .group-editor-notice>span{flex:1;min-width:160px}
 .group-editor-foot{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding:12px 16px;border-top:1px solid var(--t-line,#edf0ee)}
 .group-editor-foot-actions{display:flex;align-items:center;gap:8px;margin-left:auto}
+/* T38：成员来源 / 世界书来源分组 / 角色卡多选 / 备用接口与批量应用 */
+.group-source-switch{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.group-source-option{
+  display:flex;flex-direction:column;align-items:flex-start;gap:3px;
+  padding:9px 11px;border:1px solid var(--t-line,#e1e7e4);border-radius:10px;
+  background:var(--t-surface,#fff);color:var(--t-ink-2,#4b4b4b);
+  text-align:left;font:inherit;cursor:pointer;
+}
+.group-source-option:hover{background:var(--t-surface-2,#fafafa)}
+.group-source-option.is-active{border-color:var(--t-accent,#337f74);background:var(--t-accent-soft,#ececeb);color:var(--t-ink,#141414)}
+.group-source-option b{font-size:12.5px;font-weight:600}
+.group-source-option small{font-size:11px;line-height:1.5;color:var(--t-muted-strong,#6f6f6f)}
+.group-source-option.is-active small{color:var(--t-ink-2,#4b4b4b)}
+.group-editor-empty-actions{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px;margin-top:4px}
+.group-detect-scope{display:flex;flex-direction:column;gap:6px;padding:8px 10px;border-radius:9px;background:var(--t-surface-2,#fafafa);border:1px solid var(--t-line,#edf0ee)}
+.group-detect-scope .group-editor-hint{margin:0}
+.group-scan-all{font-weight:600;color:var(--t-ink-2,#4b4b4b)}
+.group-detect-groups{display:flex;flex-direction:column;gap:5px;padding:8px 10px;border-radius:9px;background:var(--t-surface-2,#fafafa);border:1px solid var(--t-line,#edf0ee)}
+.group-detect-groups-title{font-size:11px;font-weight:600;color:var(--t-muted-strong,#6f6f6f)}
+.group-detect-group{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px;font-size:11.5px;line-height:1.5}
+.group-detect-group b{flex:0 0 auto;font-size:11.5px;font-weight:600;color:var(--t-accent,#337f74)}
+.group-detect-group span{min-width:0;color:var(--t-ink-2,#4b4b4b);overflow-wrap:anywhere}
+.group-persona-picker{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;max-height:230px;overflow:auto;padding:2px}
+.group-persona-pick{
+  display:flex;align-items:center;gap:7px;min-width:0;
+  padding:7px 8px;border:1px solid var(--t-line,#e6e6e4);border-radius:10px;
+  background:var(--t-surface,#fff);cursor:pointer;
+}
+.group-persona-pick:hover{background:var(--t-surface-2,#fafafa)}
+.group-persona-pick.is-checked{border-color:var(--t-accent,#337f74);background:var(--t-accent-soft,#ececeb)}
+.group-persona-pick input{flex:0 0 auto;width:15px;height:15px;margin:0;accent-color:var(--t-accent,#337f74);cursor:pointer}
+.group-persona-pick-copy{display:flex;flex-direction:column;min-width:0;gap:1px}
+.group-persona-pick-copy b{font-size:12px;font-weight:600;color:var(--t-ink,#141414);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.group-persona-pick-copy small{font-size:11px;line-height:1.4;color:var(--t-muted-strong,#6f6f6f);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.group-model-refresh-btn{margin-left:auto}
+.group-model-refresh-btn:disabled{opacity:.55;cursor:not-allowed}
+.group-member-edit-fallback{margin-top:8px;padding-top:8px;border-top:1px dashed var(--t-line,#e6e6e4)}
+.group-member-edit-actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-top:8px}
+.group-member-edit-actions .group-link-btn{display:inline-flex;align-items:center;gap:4px;font-size:12px}
+.group-member-edit-actions .group-link-btn:disabled{opacity:.5;cursor:not-allowed}
+.group-editor-foot-main{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:10px;flex:1;min-width:0}
+.group-editor-summary{
+  flex:1 1 260px;min-width:0;
+  font-size:11.5px;line-height:1.5;color:var(--t-muted-strong,#6f6f6f);
+  overflow-wrap:anywhere;
+}
 
 /* ---------- 响应式 ---------- */
 @media (max-width:1180px){
@@ -799,6 +845,11 @@
   .group-editor-tab{height:34px;padding:0 10px}
   .group-rolecard-field select{max-width:none}
   .group-member-edit-grid{grid-template-columns:1fr}
+  .group-source-switch{grid-template-columns:1fr}
+  .group-persona-picker{grid-template-columns:1fr;max-height:200px}
+  .group-editor-foot-main{align-items:stretch}
+  .group-editor-foot-actions{justify-content:flex-end}
+  .group-model-refresh-btn{margin-left:0}
   .group-composer-actions .group-send-btn{padding:0 10px}
 }
 @media (max-width:560px){

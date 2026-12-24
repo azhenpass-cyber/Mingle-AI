@@ -1730,16 +1730,16 @@
 }
 
 .gmd-publish-btn {
-  padding: 0 5px;
+  padding: 0 6px;
   border: 1px solid transparent;
   border-radius: 3px;
   background: transparent;
   color: var(--t-muted-strong, #57514a);
   font: inherit;
-  font-size: 11px;
-  line-height: 17px;
+  font-size: 12px;
+  line-height: 18px;
   cursor: pointer;
-  opacity: .78;
+  opacity: .9;
 }
 
 .gmd-publish-btn:hover:not(:disabled) {
@@ -1761,7 +1761,7 @@
   border-radius: 4px;
   background: var(--t-surface, #fbf9f4);
   color: var(--t-ink, #1d1b18);
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.65;
   overflow-wrap: anywhere;
   box-shadow: 2px 2px 0 var(--gmd-hard);

@@ -15,9 +15,11 @@ import {
   createGroup,
   createGroupMember,
   createGroupMessage,
+  createPersonaMemberInput,
   deleteGroup,
   deleteMessage,
   detectGroupCharacters,
+  detectGroupCharactersGrouped,
   estimateGroupUsage,
   isPassText,
   markMessageDone,
@@ -34,10 +36,14 @@ import {
   parseMentions,
   removeMember,
   reorderMembers,
+  resolveDetectionWorldBooks,
+  resolvePersonaWorldBookIds,
+  resolvePersonaWorldBooks,
   setAnnouncement,
   setMemberEnabled,
   setMemberMuted,
   setPinned,
+  summarizeGroupDraft,
   trimGroupMessages,
   updateGroup,
   updateMember,
@@ -1381,6 +1387,197 @@ test('groupCore: 自动识别成员的 @ 与名单兼容，不把共享角色卡
     members: [{ id: 'gm-1', name: '秦书瑶', personaName: '书瑶', personaId: 'p-qin' }],
   });
   assert.match(buildGroupRoster(legacy), /角色卡：书瑶/);
+});
+
+// ---------------------------------------------------------------------------
+// T38：群聊成员来源（已有角色卡默认 / 世界书可选）与建群默认值
+// ---------------------------------------------------------------------------
+
+test('T38: resolvePersonaWorldBooks / resolveDetectionWorldBooks 只扫关联世界书并支持显式扫描全部', () => {
+  const book = freeze(detectBook());
+  const otherBook = freeze({
+    id: 'wb-other', name: '其他世界书', enabled: true,
+    entries: [{ id: 'o1', name: 'NPC｜路人甲｜核心卡', keywords: ['路人甲'], appearanceTags: '1boy, cap' }],
+  });
+  const disabledBook = freeze({
+    id: 'wb-off', name: '苏惜妍 · 停用世界书', enabled: false,
+    entries: [{ id: 'off1', name: 'NPC｜苏惜妍｜停用', keywords: ['苏惜妍'], appearanceTags: '1woman' }],
+  });
+  const su = freeze({ id: 'p-su', name: '苏惜妍' });
+  const stranger = freeze({ id: 'p-stranger', name: '完全无关角色' });
+  const explicit = freeze({ id: 'p-explicit', name: '无关联名', worldBookIds: ['wb-other'] });
+  const snapshot = JSON.stringify({ book, otherBook, disabledBook, su, stranger, explicit });
+
+  // 自带/关联：世界书条目里有带外观的同名角色 => 关联所选角色卡。
+  assert.deepEqual(resolvePersonaWorldBooks(su, [book, otherBook, disabledBook]).map((item) => item.id), ['wb-xingcheng']);
+  assert.deepEqual(resolvePersonaWorldBookIds(su, [book, otherBook, disabledBook]), ['wb-xingcheng']);
+  // 无关角色卡不关联任何世界书（不会静默扫描全部）。
+  assert.deepEqual(resolvePersonaWorldBooks(stranger, [book, otherBook]), []);
+  assert.deepEqual(resolvePersonaWorldBookIds(stranger, [book, otherBook]), []);
+  // 角色卡显式 worldBookIds 关联（按 id，即使名字无关）；停用世界书永不返回。
+  assert.deepEqual(resolvePersonaWorldBookIds(explicit, [book, otherBook, disabledBook]), ['wb-other']);
+  // 世界书名称/描述含角色名也关联。
+  const namedBook = { id: 'wb-named', name: '苏惜妍 · 世界书', enabled: true, entries: [] };
+  assert.deepEqual(resolvePersonaWorldBookIds(su, [namedBook]), ['wb-named']);
+  const describedBook = { id: 'wb-desc', name: '导入卡', description: '导入自角色卡「苏惜妍」的内置世界书', enabled: true, entries: [] };
+  assert.deepEqual(resolvePersonaWorldBookIds(su, [describedBook]), ['wb-desc']);
+  // 普通世界书（无外观标签）只要条目名/关键词与角色卡同名也视为关联。
+  const plainLinked = { id: 'wb-plain-link', name: '校园设定', enabled: true, entries: [{ id: 'pl', name: '苏惜妍', keywords: ['苏惜妍'], content: '普通条目' }] };
+  assert.deepEqual(resolvePersonaWorldBookIds(su, [plainLinked]), ['wb-plain-link']);
+
+  // 扫描范围：默认只返回所选角色卡关联的书；scanAll=true 返回全部已启用书。
+  const linked = resolveDetectionWorldBooks({ worldBooks: [book, otherBook, disabledBook], personas: [su], scanAll: false });
+  assert.equal(linked.scanAll, false);
+  assert.equal(linked.totalEnabled, 2);
+  assert.deepEqual(linked.books.map((item) => item.id), ['wb-xingcheng']);
+  const all = resolveDetectionWorldBooks({ worldBooks: [book, otherBook, disabledBook], personas: [su], scanAll: true });
+  assert.equal(all.scanAll, true);
+  assert.equal(all.totalEnabled, 2);
+  assert.deepEqual(all.books.map((item) => item.id), ['wb-xingcheng', 'wb-other']);
+  // 多张角色卡命中的同一世界书去重；没有选中角色卡时返回空数组。
+  const sharedBook = {
+    id: 'wb-shared', name: '共享舞台', enabled: true,
+    entries: [
+      { id: 's1', name: '苏惜妍', keywords: ['苏惜妍'], appearanceTags: '1woman' },
+      { id: 's2', name: '林兰馨', keywords: ['林兰馨'], appearanceTags: '1girl' },
+    ],
+  };
+  const lin = { id: 'p-lin', name: '林兰馨' };
+  const deduped = resolveDetectionWorldBooks({ worldBooks: [sharedBook], personas: [su, lin], scanAll: false });
+  assert.deepEqual(deduped.books.map((item) => item.id), ['wb-shared']);
+  assert.deepEqual(resolveDetectionWorldBooks({ worldBooks: [book], personas: [], scanAll: false }).books, []);
+  assert.equal(JSON.stringify({ book, otherBook, disabledBook, su, stranger, explicit }), snapshot, '不得修改入参');
+});
+
+test('T38: detectGroupCharacters 附带来源世界书，并按世界书分组', () => {
+  const bookA = freeze({
+    id: 'wb-a', name: '世界书 A', enabled: true,
+    entries: [
+      { id: 'a1', name: 'NPC｜苏惜妍｜核心卡', keywords: ['苏惜妍', '苏老师'], appearanceTags: '1woman, glasses' },
+      { id: 'a2', name: 'NPC｜林兰馨｜核心卡', keywords: ['林兰馨', '会长'], appearanceTags: '1girl, ponytail' },
+    ],
+  });
+  const bookB = freeze({
+    id: 'wb-b', name: '世界书 B', enabled: true,
+    entries: [
+      { id: 'b1', name: 'NPC｜林兰馨｜外观', keywords: ['兰馨'], appearanceTags: '1girl, tall' },
+      { id: 'b2', name: 'NPC｜秦书瑶｜核心卡', keywords: ['秦书瑶'], appearanceTags: '1girl, cardigan' },
+    ],
+  });
+  const settings = { userName: '阿振' };
+  const detected = detectGroupCharacters({ persona: null, worldBooks: [bookA, bookB], settings });
+  assert.deepEqual(detected.map((item) => item.name), ['苏惜妍', '林兰馨', '秦书瑶']);
+  const linItem = detected.find((item) => item.name === '林兰馨');
+  assert.deepEqual(linItem.worldBookIds, ['wb-a', 'wb-b']);
+  assert.deepEqual(linItem.sources.map((item) => item.name), ['世界书 A', '世界书 B']);
+  assert.deepEqual(linItem.aliases.filter((item) => item === '会长' || item === '兰馨'), ['会长', '兰馨']);
+  const suItem = detected.find((item) => item.name === '苏惜妍');
+  assert.deepEqual(suItem.worldBookIds, ['wb-a']);
+  assert.deepEqual(suItem.sources, [{ id: 'wb-a', name: '世界书 A' }]);
+
+  const grouped = detectGroupCharactersGrouped({ persona: null, worldBooks: [bookA, bookB], settings });
+  assert.deepEqual(grouped.groups.map((group) => ({ id: group.id, name: group.name, characters: group.characters })), [
+    { id: 'wb-a', name: '世界书 A', characters: ['苏惜妍', '林兰馨'] },
+    { id: 'wb-b', name: '世界书 B', characters: ['林兰馨', '秦书瑶'] },
+  ]);
+  // 旧 detectBook 同样带来源，原有过滤/顺序不变。
+  const oldDetected = detectGroupCharacters({ persona: null, worldBooks: [detectBook()], settings: detectSettings() });
+  assert.deepEqual(oldDetected.map((item) => item.name), ['苏惜妍', '林兰馨', '秦书瑶', '秋月爱莉', '星澄学园']);
+  assert.ok(oldDetected.every((item) => item.sources.length === 1 && item.sources[0].id === 'wb-xingcheng'));
+});
+
+test('T38: createPersonaMemberInput 让只有一张普通角色卡也能建群，不要求外观标签/世界书/共享卡', () => {
+  const plainPersona = freeze({ id: 'p-plain', name: '小满', description: '普通角色卡', avatar: 'data:image/png;base64,AA==', color: '#337f74' });
+  const input = createPersonaMemberInput(plainPersona, {
+    providerId: 'prov-a', model: 'm-a', fallbackProviderId: 'prov-b', fallbackModel: 'm-b',
+  });
+  assert.equal(input.source, 'persona');
+  assert.equal(input.autoDetected, false);
+  assert.equal(input.personaId, 'p-plain');
+  assert.equal(input.personaName, '小满');
+  assert.equal(input.name, '小满');
+  assert.equal(input.providerId, 'prov-a');
+  assert.equal(input.model, 'm-a');
+  assert.equal(input.fallbackProviderId, 'prov-b');
+  assert.equal(input.fallbackModel, 'm-b');
+  assert.deepEqual(input.worldBookIds, []);
+  assert.equal(createPersonaMemberInput(null), null);
+  assert.equal(createPersonaMemberInput({ name: '无 id' }), null);
+
+  const group = createGroup({
+    id: 'g-persona-only', name: '只有小满的群',
+    members: [createPersonaMemberInput(plainPersona, { providerId: 'prov-a', model: 'm-a' })],
+  });
+  assert.equal(group.members.length, 1);
+  assert.equal(group.members[0].name, '小满');
+  assert.equal(group.members[0].personaId, 'p-plain');
+  assert.equal(group.members[0].source, 'persona');
+  assert.equal(group.members[0].autoDetected, false);
+  assert.equal(group.members[0].providerId, 'prov-a');
+  // source=persona 的成员各自独立：不推断成群共享角色卡，默认不是单张共享卡模式。
+  assert.equal(group.personaId, '');
+  assert.equal(group.settings.singleRoleCard, false);
+
+  // 从已有角色卡多选：各自绑定不同角色卡、可配不同接口/模型。
+  const multi = createGroup({
+    id: 'g-persona-multi', name: '角色卡群',
+    members: [
+      createPersonaMemberInput(plainPersona, { providerId: 'prov-a', model: 'm-a' }),
+      createPersonaMemberInput({ id: 'p-two', name: '阿青' }, { providerId: 'prov-b', model: 'm-b', worldBookIds: ['wb-1'] }),
+    ],
+  });
+  assert.deepEqual(multi.members.map((member) => member.name), ['小满', '阿青']);
+  assert.deepEqual(multi.members.map((member) => member.personaId), ['p-plain', 'p-two']);
+  assert.equal(multi.settings.singleRoleCard, false);
+  assert.equal(multi.personaId, '');
+  assert.deepEqual(multi.members[1].worldBookIds, ['wb-1']);
+  // 不修改入参，结果不含密钥。
+  assert.ok(!/sk-|apiKey|secret/i.test(JSON.stringify(multi)));
+  assert.equal(plainPersona.name, '小满');
+});
+
+test('T38: summarizeGroupDraft 生成保存前摘要（成员数 / 每轮最多 AI 发言 / 接口模型）', () => {
+  const providers = [
+    { id: 'prov-a', name: '接口甲', type: 'chat', model: 'm-a', apiKey: 'sk-secret' },
+    { id: 'prov-b', name: '接口乙', type: 'chat', model: 'm-b' },
+    { id: 'prov-c', name: '接口丙', type: 'chat', model: 'm-c' },
+  ];
+  const members = [
+    { name: 'A', providerId: 'prov-a', model: 'm-a', selected: true },
+    { name: 'B', providerId: 'prov-b', model: '', selected: true },
+    { name: 'C', providerId: 'prov-c', model: 'm-c', selected: true, enabled: false },
+    { name: 'D', providerId: 'prov-a', model: 'm-a', selected: false },
+  ];
+  const snapshot = JSON.stringify({ members, providers });
+  const summary = summarizeGroupDraft(members, { settings: { maxConsecutiveBotTurns: 4, maxTurnsPerBurst: 6 }, providers, mode: 'create' });
+  assert.equal(summary.memberCount, 3);
+  assert.equal(summary.maxAiTurns, 4);
+  assert.deepEqual(summary.endpoints, ['接口甲 · m-a', '接口乙 · m-b']);
+  assert.equal(summary.text, '将创建 3 位成员，每轮最多 4 条 AI 发言，使用 接口甲 · m-a / 接口乙 · m-b');
+  // 编辑模式措辞 + 上限取两个字段较小值。
+  const edit = summarizeGroupDraft(members.slice(0, 2), { settings: { maxConsecutiveBotTurns: 3, maxTurnsPerBurst: 5 }, providers, mode: 'edit' });
+  assert.equal(edit.maxAiTurns, 3);
+  assert.equal(edit.text, '保存后保留 2 位成员，每轮最多 3 条 AI 发言，使用 接口甲 · m-a / 接口乙 · m-b');
+  // 同接口+模型去重；超过 3 种时提示总数。
+  const many = [
+    { providerId: 'prov-a', model: 'm-a' },
+    { providerId: 'prov-b', model: 'm-b' },
+    { providerId: 'prov-c', model: 'm-c' },
+    { providerId: 'prov-a', model: 'm-a2' },
+  ];
+  const manySummary = summarizeGroupDraft(many, { settings: {}, providers });
+  assert.deepEqual(manySummary.endpoints, ['接口甲 · m-a', '接口乙 · m-b', '接口丙 · m-c', '接口甲 · m-a2']);
+  assert.equal(manySummary.maxAiTurns, 4);
+  assert.equal(manySummary.text, '将创建 4 位成员，每轮最多 4 条 AI 发言，使用 接口甲 · m-a / 接口乙 · m-b / 接口丙 · m-c 等 4 种接口模型');
+  // 未绑定接口 / 空成员 / 全部停用 / 不修改入参 / 不泄露密钥。
+  const unbound = summarizeGroupDraft([{ providerId: '', model: 'custom-m' }], { settings: {}, providers });
+  assert.equal(unbound.text, '将创建 1 位成员，每轮最多 4 条 AI 发言，使用 未绑定接口 · custom-m');
+  const empty = summarizeGroupDraft([], { settings: {}, providers });
+  assert.equal(empty.text, '将创建 0 位成员，每轮最多 4 条 AI 发言，尚未绑定接口模型');
+  const disabledOnly = summarizeGroupDraft([{ providerId: 'prov-a', enabled: false }], { settings: {}, providers });
+  assert.equal(disabledOnly.text, '将创建 1 位成员，每轮最多 4 条 AI 发言，所有成员均已停用');
+  assert.equal(JSON.stringify({ members, providers }), snapshot);
+  assert.ok(!/sk-|apiKey|secret/i.test(JSON.stringify([summary, edit, manySummary, unbound, empty, disabledOnly])));
 });
 
 console.log(`\n${passed} group-core tests passed.`);

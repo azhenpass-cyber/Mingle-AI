@@ -15,7 +15,7 @@ import {
   stripGroupMemberPrefix,
 } from '../src/groupPrompt.js';
 import { buildRoleGuardMessage } from '../src/roleGuard.js';
-import { addMember, createGroup, detectGroupCharacters } from '../src/groupChatCore.js';
+import { addMember, createGroup, createPersonaMemberInput, detectGroupCharacters } from '../src/groupChatCore.js';
 import {
   GROUP_CHAT_PRESET,
   GROUP_CHAT_PRESET_ID,
@@ -1771,4 +1771,48 @@ test('共享上下文把 meta.imageRequests 计入 [图片×N]，且不与 image
   assert.equal(prompt.transcript.includes('[图片×2]'), false);
   assert.equal((prompt.transcript.match(/\[图片×1\]/g) || []).length, 2);
 });
+test('T38：从已有角色卡选择的成员各自使用自己的角色卡与接口，不误判共享 GM 卡', () => {
+  const state = {
+    personas: [
+      { id: 'p-a', name: '小满', description: 'A 简介', systemPrompt: 'CARD_A_MARKER：小满热情开朗。', postHistoryInstructions: '' },
+      { id: 'p-b', name: '阿青', description: 'B 简介', systemPrompt: 'CARD_B_MARKER：阿青安静细心。', postHistoryInstructions: '' },
+    ],
+    providers: [
+      { id: 'prov-a', type: 'chat', name: '接口甲', model: 'm-a' },
+      { id: 'prov-b', type: 'chat', name: '接口乙', model: 'm-b' },
+    ],
+    worldBooks: [],
+    appearanceArchives: {},
+    settings: { userName: '阿振' },
+  };
+  const group = createGroup({
+    id: 'group-persona-t38',
+    name: '角色卡双人聊',
+    members: [
+      createPersonaMemberInput(state.personas[0], { providerId: 'prov-a', model: 'm-a' }),
+      createPersonaMemberInput(state.personas[1], { providerId: 'prov-b', model: 'm-b' }),
+    ],
+  });
+  assert.equal(group.settings.singleRoleCard, false);
+  assert.equal(group.personaId, '');
+  const promptA = buildGroupMemberPrompt({ group, member: group.members[0], state });
+  assert.equal(promptA.sharedPersona, false);
+  assert.equal(promptA.sharedPersonaId, '');
+  assert.equal(promptA.member.name, '小满');
+  assert.equal(promptA.member.personaName, '小满');
+  assert.match(promptA.system, /CARD_A_MARKER/);
+  assert.equal(promptA.system.includes('CARD_B_MARKER'), false);
+  assert.equal(promptA.system.includes('共享角色卡「'), false);
+  assert.match(promptA.system, /你现在唯一的群成员身份是「小满」/);
+  const promptB = buildGroupMemberPrompt({ group, member: group.members[1], state });
+  assert.equal(promptB.sharedPersona, false);
+  assert.match(promptB.system, /CARD_B_MARKER/);
+  assert.equal(promptB.system.includes('CARD_A_MARKER'), false);
+  // 成员绑定保留：各自接口/模型独立，parseMentions 可 @ 各自名字。
+  assert.equal(group.members[0].providerId, 'prov-a');
+  assert.equal(group.members[0].model, 'm-a');
+  assert.equal(group.members[1].providerId, 'prov-b');
+  assert.equal(group.members[1].model, 'm-b');
+});
+
 console.log(`\n${passed} 项群成员提示词测试全部通过。`);

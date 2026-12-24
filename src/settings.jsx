@@ -1832,6 +1832,7 @@ function GeneralSection({ state, onToast, onOpenFeedback, onSaveProvider, onOpen
     <div className="st-stat-grid">{stats.map(([label, value]) => <div className="st-stat" key={label}><b>{value}</b><span>{label}</span></div>)}</div>
     <div className="st-form" data-settings-anchor="data-backup">
       <div className="st-field">数据目录
+        <small className="field-hint">只聊天不需要修改这里：默认数据目录会保存聊天、角色、设置与备份；需要换机迁移或清理时再查看下方路径与迁移/备份按钮。</small>
         <div className="st-path"><span>{dir || '读取中…'}</span></div>
         <div className="st-data-meta">
           <span className={`st-data-mode ${dirInfo?.mode || ''}`}>{dirInfoLoading ? '读取中…' : modeLabel}</span>
@@ -1855,8 +1856,8 @@ function GeneralSection({ state, onToast, onOpenFeedback, onSaveProvider, onOpen
       </div>
     </div>
     <div className="st-form" data-settings-anchor="comfy-detect">
-      <div className="st-field">本机 ComfyUI 检测
-        <small className="field-hint">只探测本机 127.0.0.1 的 8188 / 8189 / 8190 端口的 /system_stats；不扫描磁盘、不自动启动 ComfyUI、不预检节点/模型。检测失败不影响聊天和其他功能。</small>
+      <div className="st-field">本机 ComfyUI 检测（可选）
+        <small className="field-hint">只聊天不需要 ComfyUI；只有想用 ComfyUI 生图时才需要检测或配置。检测只探测本机 127.0.0.1 的 8188 / 8189 / 8190 端口的 /system_stats；不扫描磁盘、不自动启动 ComfyUI、不预检节点/模型。检测失败不影响聊天和其他功能。工作流在「工作流中心」导入。</small>
         {comfyProviders.length
           ? <div className="st-comfy-list">{comfyProviders.map((item) => <div className="st-comfy-row" key={item.id}><b>{item.name || 'ComfyUI'}</b><span>{item.baseUrl || '未填写地址'}</span></div>)}</div>
           : <div className="st-comfy-empty">还没有 ComfyUI 接口；检测成功后会自动创建「ComfyUI 本地」。</div>}

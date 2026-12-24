@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Bot, Check, ChevronDown, Download, ImagePlus, Pencil, Plus, Search, Smile, Trash2, Upload, X } from 'lucide-react';
 import { CHARACTER_CATEGORIES, CHARACTER_COLORS, MAX_EMOTIONS, createPersona, normalizePersona, pickDefaultEmotion, resolveMacros } from './characters.js';
+import { buildDefaultPersonaGreeting, buildDefaultPersonaPrompt } from './firstRun.js';
 import { EMOTION_IMAGE_MAX_BYTES, dataUrlBytes, isCharacterCardPayload, parseCharxCharacterCard, parsePngCharacterCard, prepareCardPersona, shrinkEmotionImage } from './cardimport.js';
 import { confirmDialog } from './confirm.js';
 
@@ -402,6 +403,8 @@ export function CharacterCenter({ personas, providers, currentPersonaId, userNam
 function CharacterEditor({ persona, providers, onExport, onClose, onSave }) {
   const [draft, setDraft] = useState(() => (persona ? normalizePersona(persona) : { ...createPersona({}), name: '' }));
   const [tagsText, setTagsText] = useState(() => (persona?.personality || []).join('，'));
+  // T37：新建角色默认只展开基础项（名称 / 简介 / 说话风格），高级项折叠；编辑已有角色时保持展开方便修改。
+  const [advancedOpen, setAdvancedOpen] = useState(Boolean(persona));
   const [error, setError] = useState('');
   const [emotionBusy, setEmotionBusy] = useState(false);
   const fileRef = useRef(null);
@@ -564,12 +567,20 @@ function CharacterEditor({ persona, providers, onExport, onClose, onSave }) {
   function namedDraft(extra = {}) {
     const name = String(draft.name || '').trim();
     if (!name) { setError('请填写角色名称。'); return null; }
+    const description = String(draft.description || '').trim();
     const personality = tagsText.split(/[,，、\n]/).map((item) => item.trim()).filter(Boolean);
+    const greetings = (draft.greetings || []).map((item) => String(item || '').trim()).filter(Boolean);
+    // 新建角色只填名称也能保存：没有角色指令 / 开场白时自动补一份可用的基础版本；编辑已有角色则尊重用户清空。
+    const systemPrompt = String(draft.systemPrompt || '').trim()
+      || (persona ? '' : buildDefaultPersonaPrompt({ name, description, speakingStyle: personality.join('、'), personality }));
+    const finalGreetings = greetings.length ? greetings : (persona ? [] : [buildDefaultPersonaGreeting({ name, description })]);
     return normalizePersona({
       ...draft,
       name,
+      description,
       personality,
-      greetings: (draft.greetings || []).map((item) => String(item || '').trim()).filter(Boolean),
+      systemPrompt,
+      greetings: finalGreetings,
       exampleMessages: (draft.exampleMessages || []).filter((item) => item.content && item.content.trim()).map((item) => ({ role: item.role, content: item.content.trim() })),
       ...extra,
     });
@@ -598,16 +609,47 @@ function CharacterEditor({ persona, providers, onExport, onClose, onSave }) {
     <section className="persona-dialog character-dialog" role="dialog" aria-modal="true" aria-label="编辑角色">
       <header className="dialog-head">
         <div className="dialog-icon"><Bot size={18} /></div>
-        <div><h2>{persona ? '编辑角色' : '新建角色'}</h2><p>头像、表情立绘、性格、开场白、示例对话与专属设置都会写进角色卡。</p></div>
+        <div><h2>{persona ? '编辑角色' : '新建角色'}</h2><p>只填名称也能保存；角色指令、开场白、头像、表情与示例对话可在高级设置里补充。</p></div>
         <button type="button" className="icon-button" onClick={requestClose} title="关闭"><X size={18} /></button>
       </header>
       <div className="character-form">
-        <div className="form-grid">
+        <div className="form-grid cc-basic-fields">
           <label>角色名称<input value={draft.name} onChange={(event) => set('name', event.target.value)} placeholder="例如：灵感搭档" /></label>
           <label>角色分类<input list="cc-category-options" value={draft.category} onChange={(event) => set('category', event.target.value)} placeholder="例如：创意" />
             <datalist id="cc-category-options">{CHARACTER_CATEGORIES.map((item) => <option key={item} value={item} />)}</datalist>
           </label>
-          <label className="full-field">一句话简介<input value={draft.description} onChange={(event) => set('description', event.target.value)} placeholder="这个角色擅长什么" /></label>
+          <label className="full-field">一句话简介<input value={draft.description} onChange={(event) => set('description', event.target.value)} placeholder="这个角色是谁、和你是什么关系" /></label>
+          <label className="full-field">说话风格（性格标签）<input value={tagsText} onChange={(event) => { setTagsText(event.target.value); setError(''); }} placeholder="用逗号分隔，例如：温柔，理性，说话简短" /></label>
+        </div>
+        {!persona && <p className="cc-basic-hint">只填角色名称也可以保存：没有填写开场白或角色指令时，会自动生成基础开场白和角色指令，之后可以随时回来修改。</p>}
+        <button type="button" className="advanced-toggle cc-advanced-toggle" aria-expanded={advancedOpen} onClick={() => setAdvancedOpen((open) => !open)}>
+          <ChevronDown size={14} style={{ transform: advancedOpen ? 'none' : 'rotate(180deg)' }} />高级设置（角色指令 / 开场白 / 示例对话 / 头像与表情 / 标识颜色 / 生图风格）
+        </button>
+
+        {advancedOpen && <div className="form-grid cc-advanced-fields">
+          <label className="full-field">角色指令（系统提示词；留空自动生成基础指令）<textarea rows={6} value={draft.systemPrompt} onChange={(event) => set('systemPrompt', event.target.value)} placeholder="描述角色身份、性格、知识范围和回复方式..." /></label>
+
+          <div className="full-field cc-repeater">
+            <div className="cc-repeater-head"><span className="cc-field-label">开场白</span><button type="button" className="text-action" onClick={addGreeting}><Plus size={13} />添加开场白</button></div>
+            {(draft.greetings || []).map((item, index) => <div className="cc-repeater-row" key={index}>
+              <textarea rows={2} value={item} onChange={(event) => setGreeting(index, event.target.value)} placeholder="新对话开始时角色说的第一句话" />
+              <button type="button" className="icon-button small danger" title="删除这条开场白" onClick={() => removeGreeting(index)}><Trash2 size={14} /></button>
+            </div>)}
+            {!(draft.greetings || []).length && <p className="cc-empty-text">{persona ? '还没有开场白，新对话将直接从空白开始。' : '还没有开场白；保存时会自动生成一句基础开场白（只填名称也不会是空壳角色）。'}</p>}
+          </div>
+
+          <div className="full-field cc-repeater">
+            <div className="cc-repeater-head"><span className="cc-field-label">示例对话</span><button type="button" className="text-action" onClick={addExample}><Plus size={13} />添加示例</button></div>
+            {(draft.exampleMessages || []).map((item, index) => <div className="cc-repeater-row example" key={index}>
+              <select value={item.role} onChange={(event) => setExample(index, { role: event.target.value })}>
+                <option value="user">用户</option>
+                <option value="assistant">角色</option>
+              </select>
+              <textarea rows={2} value={item.content} onChange={(event) => setExample(index, { content: event.target.value })} placeholder="这段示例对话的内容" />
+              <button type="button" className="icon-button small danger" title="删除这条示例" onClick={() => removeExample(index)}><Trash2 size={14} /></button>
+            </div>)}
+            {!(draft.exampleMessages || []).length && <p className="cc-empty-text">示例对话会作为参考发给模型，帮助角色稳定语气。</p>}
+          </div>
 
           <div className="full-field cc-avatar-field">
             <span className="cc-field-label">角色头像</span>
@@ -659,31 +701,6 @@ function CharacterEditor({ persona, providers, onExport, onClose, onSave }) {
             </div>
           </div>
 
-          <label className="full-field">性格标签<input value={tagsText} onChange={(event) => { setTagsText(event.target.value); setError(''); }} placeholder="用逗号分隔，例如：温柔，理性，毒舌" /></label>
-          <label className="full-field">角色指令（系统提示词）<textarea rows={6} value={draft.systemPrompt} onChange={(event) => set('systemPrompt', event.target.value)} placeholder="描述角色身份、性格、知识范围和回复方式..." /></label>
-
-          <div className="full-field cc-repeater">
-            <div className="cc-repeater-head"><span className="cc-field-label">开场白</span><button type="button" className="text-action" onClick={addGreeting}><Plus size={13} />添加开场白</button></div>
-            {(draft.greetings || []).map((item, index) => <div className="cc-repeater-row" key={index}>
-              <textarea rows={2} value={item} onChange={(event) => setGreeting(index, event.target.value)} placeholder="新对话开始时角色说的第一句话" />
-              <button type="button" className="icon-button small danger" title="删除这条开场白" onClick={() => removeGreeting(index)}><Trash2 size={14} /></button>
-            </div>)}
-            {!(draft.greetings || []).length && <p className="cc-empty-text">还没有开场白，新对话将直接从空白开始。</p>}
-          </div>
-
-          <div className="full-field cc-repeater">
-            <div className="cc-repeater-head"><span className="cc-field-label">示例对话</span><button type="button" className="text-action" onClick={addExample}><Plus size={13} />添加示例</button></div>
-            {(draft.exampleMessages || []).map((item, index) => <div className="cc-repeater-row example" key={index}>
-              <select value={item.role} onChange={(event) => setExample(index, { role: event.target.value })}>
-                <option value="user">用户</option>
-                <option value="assistant">角色</option>
-              </select>
-              <textarea rows={2} value={item.content} onChange={(event) => setExample(index, { content: event.target.value })} placeholder="这段示例对话的内容" />
-              <button type="button" className="icon-button small danger" title="删除这条示例" onClick={() => removeExample(index)}><Trash2 size={14} /></button>
-            </div>)}
-            {!(draft.exampleMessages || []).length && <p className="cc-empty-text">示例对话会作为参考发给模型，帮助角色稳定语气。</p>}
-          </div>
-
           <label>生图服务
             <select value={draft.imageStyle?.providerId || ''} onChange={(event) => set('imageStyle', { ...(draft.imageStyle || {}), providerId: event.target.value })}>
               <option value="">未设置</option>
@@ -691,7 +708,7 @@ function CharacterEditor({ persona, providers, onExport, onClose, onSave }) {
             </select>
           </label>
           <label>生图风格预设<input value={draft.imageStyle?.preset || ''} onChange={(event) => set('imageStyle', { ...(draft.imageStyle || {}), preset: event.target.value })} placeholder="例如：写实人像 / 二次元" /></label>
-        </div>
+        </div>}
         {error && <div className="form-error">{error}</div>}
       </div>
       <footer className="persona-actions">

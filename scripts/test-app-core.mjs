@@ -472,4 +472,50 @@ test('appCore: 正则 HTML 开关与预设「设为默认」菜单接入检查',
   assert.ok(markdown.includes('root.innerHTML = html;'));
 });
 
+test('T37 首启三步向导接入与 ComfyUI/数据目录移出首屏（源码检查）', () => {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const read = (relativePath) => fs.readFileSync(path.join(repoRoot, relativePath), 'utf8');
+  const setup = read('src/FirstRunSetup.jsx');
+  const app = read('src/App.jsx');
+  const css = read('src/firstRun.css');
+  const start = read('src/CharacterStartScreen.jsx');
+
+  // 首启三步：连接聊天模型（含无 API Key 帮助、真实极短测试、下一步：选角色）、选角色、第一句话入口
+  assert.ok(setup.includes('三步开始聊天'));
+  assert.ok(setup.includes('连接聊天模型'));
+  assert.ok(setup.includes('没有 API Key？'));
+  assert.ok(setup.includes('下一步：选角色'));
+  assert.ok(setup.includes('completeChat'));
+  assert.ok(setup.includes('friendlyProviderTestError'));
+  assert.ok(setup.includes('用示例角色开始'));
+  assert.ok(setup.includes('导入角色卡'));
+  assert.ok(setup.includes('新建角色'));
+  assert.ok(setup.includes('先看看 / 跳过'));
+  assert.ok(setup.includes('只聊天不需要 ComfyUI'));
+
+  // 首启首屏不再做数据目录 / ComfyUI 检测 / 导入工作流
+  assert.equal(setup.includes('dataDirectoryInfo'), false);
+  assert.equal(setup.includes('detectComfyUI'), false);
+  assert.equal(setup.includes('ComfyUI 本地'), false);
+  assert.equal(setup.includes('onOpenWorkflows'), false);
+  // 旧右下角固定卡片不再遮挡输入区，改为全屏向导遮罩
+  assert.equal(css.includes('.first-run-card'), false);
+  assert.ok(css.includes('.first-run-backdrop'));
+  assert.ok(css.includes('.first-run-wizard'));
+
+  // App：免责声明之后显示；跳过/完成写 firstRunDone；第 3 步提示与成功卡片；打开设置后不残留
+  assert.ok(app.includes('needsFirstRunSetup(next.settings, next.providers)'));
+  assert.ok(app.includes('firstRunOpen && state.settings?.disclaimerAccepted === true'));
+  assert.ok(app.includes('completeFirstRunChat();'));
+  assert.ok(app.includes('firstRunChatActive'));
+  assert.ok(app.includes('firstRunSuccess'));
+  assert.ok(app.includes('试试图片创作') && app.includes('试试群聊') && app.includes('导入自己的角色'));
+  assert.equal(app.includes('handleFirstRunComfyDetected'), false);
+  assert.equal(app.includes('handleFirstRunCustomUrl'), false);
+
+  // 起始页提供本地示例角色，跳过向导后不卡在空白
+  assert.ok(start.includes('SAMPLE_CHARACTERS'));
+  assert.ok(start.includes('先用示例角色开始'));
+});
+
 console.log(`\n${passed} app-core tests passed.`);
