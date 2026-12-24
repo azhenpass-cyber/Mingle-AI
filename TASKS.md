@@ -111,6 +111,7 @@
 - 详细任务清单：[群聊功能任务清单.md](群聊功能任务清单.md)（G01~G17；含数据模型、导演/AI 互聊控制、多 API 执行器、QQ 基础互动、事件卡/投票、幕后采访、私聊密语、多模型圆桌、关系图/群记忆、表情包/相册、隐藏身份/游戏、平行世界/模板、语音/跨群等）。
 - **已完成（2026-12-24，主 Agent 提交 `069ac49`）**：G01 群聊数据模型与纯逻辑（`src/groupChatCore.js`，39 项）、G02 导演/调度（`src/groupDirector.js`，37 项）、G03 成员提示词/上下文（`src/groupPrompt.js`，37 项）、G04 多 API 顺序执行器（`src/groupRunner.js`，23 项）、G05 MVP 界面/App 接线（`src/GroupChat.jsx`、`groupChat.css`、App/main；16 项源码检查）、G06 回复模式/互聊控制（`src/groupModes.js`、`GroupChatModesPanel.jsx`，35 项）、G07 QQ 互动/群管理（`src/groupQQ.js`、`GroupChatInteractions.jsx`，18 项，已接入群聊页）。测试已加入 `package.json` 的 `test` 链；`npm test` 551 项 / 33 脚本。
 - **G08 基础准备（未接入界面）**：`src/groupUsage.js`、`GroupCostPanel.jsx`、`groupCost.css`、`scripts/test-group-settings.mjs`（28 项）已完成；成本面板、成本设置白名单、预算硬停、失败统计持久化尚未接入，G08 不算完成。
+- **验收（2026-12-24，主 Agent）**：G01–G07 基本通过，G08 不通过，G09–G17 未开始；真实测试用 2 个不同接口/模型（次 3.8 high + 量 3.6）跑通建群、@、AI 互聊、结束、落盘/重启恢复。发现 P1：苏惜妍真实回复替阿振/秦书瑶写动作对白（疑似星澄学园 GM 世界书与群成员身份锁冲突）；多成员依赖多张角色卡；G08 未接线。详见 `改动记录/2026-12-24 群聊MVP-验收.md`。
 - 验收：隔离 Electron（两个 mock provider）验证了群列表、@Alpha/@Beta 分别由不同接口/模型回复、消息落盘/刷新恢复、群设置模式面板；另验证新建群并绑定两个不同接口。未调真实 API/ComfyUI、未改正式数据。
 - 记录：`改动记录/2026-12-24 群聊MVP-G01-G07集成.md` 及 `群聊G01`–`群聊G08` 独立记录。
 - 未开始：G09–G17（事件卡/投票/待办、幕后采访/日报、私聊密语、多模型圆桌/评审团、关系图/群记忆/群文件、表情包/相册、隐藏身份/游戏、平行世界/模板、语音/跨群）。
@@ -127,10 +128,15 @@
   - 未做：F03 标签数不足（用户否决自动重试模型，另行决定）。
   - 记录：`改动记录/2026-12-24 T36-外观冲突修复.md`。
 
-## 调试工具（待执行）
+## 调试工具（D01–D04 已实现，待主 Agent 验收；D05 可选）
 
 - 详细任务清单：[调试工具任务清单.md](调试工具任务清单.md)
-- 调试工具：D01 统一 CDP 脚本、D02 提示词测试模式、D03 渲染进程热更新、D04 测试数据一键准备、D05 批量场景报告。
+- 已完成（2026-12-24，未 commit/push）：
+  - D01 统一 CDP 脚本 `scripts/dev-cdp.mjs`（launch/attach/state/send/wait/prompts/set-model/stop/screenshot/eval/close；事件轮询代替固定等待；只关自己启动的 PID；不输出 Key）+ `scripts/dev-cdp.md` + 纯逻辑测试 `scripts/test-dev-tools.mjs`。
+  - D02 提示词测试模式 `settings.imageDryRun`：仅 `MINGLE_DEV_TOOLS=1` 启动时生效，只保留 img 块/提示词，不创建生图任务、不弹确认、不自动补图；图片卡显示“提示词测试模式”。
+  - D04 `scripts/prepare-test-data.mjs`：一键准备隔离测试数据（清空会话/图片/任务/档案，保留接口/角色/世界书，可注入 v2 世界书、指定接口/模型/张数）。
+  - D05 `scripts/dev-scenarios.mjs`（可选）：批量场景报告，默认只打印计划，`--run` 才发送；示例见 `scripts/dev-scenarios.example.json`。
+  - 记录：`改动记录/2026-12-24 调试工具.md`；隔离 Electron 冒烟（本地 mock 接口）：launch → send（6 个 dry-run img 块）→ prompts（0 冲突）→ screenshot → close 通过。
 - 已确认边界：ComfyUI 是用户自己开的，不启动/停止/重启；自动化测试不调真实 API；主数据/发布包/桌面清洁版先不动；不 commit/push 由主 Agent 统一验收。
 - 说明：T35 遗留冲突（faceless、外观块截断、标签数、present 串场）**尚未定稿，已从本清单移除**，不在本任务范围内。
 
@@ -241,7 +247,7 @@ T1–T5 已由其他对话的智能体完成并报告，主 Agent 已验收、�
 
 ## 当前基线（供领取任务时参考）
 
-- `npm test`：551 项（33 个测试脚本：chat-images 12、models 14、image-prompt 18、import-compat 6、app-core 15、session-model 9、chat-meta 10、image-presets 10、texttools 9、provider-url 5、workflows-extra 12、workflow-open 14、security 14、role-guard 8、content-pack 13、worldinfo-extra 16、prompt-slots 5、prompt-budget 6、structured-memory 3、image-rule 15、data-root 16、user-identity 10、story-state 27、appearance-archive 33、worldbook-image 18、group-core 39、group-director 37、group-prompt 37、group-runner 23、group-modes 35、group-qq 18、group-settings 28、group-ui 16）
+- `npm test`：572 项（34 个测试脚本：chat-images 12、models 14、image-prompt 18、import-compat 6、app-core 15、session-model 9、chat-meta 10、image-presets 10、texttools 9、provider-url 5、workflows-extra 12、workflow-open 14、security 17、role-guard 8、content-pack 13、worldinfo-extra 16、prompt-slots 5、prompt-budget 6、structured-memory 3、image-rule 15、data-root 16、user-identity 10、story-state 27、appearance-archive 33、worldbook-image 18、dev-tools 14、group-core 39、group-director 37、group-prompt 37、group-runner 23、group-modes 35、group-qq 18、group-settings 28、group-ui 16）
 - `npm run test:workflows`：1 项
 - `npm run build`：通过
 - 便携包：`release-package/Mingle AI-0.1.0-win.zip`（本地构建，不入库）
