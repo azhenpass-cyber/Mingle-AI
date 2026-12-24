@@ -1,0 +1,1370 @@
+/* ============================================================
+   Mingle AI · 纸本 · 朱印
+   统一设计语言：
+   - 暖纸底 + 宋体标题 + 等宽元信息 + 一点朱砂（--p-seal）
+   - 顶部横向胶囊标签页作为所有功能页的统一导航排法
+   - 细线、纸片错位阴影、克制的动效
+   本文件在 main.jsx 最后引入，只做主题变量与组件覆盖，不改原有功能逻辑。
+   ============================================================ */
+
+/* ---------- 设计变量 ---------- */
+:root {
+  --p-sans: "DM Sans", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+  --p-serif: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif;
+  --p-mono: "JetBrains Mono", ui-monospace, "SF Mono", "Cascadia Code", Consolas, monospace;
+}
+
+html[data-theme="paper"] {
+  --t-bg: #f1ede4;
+  --t-surface: #fbf9f4;
+  --t-surface-2: #f6f2e9;
+  --t-surface-3: #ebe5d8;
+  --t-input: #fdfbf7;
+  --t-ink: #1d1b18;
+  --t-ink-2: #4c4842;
+  --t-muted: #6f685e;
+  --t-muted-strong: #57514a;
+  --t-line: rgba(29, 27, 24, .12);
+  --t-line-strong: rgba(29, 27, 24, .24);
+  --t-accent: #1d1b18;
+  --t-accent-ink: #fbf9f4;
+  --t-accent-soft: #e8e2d6;
+  --t-badge: #b23a26;
+  --t-danger: #b23a26;
+  --t-danger-soft: #f3ddd7;
+  --t-rail-bg: #eae5da;
+  --t-rail-ink: #6f685e;
+  --t-rail-active-bg: #fbf9f4;
+  --t-rail-active-ink: #1d1b18;
+  --t-shadow: 0 14px 40px rgba(29, 27, 24, .12);
+  --p-seal: #b23a26;
+  --p-seal-ink: #fff8f1;
+  --p-seal-soft: #f0ddd7;
+  --p-hard: rgba(29, 27, 24, .12);
+  --p-sidebar: #eae5da;
+  --p-hover: rgba(251, 249, 244, .7);
+  --p-ring: rgba(178, 58, 38, .26);
+}
+html[data-theme="mist"] {
+  --t-bg: #eceff2;
+  --t-surface: #fbfcfd;
+  --t-surface-2: #f4f7fa;
+  --t-surface-3: #e6ecf2;
+  --t-input: #fdfeff;
+  --t-ink: #18222c;
+  --t-ink-2: #465566;
+  --t-muted: #62707f;
+  --t-muted-strong: #4c5968;
+  --t-line: rgba(24, 34, 44, .12);
+  --t-line-strong: rgba(24, 34, 44, .24);
+  --t-accent: #18222c;
+  --t-accent-ink: #fbfcfd;
+  --t-accent-soft: #dfe8f1;
+  --t-badge: #2f5f8a;
+  --t-danger: #b0453a;
+  --t-danger-soft: #f1ddd9;
+  --t-rail-bg: #e3e8ee;
+  --t-rail-ink: #62707f;
+  --t-rail-active-bg: #fbfcfd;
+  --t-rail-active-ink: #18222c;
+  --t-shadow: 0 14px 40px rgba(24, 34, 44, .12);
+  --p-seal: #2f5f8a;
+  --p-seal-ink: #f4f9ff;
+  --p-seal-soft: #d8e5f2;
+  --p-hard: rgba(24, 34, 44, .12);
+  --p-sidebar: #e3e8ee;
+  --p-hover: rgba(251, 252, 253, .7);
+  --p-ring: rgba(47, 95, 138, .26);
+}
+html[data-theme="sand"] {
+  --t-bg: #f3ede2;
+  --t-surface: #fdfaf4;
+  --t-surface-2: #f8f2e8;
+  --t-surface-3: #ede4d4;
+  --t-input: #fffdf8;
+  --t-ink: #2c241c;
+  --t-ink-2: #5b4f43;
+  --t-muted: #74695c;
+  --t-muted-strong: #5e5448;
+  --t-line: rgba(44, 36, 28, .13);
+  --t-line-strong: rgba(44, 36, 28, .26);
+  --t-accent: #2c241c;
+  --t-accent-ink: #fdfaf4;
+  --t-accent-soft: #e9dfcf;
+  --t-badge: #9c4a2a;
+  --t-danger: #9c4a2a;
+  --t-danger-soft: #f0ded2;
+  --t-rail-bg: #ebe2d3;
+  --t-rail-ink: #74695c;
+  --t-rail-active-bg: #fdfaf4;
+  --t-rail-active-ink: #2c241c;
+  --t-shadow: 0 14px 40px rgba(44, 36, 28, .13);
+  --p-seal: #9c4a2a;
+  --p-seal-ink: #fff9f0;
+  --p-seal-soft: #f0ded2;
+  --p-hard: rgba(44, 36, 28, .13);
+  --p-sidebar: #ebe2d3;
+  --p-hover: rgba(253, 250, 244, .7);
+  --p-ring: rgba(156, 74, 42, .26);
+}
+html[data-theme="ink"] {
+  --t-bg: #0f0f11;
+  --t-surface: #171719;
+  --t-surface-2: #1c1c1f;
+  --t-surface-3: #242428;
+  --t-input: #121214;
+  --t-ink: #ece9e2;
+  --t-ink-2: #b6b2aa;
+  --t-muted: #9a968d;
+  --t-muted-strong: #c2bdb3;
+  --t-line: rgba(236, 233, 226, .1);
+  --t-line-strong: rgba(236, 233, 226, .22);
+  --t-accent: #ece9e2;
+  --t-accent-ink: #171719;
+  --t-accent-soft: #26262a;
+  --t-badge: #d4664d;
+  --t-danger: #e07a63;
+  --t-danger-soft: rgba(224, 122, 99, .14);
+  --t-rail-bg: #0b0b0d;
+  --t-rail-ink: #9a968d;
+  --t-rail-active-bg: #171719;
+  --t-rail-active-ink: #ece9e2;
+  --t-shadow: 0 18px 50px rgba(0, 0, 0, .6);
+  --p-seal: #d4664d;
+  --p-seal-ink: #190e0b;
+  --p-seal-soft: rgba(212, 102, 77, .16);
+  --p-hard: rgba(0, 0, 0, .5);
+  --p-sidebar: #0b0b0d;
+  --p-hover: rgba(236, 233, 226, .05);
+  --p-ring: rgba(212, 102, 77, .3);
+}
+html[data-theme="classic"] {
+  --t-bg: #edf0ee;
+  --t-surface: #fbfdfc;
+  --t-surface-2: #f3f7f5;
+  --t-surface-3: #e5edea;
+  --t-input: #fdfefd;
+  --t-ink: #1f302d;
+  --t-ink-2: #465955;
+  --t-muted: #5f706b;
+  --t-muted-strong: #4a5c57;
+  --t-line: rgba(31, 48, 45, .12);
+  --t-line-strong: rgba(31, 48, 45, .24);
+  --t-accent: #2f7468;
+  --t-accent-ink: #f7fcfb;
+  --t-accent-soft: #dceae6;
+  --t-badge: #2f7468;
+  --t-danger: #b04d40;
+  --t-danger-soft: #f3e1de;
+  --t-rail-bg: #e4eae7;
+  --t-rail-ink: #5f706b;
+  --t-rail-active-bg: #fbfdfc;
+  --t-rail-active-ink: #1f302d;
+  --t-shadow: 0 14px 40px rgba(31, 48, 45, .12);
+  --p-seal: #2f7468;
+  --p-seal-ink: #f2fbf8;
+  --p-seal-soft: #d9eae5;
+  --p-hard: rgba(31, 48, 45, .12);
+  --p-sidebar: #e4eae7;
+  --p-hover: rgba(251, 253, 252, .7);
+  --p-ring: rgba(47, 116, 104, .26);
+}
+
+/* ---------- 基础 ---------- */
+html[data-theme] body .app-frame {
+  background: var(--t-bg);
+  color: var(--t-ink);
+  font-family: var(--p-sans);
+  font-size: 14px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+html[data-theme] body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  pointer-events: none;
+  opacity: .05;
+  mix-blend-mode: multiply;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.6'/%3E%3C/svg%3E");
+}
+html[data-theme="ink"] body::after { opacity: .05; mix-blend-mode: overlay; }
+html[data-theme] ::selection { background: var(--p-seal-soft); color: var(--t-ink); }
+html[data-theme] :focus-visible { outline: 2px solid var(--p-seal); outline-offset: 2px; }
+html[data-theme] ::-webkit-scrollbar { width: 7px; height: 7px; }
+html[data-theme] ::-webkit-scrollbar-thumb { background: var(--t-line-strong); border-radius: 2px; }
+html[data-theme] ::-webkit-scrollbar-track { background: transparent; }
+html[data-theme] ::placeholder { color: var(--t-muted); opacity: .85; }
+html[data-theme] .eyebrow { font-family: var(--p-mono); font-size: 11px; letter-spacing: .1em; color: var(--t-muted); }
+
+/* ============================================================
+   顶部主导航：横向胶囊标签页（所有功能页统一排法）
+   ============================================================ */
+.app-frame { width: 100%; height: 100vh; display: flex; flex-direction: column; overflow: hidden; background: var(--t-bg); }
+html[data-theme] .app-frame > .app-shell { flex: 1; min-height: 0; height: auto; max-height: none; }
+html[data-theme] .app-frame > .tavo-shell.settings-open { flex: 1; min-height: 0; height: auto; max-height: none; display: flex; flex-direction: column; overflow: hidden; }
+html[data-theme] .app-frame > .tavo-shell.settings-open > .tavo-settings-page { flex: 1; min-height: 0; height: auto; }
+
+.app-tabs {
+  flex: 0 0 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 0 12px;
+  background: var(--t-surface);
+  border-bottom: 1px solid var(--t-line-strong);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  z-index: 70;
+}
+.app-tabs::-webkit-scrollbar { display: none; }
+.app-tab {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--t-muted-strong);
+  font-family: var(--p-sans);
+  font-size: 12px;
+  letter-spacing: .03em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background .15s ease, color .15s ease;
+}
+.app-tab:hover { background: var(--t-surface-3); color: var(--t-ink); }
+.app-tab.active { background: var(--t-accent); color: var(--t-accent-ink); font-weight: 500; }
+
+/* ============================================================
+   侧栏
+   ============================================================ */
+html[data-theme] .tavo-shell .tavo-sidebar {
+  position: relative;
+  width: 200px;
+  flex: 0 0 200px;
+  min-width: 170px;
+  padding: 10px 8px 8px;
+  background: var(--p-sidebar);
+  border-right: 0;
+}
+.sidebar-resizer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 8;
+  width: 8px;
+  height: 100%;
+  cursor: col-resize;
+  touch-action: none;
+}
+.sidebar-resizer::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: 2px;
+  background: transparent;
+  transition: background .15s ease;
+}
+.sidebar-resizer:hover::after,
+.sidebar-resizer:active::after,
+body.sidebar-resizing .sidebar-resizer::after { background: var(--p-seal); }
+body.sidebar-resizing { cursor: col-resize; user-select: none; }
+body.sidebar-resizing .tavo-sidebar,
+body.sidebar-resizing .tavo-chat { transition: none !important; }
+html[data-theme] .tavo-side-head { padding: 0 4px 8px; }
+html[data-theme] .tavo-brand { gap: 6px; }
+html[data-theme] .tavo-brand .brand-mark {
+  width: 22px;
+  height: 22px;
+  border-radius: 3px;
+  background: var(--p-seal);
+  color: var(--p-seal-ink);
+  transform: rotate(-2deg);
+  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, .26);
+}
+html[data-theme] .tavo-brand > div { align-items: baseline; gap: 4px; }
+html[data-theme] .tavo-brand b { font-family: var(--p-serif); font-size: 15px; font-weight: 700; letter-spacing: .01em; color: var(--t-ink); }
+html[data-theme] .tavo-brand small { display: none; }
+html[data-theme] .tavo-brand .brand-mark svg { width: 13px; height: 13px; }
+html[data-theme] .tavo-side-actions { gap: 0; }
+html[data-theme] .tavo-side-actions .icon-button { width: 26px; height: 26px; border-radius: 4px; color: var(--t-muted-strong); }
+html[data-theme] .tavo-side-actions .icon-button svg { width: 14px; height: 14px; }
+html[data-theme] .tavo-side-actions .icon-button:hover { background: var(--p-hover); color: var(--t-ink); border-color: transparent; }
+html[data-theme] .tavo-side-actions .icon-button:last-child,
+html[data-theme] .tavo-side-actions .icon-button:last-child:hover {
+  background: var(--t-accent);
+  color: var(--t-accent-ink);
+  border-radius: 4px;
+  box-shadow: 2px 2px 0 var(--p-hard);
+  opacity: 1;
+}
+html[data-theme] .tavo-new-current {
+  width: 100%;
+  height: 30px;
+  margin: 0 0 6px;
+  padding: 0 8px;
+  border: 1px solid var(--t-line-strong);
+  border-radius: 4px;
+  background: var(--t-surface);
+  color: var(--t-ink);
+  font-size: 12px;
+  font-weight: 500;
+  box-shadow: 2px 2px 0 var(--p-hard);
+  transition: transform .15s ease, box-shadow .15s ease, border-color .15s ease;
+}
+html[data-theme] .tavo-new-current:hover { background: var(--t-surface); border-color: var(--t-ink); color: var(--t-ink); transform: translate(-1px, -1px); box-shadow: 3px 3px 0 var(--p-hard); }
+html[data-theme] .tavo-new-current > svg { color: var(--p-seal); }
+html[data-theme] .tavo-new-current > em { display: none; }
+
+html[data-theme] .tavo-search,
+html[data-theme] .search-field.tavo-search {
+  height: 26px;
+  margin: 0 2px 4px;
+  padding: 0 2px;
+  border: 0;
+  border-bottom: 1px solid var(--t-line);
+  border-radius: 0;
+  background: transparent;
+  color: var(--t-muted);
+  transition: border-color .15s ease;
+}
+html[data-theme] .tavo-search:focus-within { border-bottom-color: var(--t-ink); background: transparent; box-shadow: none; }
+html[data-theme] .tavo-search input { font-size: 12px; color: var(--t-ink); }
+html[data-theme] .tavo-search svg { width: 13px; height: 13px; }
+html[data-theme] .tavo-search kbd { background: var(--t-surface-3); border-color: var(--t-line); color: var(--t-muted); font-family: var(--p-mono); }
+
+html[data-theme] .tavo-list-head { padding: 2px 2px 2px; }
+html[data-theme] .tavo-list-title {
+  height: 24px;
+  padding: 0 4px;
+  border-radius: 4px;
+  color: var(--t-muted-strong);
+  font-family: var(--p-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: .08em;
+}
+html[data-theme] .tavo-list-title:hover { background: var(--p-hover); color: var(--t-ink); }
+html[data-theme] .tavo-list-title em { font-family: var(--p-mono); font-size: 11px; background: var(--t-surface-3); color: var(--t-muted-strong); border-radius: 3px; }
+html[data-theme] .tavo-filter-pop { border: 1px solid var(--t-line-strong); border-radius: 4px; background: var(--t-surface); box-shadow: 5px 5px 0 var(--p-hard), var(--t-shadow); }
+html[data-theme] .tavo-filter-pop button { border-radius: 3px; }
+html[data-theme] .tavo-filter-pop button:hover { background: var(--t-surface-3); }
+html[data-theme] .tavo-filter-pop button.active { background: var(--p-seal-soft); color: var(--t-ink); }
+html[data-theme] .tavo-filter-pop select { border: 1px solid var(--t-line-strong); border-radius: 3px; background: var(--t-input); }
+html[data-theme] .tavo-active-filters { padding: 0 4px 4px; }
+html[data-theme] .tavo-filter-tag { border-color: color-mix(in srgb, var(--p-seal) 30%, var(--t-line)); background: var(--p-seal-soft); color: var(--t-ink-2); border-radius: 999px; font-weight: 500; }
+html[data-theme] .tavo-filter-clear { color: var(--p-seal); }
+
+/* 会话列表 */
+html[data-theme] .tavo-sidebar .session-list { gap: 1px; padding: 1px 2px 3px; margin: 0 -2px; }
+html[data-theme] .tavo-sidebar .session-row {
+  position: relative;
+  min-height: 42px;
+  margin-bottom: 0;
+  padding: 1px 3px 1px 2px;
+  border-radius: 4px;
+  border: 0;
+  transition: background .15s ease;
+}
+html[data-theme] .tavo-sidebar .session-row:hover { background: var(--p-hover); }
+html[data-theme] .tavo-sidebar .session-row.active {
+  background: var(--t-surface);
+  border: 0;
+  box-shadow: 2px 2px 0 var(--p-hard);
+}
+html[data-theme] .tavo-sidebar .session-row.active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 2px;
+  background: var(--p-seal);
+  border-radius: 1px;
+}
+html[data-theme] .tavo-session-avatar { width: 24px; height: 24px; flex-basis: 24px; border-radius: 50%; background: var(--t-accent-soft); color: var(--t-ink-2); font-size: 11px; }
+html[data-theme] .tavo-sidebar .session-row .session-select { min-height: 40px; padding: 4px 5px; gap: 7px; }
+html[data-theme] .tavo-sidebar .session-row .session-actions button { width: 20px; height: 20px; }
+html[data-theme] .tavo-sidebar .session-row .session-copy b { font-family: var(--p-serif); font-size: 13px; font-weight: 600; color: var(--t-ink); }
+html[data-theme] .tavo-sidebar .session-row .session-copy small { font-size: 11px; color: var(--t-muted); }
+html[data-theme] .tavo-sidebar .session-row .session-select time { font-family: var(--p-mono); font-size: 11px; color: var(--t-muted); }
+html[data-theme] .tavo-sidebar .session-row .session-actions { background: var(--t-surface); border: 1px solid var(--t-line); border-radius: 3px; }
+html[data-theme] .tavo-sidebar .session-row .session-actions button { border-radius: 3px; }
+html[data-theme] .tavo-sidebar .session-row .session-actions button:hover { background: var(--t-surface-3); color: var(--t-ink); }
+html[data-theme] .tavo-sidebar .batch-bar { border-radius: 4px; }
+html[data-theme] .tavo-sidebar .session-empty { color: var(--t-muted); font-size: 12px; }
+
+/* 侧栏群聊分组 */
+html[data-theme] .group-side-section { margin: 4px 0 0; padding: 4px 0 0; border-top: 1px solid var(--t-line); border-radius: 0; background: transparent; }
+html[data-theme] .group-side-head { padding: 2px 6px 4px; }
+html[data-theme] .group-side-title { height: 26px; padding: 0 4px; border-radius: 4px; color: var(--t-muted-strong); font-family: var(--p-mono); font-size: 11px; font-weight: 500; letter-spacing: .08em; }
+html[data-theme] .group-side-title:hover, html[data-theme] .group-side-title.active { background: var(--p-hover); color: var(--t-ink); }
+html[data-theme] .group-side-title svg { color: var(--p-seal); }
+html[data-theme] .group-side-title em { font-family: var(--p-mono); font-size: 11px; border-radius: 3px; background: var(--t-surface-3); color: var(--t-muted-strong); }
+html[data-theme] .group-side-add { border-radius: 3px; color: var(--t-muted); }
+html[data-theme] .group-side-add:hover { background: var(--t-surface); color: var(--t-ink); }
+html[data-theme] .group-side-row { border-radius: 4px; padding: 5px 6px; gap: 6px; }
+html[data-theme] .group-side-row .group-avatar { width: 22px; height: 22px; }
+html[data-theme] .group-side-row:hover { background: var(--p-hover); }
+html[data-theme] .group-side-row.active { background: var(--t-surface); box-shadow: 2px 2px 0 var(--p-hard); }
+html[data-theme] .group-side-name-line b { font-family: var(--p-serif); font-size: 12.5px; font-weight: 600; color: var(--t-ink); }
+html[data-theme] .group-side-name-line time { font-family: var(--p-mono); font-size: 11px; color: var(--t-muted); }
+html[data-theme] .group-side-preview { font-size: 11px; color: var(--t-muted); }
+html[data-theme] .group-side-unread { background: var(--p-seal); color: var(--p-seal-ink); border-radius: 999px; font-family: var(--p-mono); font-size: 11px; }
+html[data-theme] .group-side-empty { color: var(--t-muted); font-size: 12px; }
+html[data-theme] .group-side-create { border-radius: 4px; border: 1px solid var(--t-line-strong); background: var(--t-surface); color: var(--t-ink-2); }
+html[data-theme] .group-side-create:hover { border-color: var(--t-ink); color: var(--t-ink); background: var(--t-surface); }
+
+/* 侧栏底部：只保留本地状态与反馈入口（三角色/图片/设置按钮已移至顶部标签栏） */
+html[data-theme] .tavo-side-bottom { padding: 6px 4px 0; margin-top: 6px; border-top: 1px solid var(--t-line); display: flex; flex-direction: column; gap: 2px; }
+html[data-theme] .tavo-side-bottom .local-status { padding: 2px 2px; font-family: var(--p-mono); font-size: 11px; color: var(--t-muted); }
+html[data-theme] .tavo-side-bottom .status-dot { background: var(--t-accent); box-shadow: 0 0 0 3px var(--t-accent-soft); }
+html[data-theme] .feedback-side-btn { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 4px; border: 0; border-radius: 4px; background: transparent; color: var(--t-muted); font-size: 12px; text-align: left; cursor: pointer; }
+html[data-theme] .feedback-side-btn:hover { color: var(--t-ink); background: var(--p-hover); }
+html[data-theme] .tavo-side-nav { display: none; }
+
+/* ============================================================
+   聊天区
+   ============================================================ */
+html[data-theme] .tavo-shell .tavo-chat { background: var(--t-surface); }
+html[data-theme] .tavo-chat .chat-body { padding: 0 20px; }
+html[data-theme] .tavo-chat .message-column { width: min(880px, 100%); padding: 14px 0 24px; }
+html[data-theme] .tavo-chat .messages { gap: 24px; }
+html[data-theme] .tavo-chat .message { gap: 12px; }
+html[data-theme] .message-avatar {
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+  border-radius: 50%;
+  background: var(--t-accent-soft);
+  color: var(--t-ink-2);
+  font-size: 12px;
+  overflow: hidden;
+}
+html[data-theme] .message:not(.user) .message-avatar { margin-top: 2px; }
+html[data-theme] .message.user .message-content {
+  max-width: min(76%, 600px);
+  padding: 10px 15px;
+  border: 1px solid var(--t-line);
+  border-radius: 6px 6px 2px 6px;
+  background: var(--t-accent-soft);
+  color: var(--t-ink);
+  box-shadow: 2px 2px 0 var(--p-hard);
+}
+html[data-theme] .message-meta { gap: 7px; margin-bottom: 6px; }
+html[data-theme] .message-meta b { font-family: var(--p-serif); font-size: 14px; font-weight: 600; color: var(--t-ink); }
+html[data-theme] .message-meta time { font-family: var(--p-mono); font-size: 11px; color: var(--t-muted); }
+html[data-theme] .message-text,
+html[data-theme] .assistant-body .md,
+html[data-theme] .message-content .md { font-size: 15px; line-height: 1.85; color: var(--t-ink); }
+html[data-theme] .assistant-body { gap: 10px; }
+html[data-theme] .md p { margin: 0 0 12px; }
+html[data-theme] .md p:last-child { margin-bottom: 0; }
+html[data-theme] .md blockquote { margin: 14px 0; padding: 2px 0 2px 15px; border-left: 2px solid var(--p-seal); color: var(--t-ink-2); font-family: var(--p-serif); font-size: 16px; line-height: 1.8; }
+html[data-theme] .md code { background: var(--t-surface-3); color: var(--t-ink); border-radius: 2px; }
+html[data-theme] .md-code { border: 1px solid var(--t-line-strong); border-radius: 3px; background: var(--t-surface-2); box-shadow: 3px 3px 0 var(--p-hard); }
+html[data-theme] .md-code-head { background: var(--t-surface-3); border-bottom: 1px solid var(--t-line); color: var(--t-muted); font-family: var(--p-mono); font-size: 11px; }
+html[data-theme] .md table th, html[data-theme] .md table td { border-color: var(--t-line); }
+html[data-theme] .md a { color: var(--p-seal); }
+html[data-theme] .message-tools { opacity: .45; }
+html[data-theme] .message:hover .message-tools,
+html[data-theme] .message:focus-within .message-tools { opacity: 1; }
+html[data-theme] .message-tools button { width: 26px; height: 26px; border-radius: 3px; border: 1px solid transparent; color: var(--t-muted); }
+html[data-theme] .message-tools button:hover { background: var(--t-surface-2); border-color: var(--t-line-strong); color: var(--t-ink); }
+html[data-theme] .version-bar { font-family: var(--p-mono); font-size: 11px; color: var(--t-muted); }
+html[data-theme] .version-bar button { width: 24px; height: 24px; border-radius: 3px; border: 1px solid var(--t-line); background: var(--t-surface); color: var(--t-muted-strong); }
+html[data-theme] .version-bar button:hover:not(:disabled) { border-color: var(--t-line-strong); background: var(--t-surface-3); }
+html[data-theme] .msg-error { border-radius: 3px; }
+html[data-theme] .msg-attachments span { border: 1px solid var(--t-line); border-radius: 3px; background: var(--t-surface-2); }
+
+/* 欢迎页与第一章 */
+html[data-theme] .tavo-chat .welcome { width: min(520px, 100%); margin: clamp(45px, 11vh, 125px) auto 40px; }
+html[data-theme] .welcome h2 { font-family: var(--p-serif); font-size: 28px; font-weight: 700; letter-spacing: .01em; color: var(--t-ink); }
+html[data-theme] .welcome-icon { border-radius: 4px; background: var(--p-seal-soft); color: var(--p-seal); }
+html[data-theme] .quick-prompts button { border: 1px solid var(--t-line-strong); border-radius: 4px; background: var(--t-surface); box-shadow: 2px 2px 0 var(--p-hard); transition: transform .15s ease, box-shadow .15s ease, border-color .15s ease; }
+html[data-theme] .quick-prompts button:hover { border-color: var(--t-ink); background: var(--t-surface); transform: translate(-1px, -1px); box-shadow: 3px 3px 0 var(--p-hard); }
+html[data-theme] .quick-prompts b { font-family: var(--p-serif); font-size: 13px; }
+html[data-theme] .prompt-icon { border-radius: 3px; background: var(--p-seal-soft); color: var(--p-seal); }
+html[data-theme] .prompt-icon.coral { background: var(--t-surface-3); color: var(--t-ink-2); }
+
+/* 输入区 */
+html[data-theme] .tavo-chat .composer-wrap { padding: 4px 20px 10px; background: linear-gradient(transparent, var(--t-surface) 16px); }
+html[data-theme] .tavo-chat .composer {
+  width: min(880px, 100%);
+  padding: 6px 10px 5px;
+  border: 1px solid var(--t-line-strong);
+  border-radius: 5px;
+  background: var(--t-surface);
+  box-shadow: 4px 4px 0 var(--p-hard);
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+html[data-theme] .tavo-chat .composer:focus-within { border-color: var(--t-ink); box-shadow: 4px 4px 0 var(--p-hard), 0 0 0 3px var(--p-ring); }
+html[data-theme] .tavo-chat .composer textarea { min-height: 38px; max-height: 160px; padding: 2px 2px; font-size: 15px; line-height: 1.6; color: var(--t-ink); overflow-y: auto; }
+html[data-theme] .composer-footer { gap: 8px; margin-top: 2px; }
+html[data-theme] .composer-hints, html[data-theme] .composer-right { gap: 4px; }
+html[data-theme] .composer-hints button {
+  height: 26px;
+  padding: 0 7px;
+  border: 1px solid var(--t-line);
+  border-radius: 4px;
+  background: var(--t-surface-2);
+  color: var(--t-ink-2);
+  font-size: 12px;
+}
+html[data-theme] .composer-hints button:hover { border-color: var(--t-line-strong); background: var(--t-surface-3); color: var(--t-ink); }
+html[data-theme] .composer-hints button.on { border-color: var(--p-seal); background: var(--p-seal-soft); color: var(--t-ink); }
+html[data-theme] .composer-hints button.recording { border-color: var(--t-danger); background: var(--t-danger-soft); color: var(--t-danger); }
+html[data-theme] .composer-policy { height: 26px; border: 1px solid var(--t-line); border-radius: 4px; background: var(--t-surface-2); color: var(--t-ink-2); }
+html[data-theme] .composer-policy.composer-policy-link { width: 28px; padding: 0; justify-content: center; cursor: pointer; }
+html[data-theme] .composer-policy:hover { border-color: var(--t-line-strong); color: var(--t-ink); }
+html[data-theme] .composer-policy select { font-size: 12px; color: inherit; }
+html[data-theme] .model-hint { font-family: var(--p-mono); font-size: 11px; color: var(--t-muted); }
+html[data-theme] .composer-right > span { font-family: var(--p-mono); font-size: 11px; color: var(--t-muted); }
+html[data-theme] .send-button {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  display: grid;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: var(--p-seal);
+  color: var(--p-seal-ink);
+  box-shadow: 2px 2px 0 var(--p-hard);
+}
+html[data-theme] .send-button:hover:not(:disabled) { background: var(--p-seal); opacity: .88; }
+html[data-theme] .send-button.stop, html[data-theme] .send-button.stop:hover:not(:disabled) { background: var(--t-danger, #b5483f); color: #fff; }
+html[data-theme] .send-button.stop-labeled { width: auto; min-width: 60px; padding: 0 10px; font-size: 12px; }
+html[data-theme] .quick-prompt-bar { gap: 6px; margin-bottom: 8px; padding-bottom: 2px; }
+html[data-theme] .composer-pop { width: min(880px, 100%); margin: 0 auto 5px; }
+html[data-theme] .composer-pop.appearance-bar { max-height: 190px; overflow: auto; }
+html[data-theme] .composer-pop.quick-prompt-bar { margin-bottom: 5px; }
+html[data-theme] .quick-prompt-chip {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--t-line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--t-muted-strong);
+  font-size: 12px;
+}
+html[data-theme] .quick-prompt-chip:hover { border-color: var(--p-seal); background: var(--p-seal-soft); color: var(--t-ink); }
+html[data-theme] .quick-prompt-chip.manage { border-style: dashed; border-color: var(--t-line-strong); color: var(--t-muted); }
+
+/* 角色外观条 */
+html[data-theme] .appearance-bar { border: 1px solid var(--t-line); border-radius: 4px; background: var(--t-surface-2); }
+html[data-theme] .appearance-bar-head { min-height: 28px; padding: 4px 9px; font-size: 12px; color: var(--t-ink-2); }
+html[data-theme] .appearance-bar-title svg { color: var(--p-seal); }
+html[data-theme] .appearance-card { border-radius: 3px; border-color: var(--t-line); background: var(--t-surface); }
+html[data-theme] .appearance-field dt { color: var(--t-muted); }
+html[data-theme] .appearance-field dd { color: var(--t-ink-2); }
+
+/* 附加上下文提示与章节导航 */
+html[data-theme] .chapter-current-btn {
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid var(--t-line-strong);
+  border-radius: 999px;
+  background: var(--t-surface);
+  color: var(--t-muted-strong);
+  font-size: 12px;
+  box-shadow: 2px 2px 0 var(--p-hard);
+}
+html[data-theme] .chapter-current-btn:hover { border-color: var(--p-seal); color: var(--t-ink); }
+html[data-theme] .chapter-popover { border: 1px solid var(--t-line-strong); border-radius: 4px; background: var(--t-surface); box-shadow: 6px 6px 0 var(--p-hard), var(--t-shadow); }
+html[data-theme] .chapter-item { border-radius: 3px; }
+html[data-theme] .chapter-item:hover { background: var(--t-surface-3); }
+html[data-theme] .chapter-item.active { background: var(--p-seal-soft); color: var(--t-ink); }
+
+/* 顶部悬浮按钮 */
+html[data-theme] .chat-settings-toggle {
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid var(--t-line-strong);
+  border-radius: 999px;
+  background: var(--t-surface);
+  color: var(--t-muted-strong);
+  font-size: 12px;
+  box-shadow: 2px 2px 0 var(--p-hard);
+}
+html[data-theme] .chat-settings-toggle:hover, html[data-theme] .chat-settings-toggle.active { border-color: var(--t-ink); color: var(--t-ink); }
+html[data-theme] .tavo-chat > .memory-fab { right: 18px; bottom: 108px; }
+html[data-theme] .tavo-chat > .chat-jump { right: 18px; bottom: 152px; }
+html[data-theme] .chat-jump { border: 1px solid var(--t-line-strong); background: var(--t-surface); color: var(--t-ink-2); box-shadow: 2px 2px 0 var(--p-hard); }
+html[data-theme] .chat-jump:hover { border-color: var(--t-ink); color: var(--t-ink); }
+html[data-theme] .chat-api-banner { border: 1px solid var(--t-line-strong); border-left: 3px solid var(--p-seal); border-radius: 3px; background: var(--t-surface); box-shadow: 3px 3px 0 var(--p-hard); color: var(--t-ink-2); }
+html[data-theme] .chat-api-banner b { color: var(--t-ink); font-family: var(--p-serif); }
+html[data-theme] .load-earlier-btn { border: 1px solid var(--t-line); border-radius: 999px; background: var(--t-surface); color: var(--t-muted-strong); font-size: 12px; }
+html[data-theme] .load-earlier-btn:hover { border-color: var(--t-line-strong); color: var(--t-ink); }
+
+/* 右侧对话设置 */
+html[data-theme] .conversation-settings-panel {
+  width: 276px;
+  flex: 0 0 276px;
+  background: var(--p-sidebar);
+  border-left: 0;
+}
+html[data-theme] .conversation-settings-head { padding: 18px 16px 12px; border-bottom: 1px solid var(--t-line-strong); }
+html[data-theme] .conversation-settings-head .eyebrow { font-family: var(--p-mono); font-size: 11px; letter-spacing: .1em; color: var(--t-muted); }
+html[data-theme] .conversation-settings-head h2 { font-family: var(--p-serif); font-size: 16px; font-weight: 600; color: var(--t-ink); margin-top: 3px; }
+html[data-theme] .conversation-settings-body { padding: 4px 16px 16px; }
+html[data-theme] .conversation-setting-section { padding: 14px 0; border-bottom: 1px solid var(--t-line); }
+html[data-theme] .conversation-setting-section:last-child { border-bottom: 0; }
+html[data-theme] .conversation-setting-label { color: var(--t-muted); font-size: 11px; letter-spacing: .04em; }
+html[data-theme] .conversation-setting-label svg { color: var(--t-muted); }
+html[data-theme] .conversation-role-card { border: 1px solid var(--t-line); border-radius: 4px; background: var(--t-surface); padding: 8px; }
+html[data-theme] .conversation-role-card:hover { border-color: var(--t-line-strong); background: var(--t-surface-2); }
+html[data-theme] .conversation-role-card .tavo-user-avatar { width: 30px; height: 30px; flex-basis: 30px; font-size: 12px; }
+html[data-theme] .tavo-right-user-copy b { font-family: var(--p-serif); font-size: 14px; font-weight: 600; }
+html[data-theme] .tavo-right-user-copy small { font-size: 12px; color: var(--t-muted); }
+html[data-theme] .conversation-setting-link { color: var(--p-seal); font-size: 12px; }
+html[data-theme] .conversation-setting-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+html[data-theme] .conversation-setting-select { border: 1px solid var(--t-line-strong); border-radius: 4px; background: var(--t-input); color: var(--t-ink); font-size: 13px; height: 34px; }
+html[data-theme] .conversation-worldbook-row { border-radius: 3px; font-size: 13px; color: var(--t-ink-2); }
+html[data-theme] .conversation-worldbook-row:hover { background: var(--p-hover); }
+html[data-theme] .conversation-worldbook-row input { accent-color: var(--p-seal); }
+html[data-theme] .conversation-worldbook-row small { font-family: var(--p-mono); font-size: 11px; }
+html[data-theme] .conversation-memory-summary { font-family: var(--p-mono); font-size: 11px; color: var(--t-muted); }
+html[data-theme] .conversation-settings-foot { border-top: 1px solid var(--t-line); }
+
+/* 会话记忆面板 */
+html[data-theme] .memory-fab { width: 36px; height: 36px; border: 1px solid var(--t-line-strong); background: var(--t-surface); color: var(--t-ink-2); box-shadow: 2px 2px 0 var(--p-hard); }
+html[data-theme] .memory-fab:hover { border-color: var(--t-ink); background: var(--t-surface); color: var(--t-ink); }
+html[data-theme] .memory-fab.active { background: var(--p-seal); border-color: var(--p-seal); color: var(--p-seal-ink); box-shadow: 2px 2px 0 var(--p-hard); }
+html[data-theme] .memory-badge { background: var(--p-seal); color: var(--p-seal-ink); font-family: var(--p-mono); font-size: 11px; }
+html[data-theme] .memory-drawer { background: var(--t-surface); border-left: 1px solid var(--t-line-strong); box-shadow: -4px 0 0 var(--p-hard); }
+html[data-theme] .memory-drawer-head { border-bottom: 1px solid var(--t-line); }
+html[data-theme] .memory-drawer-head h2 { font-family: var(--p-serif); font-size: 18px; font-weight: 600; color: var(--t-ink); }
+html[data-theme] .memory-row { border: 1px solid var(--t-line); border-radius: 4px; background: var(--t-surface-2); }
+html[data-theme] .memory-row b { color: var(--t-ink); font-size: 13px; }
+html[data-theme] .memory-row span { color: var(--t-muted); font-size: 12px; line-height: 1.55; }
+html[data-theme] .memory-stat-grid > div { border: 1px solid var(--t-line); border-radius: 4px; background: var(--t-surface-2); }
+html[data-theme] .memory-stat-grid b { font-family: var(--p-serif); color: var(--t-ink); }
+html[data-theme] .memory-stat-grid span { color: var(--t-muted); font-size: 11px; }
+html[data-theme] .memory-hint, html[data-theme] .memory-tip { color: var(--t-muted); font-size: 12px; line-height: 1.65; }
+html[data-theme] .memory-busy { border-radius: 3px; background: var(--p-seal-soft); color: var(--t-ink-2); }
+html[data-theme] .memory-field { color: var(--t-ink-2); font-size: 12px; }
+html[data-theme] .memory-field textarea { border: 1px solid var(--t-line-strong); border-radius: 4px; background: var(--t-input); color: var(--t-ink); font-size: 13px; }
+html[data-theme] .memory-field textarea:focus { border-color: var(--t-ink); box-shadow: 0 0 0 3px var(--p-ring); }
+html[data-theme] .memory-actions .save-button { border-radius: 4px; }
+html[data-theme] .memory-actions .test-button { border-radius: 4px; border: 1px solid var(--t-line-strong); background: var(--t-surface); color: var(--t-ink-2); }
+html[data-theme] .memory-actions .test-button:hover { border-color: var(--t-ink); background: var(--t-surface-2); color: var(--t-ink); }
+html[data-theme] .memory-drawer-foot { border-top: 1px solid var(--t-line); }
+html[data-theme] .memory-drawer-foot .text-action { color: var(--p-seal); font-size: 12px; }
+
+/* 输入框上方的快捷 / 右键菜单等浮层 */
+html[data-theme] .session-menu { border: 1px solid var(--t-line-strong); border-radius: 4px; background: var(--t-surface); box-shadow: 6px 6px 0 var(--p-hard), var(--t-shadow); }
+html[data-theme] .session-menu button { border-radius: 3px; font-size: 12px; color: var(--t-ink-2); }
+html[data-theme] .session-menu button:hover { background: var(--t-surface-3); color: var(--t-ink); }
+html[data-theme] .session-menu button.danger { color: var(--t-danger); }
+
+/* ============================================================
+   设置页：顶部横向胶囊标签导航
+   ============================================================ */
+html[data-theme] body .app-frame .settings-page {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  height: 100%;
+  background: var(--t-bg);
+  color: var(--t-ink);
+  overflow: hidden;
+  --st-muted: var(--t-muted-strong);
+}
+html[data-theme="paper"] body .settings-page { --st-muted: #57514a; }
+html[data-theme="mist"] body .settings-page { --st-muted: #4c5968; }
+html[data-theme="sand"] body .settings-page { --st-muted: #5e5448; }
+html[data-theme="ink"] body .settings-page { --st-muted: #c2bdb3; }
+html[data-theme="classic"] body .settings-page { --st-muted: #4a5c57; }
+
+.settings-topbar {
+  position: relative;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 14px;
+  background: var(--t-surface);
+  border-bottom: 1px solid var(--t-line-strong);
+  z-index: 25;
+}
+html[data-theme] .settings-topbar .settings-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  height: 32px;
+  margin: 0;
+  padding: 0 8px 0 2px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--t-muted-strong);
+  font-size: 12px;
+}
+html[data-theme] .settings-topbar .settings-back:hover { color: var(--p-seal); background: transparent; }
+.settings-tabs {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 2px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  background: transparent;
+  border: 0;
+}
+.settings-tabs::-webkit-scrollbar { display: none; }
+.settings-tab {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--t-muted-strong);
+  font-family: var(--p-sans);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background .15s ease, color .15s ease;
+}
+.settings-tab svg { display: none; }
+.settings-tab:hover { background: var(--t-surface-3); color: var(--t-ink); }
+.settings-tab.active { background: var(--t-accent); color: var(--t-accent-ink); font-weight: 500; box-shadow: 2px 2px 0 var(--p-hard); }
+.settings-topbar .settings-search {
+  position: relative;
+  flex: 0 0 200px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: auto;
+  height: 28px;
+  margin: 0;
+  padding: 0 2px;
+  border: 0;
+  border-bottom: 1px solid var(--t-line-strong);
+  border-radius: 0;
+  background: transparent;
+  color: var(--t-muted);
+}
+.settings-topbar .settings-search:focus-within { border-bottom-color: var(--t-ink); background: transparent; box-shadow: none; }
+.settings-topbar .settings-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--t-ink); font-size: 12px; }
+.settings-topbar .settings-search input::placeholder { color: var(--t-muted); opacity: .9; }
+.settings-topbar .settings-search > button { width: 22px; height: 22px; border-radius: 3px; color: var(--t-muted); }
+.settings-topbar .settings-search > button:hover { background: var(--t-surface-3); color: var(--t-ink); }
+.settings-search-panel {
+  position: absolute;
+  top: calc(100% + 2px);
+  right: 22px;
+  width: min(380px, calc(100% - 44px));
+  max-height: 320px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  background: var(--t-surface);
+  border: 1px solid var(--t-line-strong);
+  border-radius: 4px;
+  box-shadow: 6px 6px 0 var(--p-hard), var(--t-shadow);
+  z-index: 40;
+}
+.settings-search-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--t-ink-2);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.settings-search-item:hover, .settings-search-item.active { background: var(--t-surface-3); color: var(--t-ink); }
+.settings-search-item svg { color: var(--t-muted); flex: 0 0 auto; }
+.settings-search-item span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings-search-item small { margin-left: auto; font-family: var(--p-mono); font-size: 11px; color: var(--p-seal); }
+.settings-search-panel .settings-nav-empty { padding: 10px; color: var(--t-muted); font-size: 12px; }
+
+/* 设置内容区 */
+html[data-theme] body .app-frame .settings-page .settings-content { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--t-bg); }
+html[data-theme] body .app-frame .settings-page .settings-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  height: auto;
+  padding: 14px 26px 2px;
+  border-bottom: 0;
+  background: transparent;
+}
+html[data-theme] body .app-frame .settings-page .settings-head h1 {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0;
+  font-family: var(--p-serif);
+  font-size: 23px;
+  font-weight: 700;
+  letter-spacing: .01em;
+  color: var(--t-ink);
+}
+html[data-theme] body .app-frame .settings-page .settings-scroll { flex: 1; min-height: 0; overflow: auto; padding: 8px 26px 50px; }
+html[data-theme] body .app-frame .settings-page .settings-column { width: min(720px, 100%); margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+html[data-theme] body .app-frame .settings-page .settings-column.embed { width: 100%; max-width: none; gap: 0; }
+html[data-theme] body .app-frame .tavo-settings-page .settings-scroll { padding: 8px 26px 50px; }
+html[data-theme] body .app-frame .settings-page .settings-scroll.embed { padding: 0; }
+html[data-theme] body .app-frame .settings-page .st-unsaved { border-radius: 3px; background: var(--p-seal-soft); color: var(--p-seal); border-color: color-mix(in srgb, var(--p-seal) 30%, transparent); font-family: var(--p-mono); font-size: 11px; }
+html[data-theme] body .app-frame .settings-page .st-unsaved::before { background: var(--p-seal); }
+html[data-theme] body .app-frame .settings-page .st-unsaved-bar {
+  border-top: 1px solid var(--t-line-strong);
+  border-left: 3px solid var(--p-seal);
+  background: var(--t-surface);
+  color: var(--t-ink-2);
+  font-size: 12px;
+}
+html[data-theme] body .app-frame .settings-page .st-unsaved-bar b { color: var(--t-ink); }
+html[data-theme] body .app-frame .settings-page .st-unsaved-bar-dot { background: var(--p-seal); }
+
+/* 设置内容：分组 / 账页卡片 / 行 */
+html[data-theme] body .app-frame .settings-page .st-groups { gap: 18px; }
+html[data-theme] body .app-frame .settings-page .st-group h2 {
+  margin: 0 0 8px 2px;
+  font-family: var(--p-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: .12em;
+  color: var(--t-muted);
+}
+html[data-theme] body .app-frame .settings-page .st-card {
+  border: 1px solid var(--t-line-strong);
+  border-radius: 4px;
+  background: var(--t-surface);
+  box-shadow: 3px 3px 0 var(--p-hard);
+  overflow: hidden;
+}
+html[data-theme] body .app-frame .settings-page .st-row {
+  min-height: 54px;
+  padding: 0 16px;
+  color: var(--t-ink);
+  background: transparent;
+  transition: background .15s ease;
+}
+html[data-theme] body .app-frame .settings-page .st-row:hover { background: var(--t-surface-2); }
+html[data-theme] body .app-frame .settings-page .st-row + .st-row { border-top: 1px solid var(--t-line); }
+html[data-theme] body .app-frame .settings-page .st-row b { font-family: var(--p-serif); font-size: 15px; font-weight: 600; color: var(--t-ink); }
+html[data-theme] body .app-frame .settings-page .st-row-end em { font-family: var(--p-mono); font-size: 11px; color: var(--t-muted); }
+html[data-theme] body .app-frame .settings-page .st-row-end em.warn { color: var(--p-seal); }
+html[data-theme] body .app-frame .settings-page .st-row-end svg { color: var(--t-muted); }
+html[data-theme] body .app-frame .settings-page .st-panel-desc { font-size: 12px; line-height: 1.7; color: var(--t-muted); }
+html[data-theme] body .app-frame .settings-page .st-form,
+html[data-theme] body .app-frame .settings-page .st-card.st-embed-card {
+  border: 1px solid var(--t-line-strong);
+  border-radius: 4px;
+  background: var(--t-surface);
+  box-shadow: 3px 3px 0 var(--p-hard);
+}
+html[data-theme] body .app-frame .settings-page .st-section,
+html[data-theme] body .app-frame .settings-page .st-card:not(.st-embed-card):not(.st-group .st-card) { border-color: var(--t-line-strong); }
+html[data-theme] body .app-frame .settings-page .st-field,
+html[data-theme] body .app-frame .settings-page .st-field-label { color: var(--t-ink-2); font-size: 12px; font-weight: 500; }
+html[data-theme] body .app-frame .settings-page .st-field input,
+html[data-theme] body .app-frame .settings-page .st-field select,
+html[data-theme] body .app-frame .settings-page .st-field textarea {
+  min-height: 36px;
+  padding: 7px 10px;
+  border: 1px solid var(--t-line-strong);
+  border-radius: 4px;
+  background: var(--t-input);
+  color: var(--t-ink);
+  font-size: 13px;
+}
+html[data-theme] body .app-frame .settings-page .st-field input:focus,
+html[data-theme] body .app-frame .settings-page .st-field select:focus,
+html[data-theme] body .app-frame .settings-page .st-field textarea:focus { border-color: var(--t-ink); box-shadow: 0 0 0 3px var(--p-ring); outline: 0; }
+html[data-theme] body .app-frame .settings-page .field-hint,
+html[data-theme] body .app-frame .settings-page .model-count { font-size: 12px; line-height: 1.6; color: var(--t-muted); }
+html[data-theme] body .app-frame .settings-page .st-check { color: var(--t-ink-2); font-size: 12px; }
+html[data-theme] body .app-frame .settings-page .st-check input { accent-color: var(--p-seal); }
+html[data-theme] body .app-frame .settings-page .st-add-btn { border: 1px dashed var(--t-line-strong); border-radius: 4px; background: transparent; color: var(--t-ink-2); font-size: 12px; }
+html[data-theme] body .app-frame .settings-page .st-add-btn:hover { border-color: var(--t-ink); background: var(--t-surface-2); color: var(--t-ink); }
+html[data-theme] body .app-frame .settings-page .back-link { color: var(--t-muted-strong); font-size: 12px; }
+html[data-theme] body .app-frame .settings-page .back-link:hover { color: var(--p-seal); }
+
+/* 统一按钮：主按钮（墨色 → 悬停朱印）/ 次按钮（线框纸片）/ 危险按钮 */
+html[data-theme] body .app-frame .save-button,
+html[data-theme] body .app-frame .generate-button,
+html[data-theme] body .app-frame .cc-btn.primary,
+html[data-theme] body .app-frame .tavo-plugin-btn-primary,
+html[data-theme] body .app-frame .group-primary-btn {
+  border: 1px solid var(--t-accent);
+  border-radius: 4px;
+  background: var(--t-accent);
+  color: var(--t-accent-ink);
+  font-weight: 500;
+  box-shadow: 2px 2px 0 var(--p-hard);
+  transition: background .15s ease, color .15s ease, border-color .15s ease, transform .15s ease, box-shadow .15s ease;
+}
+html[data-theme] body .app-frame .save-button:hover:not(:disabled),
+html[data-theme] body .app-frame .generate-button:hover:not(:disabled),
+html[data-theme] body .app-frame .cc-btn.primary:hover:not(:disabled),
+html[data-theme] body .app-frame .tavo-plugin-btn-primary:hover:not(:disabled),
+html[data-theme] body .app-frame .group-primary-btn:hover:not(:disabled) {
+  background: var(--p-seal);
+  border-color: var(--p-seal);
+  color: var(--p-seal-ink);
+  opacity: 1;
+}
+html[data-theme] body .app-frame .save-button:active:not(:disabled),
+html[data-theme] body .app-frame .generate-button:active:not(:disabled),
+html[data-theme] body .app-frame .cc-btn:active:not(:disabled) { transform: translate(1px, 1px); box-shadow: 1px 1px 0 var(--p-hard); }
+html[data-theme] body .app-frame .test-button,
+html[data-theme] body .app-frame .cancel-button,
+html[data-theme] body .app-frame .cc-btn,
+html[data-theme] body .app-frame .cc-import,
+html[data-theme] body .app-frame .tavo-plugin-btn,
+html[data-theme] body .app-frame .group-head-btn,
+html[data-theme] body .app-frame .group-icon-btn {
+  border: 1px solid var(--t-line-strong);
+  border-radius: 4px;
+  background: var(--t-surface);
+  color: var(--t-ink-2);
+  font-size: 12px;
+  box-shadow: 2px 2px 0 var(--p-hard);
+  transition: background .15s ease, color .15s ease, border-color .15s ease, transform .15s ease, box-shadow .15s ease;
+}
+html[data-theme] body .app-frame .test-button:hover:not(:disabled),
+html[data-theme] body .app-frame .cancel-button:hover:not(:disabled),
+html[data-theme] body .app-frame .cc-btn:hover:not(:disabled),
+html[data-theme] body .app-frame .cc-import:hover:not(:disabled),
+html[data-theme] body .app-frame .tavo-plugin-btn:hover:not(:disabled),
+html[data-theme] body .app-frame .group-head-btn:hover:not(:disabled),
+html[data-theme] body .app-frame .group-icon-btn:hover:not(:disabled) {
+  border-color: var(--t-ink);
+  background: var(--t-surface-2);
+  color: var(--t-ink);
+}
+html[data-theme] body .app-frame .test-button.on { background: var(--p-seal-soft); border-color: var(--t-line-strong); color: var(--t-ink); }
+html[data-theme] body .app-frame .cc-danger,
+html[data-theme] body .app-frame .test-button.danger,
+html[data-theme] body .app-frame .tavo-plugin-btn-danger {
+  border: 1px solid var(--p-seal);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--p-seal);
+}
+html[data-theme] body .app-frame .cc-danger:hover,
+html[data-theme] body .app-frame .test-button.danger:hover,
+html[data-theme] body .app-frame .tavo-plugin-btn-danger:hover { background: var(--p-seal); color: var(--p-seal-ink); }
+html[data-theme] body .app-frame .text-action { color: var(--p-seal); font-size: 12px; }
+html[data-theme] body .app-frame .text-action:hover { color: var(--t-ink); }
+html[data-theme] body .app-frame .icon-button { border-radius: 4px; color: var(--t-muted); }
+html[data-theme] body .app-frame .icon-button:hover { background: var(--t-surface-3); color: var(--t-ink); }
+html[data-theme] body .app-frame .toggle-switch { border-radius: 4px; background: var(--t-line-strong); }
+html[data-theme] body .app-frame .toggle-switch.on { background: var(--p-seal); }
+html[data-theme] body .app-frame .toggle-switch span { border-radius: 3px; background: var(--t-surface); }
+html[data-theme] body .app-frame .test-result.ok { background: var(--p-seal-soft); color: var(--t-ink-2); border-radius: 3px; }
+html[data-theme] body .app-frame .test-result.bad,
+html[data-theme] body .app-frame .form-error { background: var(--t-danger-soft); color: var(--t-danger); border-radius: 3px; font-size: 12px; line-height: 1.65; }
+
+/* 主题选择：版画卡片 */
+html[data-theme] body .app-frame .theme-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+html[data-theme] body .app-frame .theme-card {
+  position: relative;
+  padding: 8px;
+  border: 1px solid var(--t-line-strong);
+  border-radius: 3px;
+  background: var(--t-surface);
+  box-shadow: 2px 2px 0 var(--p-hard);
+  transition: transform .15s ease, box-shadow .15s ease, border-color .15s ease;
+}
+html[data-theme] body .app-frame .theme-card:hover { border-color: var(--t-ink); transform: translate(-1px, -1px); box-shadow: 3px 3px 0 var(--p-hard); }
+html[data-theme] body .app-frame .theme-card.active { border-color: var(--p-seal); box-shadow: 0 0 0 1px var(--p-seal), 2px 2px 0 var(--p-hard); }
+html[data-theme] body .app-frame .theme-card b { font-family: var(--p-serif); font-size: 13px; font-weight: 600; color: var(--t-ink); }
+html[data-theme] body .app-frame .theme-card small { font-size: 11px; line-height: 1.55; color: var(--t-muted); }
+html[data-theme] body .app-frame .theme-current { top: 8px; right: 8px; border-radius: 2px; background: var(--p-seal); color: var(--p-seal-ink); font-family: var(--p-mono); font-size: 11px; padding: 2px 5px; }
+html[data-theme] body .app-frame .theme-swatches i { border-radius: 2px; border-color: var(--t-line-strong); }
+html[data-theme] body .app-frame .st-zoom-range { accent-color: var(--p-seal); }
+
+/* 设置内嵌功能页（角色 / 预设 / 世界书 / 工作流 / 图片创作 / 插件） */
+html[data-theme] body .app-frame .settings-page.embedding .settings-scroll.embed { padding: 0; }
+html[data-theme] body .app-frame .settings-page .settings-embed { background: transparent; }
+html[data-theme] body .app-frame .settings-page .settings-embed .main-panel { background: var(--t-bg); color: var(--t-ink); }
+html[data-theme] body .app-frame .settings-page .settings-embed .topbar { background: var(--t-surface); border-bottom: 1px solid var(--t-line); }
+html[data-theme] body .app-frame .settings-page .settings-embed .topbar .crumb strong { color: var(--t-ink); }
+html[data-theme] body .app-frame .character-center,
+html[data-theme] body .app-frame .library-center,
+html[data-theme] body .app-frame .workflow-center { background: var(--t-bg); color: var(--t-ink); }
+html[data-theme] body .app-frame .character-center h1,
+html[data-theme] body .app-frame .character-center h2,
+html[data-theme] body .app-frame .library-center h1,
+html[data-theme] body .app-frame .library-center h2,
+html[data-theme] body .app-frame .workflow-center h1,
+html[data-theme] body .app-frame .workflow-center h2 { font-family: var(--p-serif); color: var(--t-ink); }
+html[data-theme] body .app-frame .cc-toolbar { gap: 8px; }
+html[data-theme] body .app-frame .cc-search { border: 0; border-bottom: 1px solid var(--t-line-strong); border-radius: 0; background: transparent; color: var(--t-muted); }
+html[data-theme] body .app-frame .cc-search:focus-within { border-bottom-color: var(--t-ink); box-shadow: none; }
+html[data-theme] body .app-frame .cc-search input { background: transparent; color: var(--t-ink); font-size: 13px; }
+html[data-theme] body .app-frame .cc-card { border: 1px solid var(--t-line-strong); border-radius: 4px; background: var(--t-surface); box-shadow: 3px 3px 0 var(--p-hard); transition: transform .15s ease, box-shadow .15s ease, border-color .15s ease; }
+html[data-theme] body .app-frame .cc-card:hover { border-color: var(--t-ink); transform: translate(-1px, -1px); box-shadow: 4px 4px 0 var(--p-hard); }
+html[data-theme] body .app-frame .cc-card-name { font-family: var(--p-serif); font-size: 14px; font-weight: 600; color: var(--t-ink); }
+html[data-theme] body .app-frame .cc-card-meta { color: var(--t-muted); font-size: 12px; }
+html[data-theme] body .app-frame .cc-card-mark { border-radius: 2px; background: var(--p-seal); color: var(--p-seal-ink); font-family: var(--p-mono); font-size: 11px; }
+html[data-theme] body .app-frame .cc-card-mark.current { background: var(--p-seal); color: var(--p-seal-ink); }
+html[data-theme] body .app-frame .cc-categories button { border: 1px solid transparent; border-radius: 999px; background: transparent; color: var(--t-muted-strong); font-size: 12px; }
+html[data-theme] body .app-frame .cc-categories button:hover { color: var(--t-ink); background: var(--t-surface-3); }
+html[data-theme] body .app-frame .cc-categories button.active { background: var(--t-accent); color: var(--t-accent-ink); border-color: var(--t-accent); }
+html[data-theme] body .app-frame .cc-empty { border: 1px dashed var(--t-line-strong); border-radius: 4px; background: var(--t-surface); color: var(--t-muted); }
+html[data-theme] body .app-frame .cc-empty-icon { border: 1px solid var(--t-line); border-radius: 3px; background: var(--p-seal-soft); color: var(--p-seal); }
+html[data-theme] body .app-frame .lib-tavo-container { background: transparent; }
+html[data-theme] body .app-frame .lib-standalone-head { background: transparent; }
+html[data-theme] body .app-frame .lib-tabs { border-bottom: 1px solid var(--t-line); gap: 20px; }
+html[data-theme] body .app-frame .lib-tabs button { border: 0; border-radius: 0; background: transparent; color: var(--t-muted-strong); font-size: 12px; }
+html[data-theme] body .app-frame .lib-tabs button.active { border-bottom: 2px solid var(--p-seal); color: var(--t-ink); background: transparent; font-weight: 500; }
+html[data-theme] body .app-frame .lib-row { border: 1px solid var(--t-line-strong); border-radius: 4px; background: var(--t-surface); box-shadow: 2px 2px 0 var(--p-hard); }
+html[data-theme] body .app-frame .lib-row:hover { border-color: var(--t-ink); }
+html[data-theme] body .app-frame .lib-row-name { font-family: var(--p-serif); font-size: 14px; font-weight: 600; color: var(--t-ink); }
+html[data-theme] body .app-frame .lib-row-desc, html[data-theme] body .app-frame .lib-row-meta { color: var(--t-muted); font-size: 12px; }
+html[data-theme] body .app-frame .lib-entry { border: 1px solid var(--t-line); border-radius: 4px; background: var(--t-surface); }
+html[data-theme] body .app-frame .lib-prompt-card { border: 1px solid var(--t-line); border-radius: 4px; background: var(--t-surface); }
+html[data-theme] body .app-frame .lib-param-grid input,
+html[data-theme] body .app-frame .lib-head-fields input,
+html[data-theme] body .app-frame .lib-textarea,
+html[data-theme] body .app-frame .lib-entry input,
+html[data-theme] body .app-frame .lib-entry-keywords input { border: 1px solid var(--t-line-strong); border-radius: 4px; background: var(--t-input); color: var(--t-ink); font-size: 13px; }
+html[data-theme] body .app-frame .workflow-center { background: transparent; }
+html[data-theme] body .app-frame .workflow-card,
+html[data-theme] body .app-frame .wf-card,
+html[data-theme] body .app-frame .workflow-row { border: 1px solid var(--t-line-strong); border-radius: 4px; background: var(--t-surface); box-shadow: 2px 2px 0 var(--p-hard); }
+
+/* 图片创作页 */
+html[data-theme] body .app-frame .tavo-chat .chat-body.has-chat-background { background: transparent; }
+html[data-theme] body .app-frame .image-workspace { background: var(--t-bg); }
+html[data-theme] body .app-frame .image-controls {
+  padding: 26px 24px 22px;
+  border-right: 1px solid var(--t-line-strong);
+  background: var(--t-surface);
+}
+html[data-theme] body .app-frame .image-controls .section-title h2 { font-family: var(--p-serif); font-size: 22px; font-weight: 600; color: var(--t-ink); }
+html[data-theme] body .app-frame .image-controls .field-label { color: var(--t-muted-strong); font-size: 12px; font-weight: 500; }
+html[data-theme] body .app-frame .prompt-input,
+html[data-theme] body .app-frame .negative-input,
+html[data-theme] body .app-frame .image-options select,
+html[data-theme] body .app-frame .image-options input {
+  border: 1px solid var(--t-line-strong);
+  border-radius: 4px;
+  background: var(--t-input);
+  color: var(--t-ink);
+  font-size: 14px;
+}
+html[data-theme] body .app-frame .prompt-input:focus,
+html[data-theme] body .app-frame .negative-input:focus { border-color: var(--t-ink); box-shadow: 0 0 0 3px var(--p-ring); outline: 0; }
+html[data-theme] body .app-frame .image-controls .generate-button { height: 40px; border-radius: 4px; font-size: 13px; }
+html[data-theme] body .app-frame .image-controls .privacy-note { font-family: var(--p-mono); font-size: 11px; color: var(--t-muted); }
+html[data-theme] body .app-frame .workspace-chip { border: 1px solid var(--t-line-strong); border-radius: 999px; background: var(--t-surface); color: var(--t-muted-strong); font-size: 12px; }
+html[data-theme] body .app-frame .gallery-area { background: var(--t-bg); padding: 26px 28px 40px; }
+html[data-theme] body .app-frame .gallery-heading h3 { font-family: var(--p-serif); font-size: 22px; font-weight: 600; color: var(--t-ink); }
+html[data-theme] body .app-frame .gallery-heading span { font-family: var(--p-mono); font-size: 11px; color: var(--t-muted); }
+html[data-theme] body .app-frame .image-card {
+  padding: 6px 6px 0;
+  border: 1px solid var(--t-line-strong);
+  border-radius: 3px;
+  background: var(--t-surface);
+  box-shadow: 3px 3px 0 var(--p-hard);
+  overflow: hidden;
+  transition: transform .15s ease, box-shadow .15s ease;
+}
+html[data-theme] body .app-frame .image-card:hover { transform: translate(-1px, -1px); box-shadow: 4px 4px 0 var(--p-hard); }
+html[data-theme] body .app-frame .image-card > img { border-radius: 2px; }
+html[data-theme] body .app-frame .image-card-info { padding: 9px 4px 9px; }
+html[data-theme] body .app-frame .image-card-info p { color: var(--t-ink-2); font-size: 12px; }
+html[data-theme] body .app-frame .image-card-info b { font-family: var(--p-serif); }
+html[data-theme] body .app-frame .image-card-info time { font-family: var(--p-mono); font-size: 11px; color: var(--t-muted); }
+html[data-theme] body .app-frame .image-card-info button, html[data-theme] body .app-frame .image-card-actions button { border-radius: 3px; color: var(--t-muted); }
+html[data-theme] body .app-frame .image-card-info button:hover, html[data-theme] body .app-frame .image-card-actions button:hover { background: var(--t-surface-3); color: var(--t-ink); }
+html[data-theme] body .app-frame .gallery-empty { border: 1px dashed var(--t-line-strong); border-radius: 4px; background: var(--t-surface); color: var(--t-muted); }
+html[data-theme] body .app-frame .studio-advanced,
+html[data-theme] body .app-frame .task-panel { border: 1px solid var(--t-line); border-radius: 4px; background: var(--t-surface-2); }
+html[data-theme] body .app-frame .sq-item { border: 1px solid var(--t-line-strong); border-radius: 4px; background: var(--t-surface); }
+html[data-theme] body .app-frame .studio-advanced-actions .save-button { border-radius: 4px; }
+
+/* 插件页 */
+html[data-theme] body .app-frame .plugins-page,
+html[data-theme] body .app-frame .plugins-panel { background: transparent; color: var(--t-ink); }
+html[data-theme] body .app-frame .plugins-page h1, html[data-theme] body .app-frame .plugins-page h2 { font-family: var(--p-serif); }
+html[data-theme] body .app-frame .plugin-cover { border-radius: 4px; }
+
+/* ============================================================
+   群聊
+   ============================================================ */
+html[data-theme] body .app-frame .group-chat-page { background: var(--t-bg); color: var(--t-ink); }
+html[data-theme] body .app-frame .group-chat-head {
+  background: var(--t-surface);
+  border-bottom: 1px solid var(--t-line-strong);
+  padding: 12px 24px;
+}
+html[data-theme] body .app-frame .group-head-title h1 { font-family: var(--p-serif); font-size: 17px; font-weight: 600; color: var(--t-ink); }
+html[data-theme] body .app-frame .group-head-meta { font-family: var(--p-mono); font-size: 11px; color: var(--t-muted); }
+html[data-theme] body .app-frame .group-announcement-bar { border-radius: 3px; border: 1px solid var(--t-line-strong); border-left: 3px solid var(--p-seal); background: var(--t-surface); box-shadow: 2px 2px 0 var(--p-hard); }
+html[data-theme] body .app-frame .group-announcement-toggle b { font-family: var(--p-serif); color: var(--t-ink); }
+html[data-theme] body .app-frame .group-chat-body,
+html[data-theme] body .app-frame .group-chat-center { background: var(--t-bg); }
+html[data-theme] body .app-frame .group-messages-inner { max-width: 760px; }
+html[data-theme] body .app-frame .group-msg-name b,
+html[data-theme] body .app-frame .group-msg-author { font-family: var(--p-serif); }
+html[data-theme] body .app-frame .group-msg-body,
+html[data-theme] body .app-frame .group-msg-text { font-size: 15px; line-height: 1.8; }
+html[data-theme] body .app-frame .group-composer-wrap { background: linear-gradient(transparent, var(--t-bg) 22px); }
+html[data-theme] body .app-frame .group-composer { border: 1px solid var(--t-line-strong); border-radius: 5px; background: var(--t-surface); box-shadow: 4px 4px 0 var(--p-hard); }
+html[data-theme] body .app-frame .group-send-btn { border-radius: 4px; background: var(--p-seal); color: var(--p-seal-ink); box-shadow: 2px 2px 0 var(--p-hard); }
+html[data-theme] body .app-frame .group-send-btn:hover:not(:disabled) { opacity: .88; }
+html[data-theme] body .app-frame .group-member-chip,
+html[data-theme] body .app-frame .group-members-panel { border-color: var(--t-line); border-radius: 4px; background: var(--t-surface); }
+html[data-theme] body .app-frame .group-primary-btn { border-radius: 4px; }
+html[data-theme] body .app-frame .group-head-btn { height: 30px; }
+html[data-theme] body .app-frame .group-icon-btn { border-color: transparent; box-shadow: none; background: transparent; }
+html[data-theme] body .app-frame .group-icon-btn:hover { border-color: var(--t-line-strong); background: var(--t-surface); }
+html[data-theme] body .app-frame .group-chat-empty b { font-family: var(--p-serif); }
+html[data-theme] body .app-frame .group-chat-empty-icon { border-radius: 3px; background: var(--p-seal-soft); color: var(--p-seal); }
+
+/* ============================================================
+   弹窗 / 确认框 / Toast
+   ============================================================ */
+html[data-theme] body .app-frame .modal-backdrop { background: rgba(20, 17, 13, .42); backdrop-filter: blur(3px); }
+html[data-theme] body .app-frame .persona-dialog,
+html[data-theme] body .app-frame .settings-dialog {
+  border: 1px solid var(--t-line-strong);
+  border-radius: 4px;
+  background: var(--t-surface);
+  color: var(--t-ink);
+  box-shadow: 8px 8px 0 var(--p-hard), var(--t-shadow);
+}
+html[data-theme] body .app-frame .dialog-head { min-height: 70px; padding: 15px 20px; border-bottom: 1px solid var(--t-line); gap: 12px; }
+html[data-theme] body .app-frame .dialog-icon { width: 32px; height: 32px; flex-basis: 32px; border: 1px solid var(--t-line); border-radius: 3px; background: var(--p-seal-soft); color: var(--p-seal); }
+html[data-theme] body .app-frame .dialog-head h2 { font-family: var(--p-serif); font-size: 17px; font-weight: 600; color: var(--t-ink); }
+html[data-theme] body .app-frame .dialog-head p { font-size: 12px; color: var(--t-muted); line-height: 1.6; }
+html[data-theme] body .app-frame .dialog-tabs { border-bottom: 1px solid var(--t-line); gap: 18px; }
+html[data-theme] body .app-frame .dialog-tabs button { color: var(--t-muted-strong); font-size: 12px; }
+html[data-theme] body .app-frame .dialog-tabs button.current { border-bottom-color: var(--p-seal); color: var(--t-ink); font-weight: 500; }
+html[data-theme] body .app-frame .dialog-tabs button span { border-radius: 3px; background: var(--t-surface-3); color: var(--t-muted); font-family: var(--p-mono); font-size: 11px; }
+html[data-theme] body .app-frame .persona-form label,
+html[data-theme] body .app-frame .persona-form .field-label { color: var(--t-ink-2); font-size: 12px; }
+html[data-theme] body .app-frame .persona-form input,
+html[data-theme] body .app-frame .persona-form select,
+html[data-theme] body .app-frame .persona-form textarea,
+html[data-theme] body .app-frame .form-grid input,
+html[data-theme] body .app-frame .form-grid select,
+html[data-theme] body .app-frame .form-grid textarea,
+html[data-theme] body .app-frame .dialog-foot input,
+html[data-theme] body .app-frame .dialog-foot select,
+html[data-theme] body .app-frame .dialog-foot textarea {
+  border: 1px solid var(--t-line-strong);
+  border-radius: 4px;
+  background: var(--t-input);
+  color: var(--t-ink);
+  font-size: 13px;
+}
+html[data-theme] body .app-frame .persona-form input:focus,
+html[data-theme] body .app-frame .persona-form select:focus,
+html[data-theme] body .app-frame .persona-form textarea:focus,
+html[data-theme] body .app-frame .form-grid input:focus,
+html[data-theme] body .app-frame .form-grid textarea:focus { border-color: var(--t-ink); box-shadow: 0 0 0 3px var(--p-ring); outline: 0; }
+html[data-theme] body .app-frame .dialog-foot { border-top: 1px solid var(--t-line); color: var(--t-muted); font-size: 12px; }
+html[data-theme] body .app-frame .provider-card { border-bottom-color: var(--t-line); }
+html[data-theme] body .app-frame .provider-card-main b { font-family: var(--p-serif); font-size: 13px; color: var(--t-ink); }
+html[data-theme] body .app-frame .provider-card-main small { color: var(--t-muted); font-size: 11px; }
+html[data-theme] body .app-frame .provider-active { width: 16px; height: 16px; flex-basis: 16px; border-radius: 3px; border-color: var(--t-line-strong); background: var(--t-surface); }
+html[data-theme] body .app-frame .provider-active span { border-radius: 2px; }
+html[data-theme] body .app-frame .provider-active.chosen { border-color: var(--p-seal); }
+html[data-theme] body .app-frame .provider-active.chosen span { background: var(--p-seal); }
+html[data-theme] body .app-frame .template-grid button { border: 1px solid var(--t-line); border-radius: 4px; background: var(--t-surface); color: var(--t-ink-2); font-size: 12px; }
+html[data-theme] body .app-frame .template-grid button:hover { border-color: var(--t-line-strong); background: var(--t-surface-2); color: var(--t-ink); }
+html[data-theme] body .app-frame .template-glyph { border-radius: 3px; background: var(--t-surface-3); color: var(--t-ink-2); font-family: var(--p-mono); }
+html[data-theme] body .app-frame .image-detail-dialog { background: var(--t-surface); }
+html[data-theme] body .app-frame .image-detail-head h2 { font-family: var(--p-serif); }
+html[data-theme] body .app-frame .app-confirm-backdrop { background: rgba(20, 17, 13, .38); backdrop-filter: blur(3px); }
+html[data-theme] body .app-frame .app-confirm-dialog {
+  border: 1px solid var(--t-line-strong);
+  border-radius: 4px;
+  background: var(--t-surface);
+  color: var(--t-ink);
+  box-shadow: 8px 8px 0 var(--p-hard), var(--t-shadow);
+}
+html[data-theme] body .app-frame .app-confirm-icon { border: 1px solid var(--t-line); border-radius: 3px; background: var(--p-seal-soft); color: var(--p-seal); }
+html[data-theme] body .app-frame .app-confirm-head h2 { font-family: var(--p-serif); font-size: 17px; font-weight: 600; color: var(--t-ink); }
+html[data-theme] body .app-frame .app-confirm-message { font-size: 13px; line-height: 1.75; color: var(--t-ink-2); }
+html[data-theme] body .app-frame .app-confirm-actions button { border-radius: 4px; box-shadow: 2px 2px 0 var(--p-hard); font-weight: 500; }
+html[data-theme] body .app-frame .app-confirm-cancel { border: 1px solid var(--t-line-strong); background: var(--t-surface); color: var(--t-ink-2); }
+html[data-theme] body .app-frame .app-confirm-cancel:hover { background: var(--t-surface-2); border-color: var(--t-ink); color: var(--t-ink); }
+html[data-theme] body .app-frame .app-confirm-ok.primary { border-color: var(--t-accent); background: var(--t-accent); color: var(--t-accent-ink); }
+html[data-theme] body .app-frame .app-confirm-ok.danger { border-color: var(--p-seal); background: var(--p-seal); color: var(--p-seal-ink); }
+html[data-theme] body .app-frame .toast {
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: var(--t-ink);
+  color: var(--t-surface);
+  box-shadow: 3px 3px 0 var(--p-hard);
+  font-size: 12px;
+}
+html[data-theme] body .app-frame .toast.toast-error { background: var(--p-seal); color: var(--p-seal-ink); }
+html[data-theme] body .app-frame .toast.toast-warning { background: var(--t-ink); color: var(--t-surface); }
+html[data-theme] body .app-frame .toast-action { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+
+/* 首次启动 / 免责声明 / 表情立绘等浮层 */
+html[data-theme] body .app-frame .disclaimer-card,
+html[data-theme] body .app-frame .first-run-card { border: 1px solid var(--t-line-strong); border-radius: 4px; background: var(--t-surface); box-shadow: 8px 8px 0 var(--p-hard), var(--t-shadow); }
+html[data-theme] body .app-frame .disclaimer-card h2,
+html[data-theme] body .app-frame .first-run-card h2 { font-family: var(--p-serif); }
+
+/* 输入类通用 */
+html[data-theme] body .app-frame input[type="text"],
+html[data-theme] body .app-frame input[type="search"],
+html[data-theme] body .app-frame input[type="number"],
+html[data-theme] body .app-frame input[type="url"],
+html[data-theme] body .app-frame input[type="password"] { accent-color: var(--p-seal); }
+html[data-theme] body .app-frame input[type="checkbox"],
+html[data-theme] body .app-frame input[type="radio"] { accent-color: var(--p-seal); }
+
+/* 聊天内配图卡片：纸片装帧 */
+html[data-theme] body .app-frame .chat-image-card {
+  max-width: 560px;
+  padding: 6px 6px 0;
+  border: 1px solid var(--t-line-strong);
+  border-radius: 3px;
+  background: var(--t-surface);
+  box-shadow: 4px 4px 0 var(--p-hard);
+  overflow: hidden;
+}
+html[data-theme] body .app-frame .chat-image-frame { border-radius: 2px; background: var(--t-surface-2); }
+html[data-theme] body .app-frame .chat-image-frame img { max-height: 680px; border-radius: 2px; background: var(--t-surface-2); }
+html[data-theme] body .app-frame .chat-image-caption { padding: 9px 4px 10px; gap: 6px; }
+html[data-theme] body .app-frame .chat-image-head b { font-family: var(--p-serif); font-size: 13px; font-weight: 600; color: var(--t-ink); }
+html[data-theme] body .app-frame .chat-image-head em { border-radius: 2px; background: var(--p-seal-soft); color: var(--p-seal); font-family: var(--p-mono); font-size: 11px; }
+html[data-theme] body .app-frame .chat-image-think { font-size: 12px; line-height: 1.6; color: var(--t-muted); }
+html[data-theme] body .app-frame .chat-image-actions { flex-wrap: wrap; gap: 4px; }
+html[data-theme] body .app-frame .chat-image-actions button {
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--t-line-strong);
+  border-radius: 3px;
+  background: var(--t-surface);
+  color: var(--t-ink-2);
+  font-size: 12px;
+  box-shadow: 2px 2px 0 var(--p-hard);
+}
+html[data-theme] body .app-frame .chat-image-actions button:hover { border-color: var(--t-ink); background: var(--t-surface-2); color: var(--t-ink); }
+html[data-theme] body .app-frame .chat-image-actions button.danger { color: var(--p-seal); border-color: color-mix(in srgb, var(--p-seal) 35%, var(--t-line-strong)); }
+html[data-theme] body .app-frame .chat-image-actions button.danger:hover { background: var(--p-seal); color: var(--p-seal-ink); border-color: var(--p-seal); }
+html[data-theme] body .app-frame .chat-image-card.pending { padding: 13px 14px; border-style: dashed; background: var(--t-surface-2); box-shadow: none; }
+html[data-theme] body .app-frame .chat-image-card.pending.error { border-color: color-mix(in srgb, var(--t-danger) 38%, var(--t-line)); background: var(--t-danger-soft); }
+html[data-theme] body .app-frame .chat-image-state { color: var(--t-muted); }
+html[data-theme] body .app-frame .chat-image-state > svg { color: var(--p-seal); }
+html[data-theme] body .app-frame .chat-image-state b { font-family: var(--p-serif); font-size: 13px; font-weight: 600; color: var(--t-ink); }
+html[data-theme] body .app-frame .chat-image-state span { font-size: 12px; line-height: 1.55; color: var(--t-muted); }
+html[data-theme] body .app-frame .chat-image-card.pending.error .chat-image-state > svg { color: var(--t-danger); }
+
+/* 角色外观条细节（保留可折叠功能，换成纸本风格） */
+html[data-theme] body .app-frame .appearance-bar { box-shadow: 2px 2px 0 var(--p-hard); }
+html[data-theme] body .app-frame .appearance-bar-head { color: var(--t-ink-2); }
+html[data-theme] body .app-frame .appearance-bar-head:hover { background: var(--t-surface-2); }
+html[data-theme] body .app-frame .appearance-bar-title > svg { color: var(--p-seal); }
+html[data-theme] body .app-frame .appearance-stale { border-radius: 3px; background: var(--t-surface-3); color: var(--t-muted-strong); font-size: 11px; }
+html[data-theme] body .app-frame .appearance-card-head b { font-family: var(--p-serif); font-size: 13px; color: var(--t-ink); }
+html[data-theme] body .app-frame .appearance-card-head em { border-radius: 3px; background: var(--t-surface-2); color: var(--t-muted-strong); font-size: 11px; }
+html[data-theme] body .app-frame .appearance-card-head em.nude { background: var(--t-danger-soft); color: var(--t-danger); }
+html[data-theme] body .app-frame .appearance-field { font-size: 12px; line-height: 1.65; }
+html[data-theme] body .app-frame .appearance-field dt { color: var(--t-muted); }
+html[data-theme] body .app-frame .appearance-field dd { color: var(--t-ink-2); }
+html[data-theme] body .app-frame .appearance-card.nude .appearance-field:nth-child(5) dd { color: var(--t-danger); }
+
+/* 群聊输入区聚焦与字号 */
+html[data-theme] body .app-frame .group-composer:focus-within { border-color: var(--t-ink); box-shadow: 4px 4px 0 var(--p-hard), 0 0 0 3px var(--p-ring); }
+html[data-theme] body .app-frame .group-composer textarea { font-size: 15px; line-height: 1.7; color: var(--t-ink); }
+html[data-theme] body .app-frame .group-composer .group-quick-prompt,
+html[data-theme] body .app-frame .group-composer button:not(.group-send-btn) { font-size: 12px; }
+
+/* ---------- 响应式 ---------- */
+@media (max-width: 1180px) {
+  html[data-theme] .conversation-settings-panel { width: 276px; flex-basis: 276px; }
+}
+@media (max-width: 1020px) {
+  html[data-theme] .app-tabs { justify-content: flex-start; }
+  html[data-theme] .tavo-shell .tavo-sidebar { width: 184px; flex-basis: 184px; }
+  html[data-theme] body .app-frame .settings-page .settings-scroll,
+  html[data-theme] body .app-frame .tavo-settings-page .settings-scroll { padding: 8px 18px 44px; }
+  html[data-theme] body .app-frame .settings-page .settings-head { padding: 12px 18px 2px; }
+  html[data-theme] .settings-topbar { padding: 8px 14px; gap: 8px; }
+  html[data-theme] .settings-topbar .settings-search { flex-basis: 160px; }
+}
+@media (max-width: 880px) {
+  html[data-theme] .tavo-shell .tavo-sidebar { width: 172px; flex-basis: 172px; padding-left: 6px; padding-right: 6px; }
+  html[data-theme] .tavo-brand b { font-size: 13px; }
+  html[data-theme] .tavo-side-actions .icon-button { width: 24px; height: 24px; }
+  html[data-theme] .tavo-new-current { padding: 0 6px; font-size: 12px; }
+  html[data-theme] .settings-topbar { flex-wrap: wrap; }
+  html[data-theme] .settings-topbar .settings-search { flex: 1 1 100%; }
+  html[data-theme] .tavo-chat .composer-wrap { padding-left: 14px; padding-right: 14px; }
+  html[data-theme] .tavo-chat .chat-body { padding: 0 14px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme] *,
+  html[data-theme] *::before,
+  html[data-theme] *::after { animation-duration: .001ms !important; transition-duration: .001ms !important; }
+}
+
+
+/* ============================================================
+   图片全屏查看：隐藏顶部全局标签栏，右上角提供最小化 / 还原 / 关闭
+   ============================================================ */
+body.image-fullscreen-open .app-tabs { display: none !important; }
+.modal-backdrop.is-image-fullscreen { z-index: 400; background: #0b0d0c; }
+.image-detail-fullscreen-controls {
+  position: fixed;
+  top: 12px;
+  right: 16px;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 999px;
+  background: rgba(20, 24, 23, .58);
+  border: 1px solid rgba(255, 255, 255, .14);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 6px 22px rgba(0, 0, 0, .32);
+}
+.image-detail-fullscreen-controls .image-detail-win-btn {
+  width: 34px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #fff;
+  cursor: pointer;
+  transition: background .15s ease;
+}
+.image-detail-fullscreen-controls .image-detail-win-btn:hover { background: rgba(255, 255, 255, .16); }
+.image-detail-fullscreen-controls .image-detail-win-btn.close:hover { background: #c4453b; color: #fff; }

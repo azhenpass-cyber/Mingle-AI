@@ -666,6 +666,17 @@ export function ImageDetailModal({
     fullscreenRef.current = fullscreen;
   }, [fullscreen]);
 
+  // 全屏图片时隐藏应用顶部导航，并把遮罩提到最上层，避免顶部标签栏盖在全屏图上。
+  useEffect(() => {
+    const backdrop = dialogRef.current?.closest('.modal-backdrop');
+    if (backdrop) backdrop.classList.toggle('is-image-fullscreen', fullscreen);
+    document.body.classList.toggle('image-fullscreen-open', fullscreen);
+    return () => {
+      if (backdrop) backdrop.classList.remove('is-image-fullscreen');
+      document.body.classList.remove('image-fullscreen-open');
+    };
+  }, [fullscreen]);
+
   useEffect(() => {
     if (!fullscreen) return undefined;
     // 全屏是纯图片模式：Esc / 双击图片退出全屏（不直接关闭查看器）
@@ -786,6 +797,11 @@ export function ImageDetailModal({
 
   return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) closeViewer(); }}>
     <section ref={dialogRef} tabIndex={-1} className={`image-detail-dialog${fullscreen ? ' is-fullscreen' : ''}${infoOpen ? ' info-open' : ''}`} role="dialog" aria-modal="true" aria-label="图片详情" onMouseDown={(event) => event.stopPropagation()}>
+      {fullscreen && <div className="image-detail-fullscreen-controls" role="group" aria-label="全屏窗口控制">
+        <button type="button" className="image-detail-win-btn" title="最小化窗口" aria-label="最小化窗口" onClick={() => { try { window.mingle?.minimizeWindow?.(); } catch { /* ignore */ } }}><Minus size={16} /></button>
+        <button type="button" className="image-detail-win-btn" title="还原窗口（退出全屏）" aria-label="还原窗口（退出全屏）" onClick={() => { void toggleFullscreen(); }}><Minimize2 size={15} /></button>
+        <button type="button" className="image-detail-win-btn close" title="关闭图片查看" aria-label="关闭图片查看" onClick={closeViewer}><X size={16} /></button>
+      </div>}
       <header className="dialog-head image-detail-head">
         <div className="dialog-icon"><Download size={18} /></div>
         <div className="image-detail-head-copy"><h2>图片详情</h2><p>{createdText || '—'}{positionText ? ` · ${positionText}` : ''}</p></div>

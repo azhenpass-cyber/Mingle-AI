@@ -128,7 +128,7 @@ function Group({ title, children }) {
   return <section className="st-group"><h2>{title}</h2><div className="st-card">{children}</div></section>;
 }
 
-export function SettingsPage({ state, initialSection = 'models', initialPanel = '', onBack, onUpdateSettings, onSaveProvider, onRemoveProvider, onSaveWorkflow, onSetMemories, onSetRegexRules, onToast, embedded = {}, plugins = [], onPluginsChange, hideNav = false, onOpenFeedback }) {
+export function SettingsPage({ state, initialSection = 'models', initialPanel = '', onBack, onUpdateSettings, onSaveProvider, onRemoveProvider, onSaveWorkflow, onSetMemories, onSetRegexRules, onToast, embedded = {}, plugins = [], onPluginsChange, hideNav = false, onOpenFeedback, onRegisterLeaveGuard }) {
   const [section, setSection] = useState(() => {
     const initial = initialSection || 'models';
     return initial === 'identity' || initial === 'theme' ? 'general' : initial;
@@ -141,6 +141,7 @@ export function SettingsPage({ state, initialSection = 'models', initialPanel = 
   // 未保存修改登记表：key = 面板标识，value = 展示给用户的名称。
   // 子面板通过 onDirtyChange(key, label, dirty) 汇报，SettingsPage 统一拦截所有离开入口。
   const dirtyRef = useRef(new Map());
+  const leaveGuardRef = useRef(null);
   const [, setDirtyVersion] = useState(0);
   const reportDirty = useCallback((key, label, dirty) => {
     const map = dirtyRef.current;
@@ -183,6 +184,16 @@ export function SettingsPage({ state, initialSection = 'models', initialPanel = 
       danger: true,
     });
   }
+  // 供 App 顶部全局标签栏在离开设置页前复用同一套未保存确认；卸载时注销。
+  leaveGuardRef.current = confirmLeave;
+  useEffect(() => {
+    if (!onRegisterLeaveGuard) return undefined;
+    const guard = async () => (leaveGuardRef.current ? leaveGuardRef.current() : true);
+    onRegisterLeaveGuard(guard);
+    return () => onRegisterLeaveGuard(null);
+    // 只在挂载/卸载时注册；guard 内部总是读取最新的 confirmLeave。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   async function goSection(item) {
     // 所有设置导航都在设置页内切换，不再跳出到单独页面
     const sameView = item.key === section && (panel === '' || item.key !== 'models');
@@ -302,44 +313,45 @@ export function SettingsPage({ state, initialSection = 'models', initialPanel = 
   }
 
   const isEmbed = EMBED_SECTIONS.includes(section) && Boolean(embedded[section]);
+  // 顶部胶囊标签页 + 搜索：多关键词按空格拆分，全部命中才算匹配（与整串包含相比更适合「生图 数量」这类输入）。
+  const navQueryText = navQuery.trim().toLowerCase();
+  const navTokens = navQueryText ? navQueryText.split(/\s+/).filter(Boolean) : [];
+  const navMatchesQuery = (haystack) => navTokens.every((token) => haystack.toLowerCase().includes(token));
+  const navFieldMatches = navQueryText ? SEARCH_FIELDS.filter((item) => navMatchesQuery(`${item.label}\n${item.keywords}`)) : [];
+  const navItemMatches = navQueryText ? NAV_ITEMS.filter((item) => navMatchesQuery(`${item.label}\n${NAV_KEYWORDS[item.key] || ''}`)) : [];
 
   return <main className={`main-panel full-panel settings-page ${isEmbed ? 'embedding' : ''} ${hideNav ? 'hide-nav' : ''}`}>
-    {!hideNav && <aside className="settings-nav">
-      <button className="settings-back" onClick={handleBack}><ArrowLeft size={15} />返回</button>
+    {!hideNav && <header className="settings-topbar">
+      <button type="button" className="settings-back" onClick={handleBack}><ArrowLeft size={15} />返回</button>
+      <nav className="settings-tabs" aria-label="功能页面">
+        {NAV_ITEMS.map((item) => {
+          const Icon = item.icon;
+          return <button key={item.key} type="button" className={`settings-tab ${section === item.key ? 'active' : ''}`} title={item.label} aria-current={section === item.key ? 'page' : undefined} onClick={() => goSection(item)}>
+            <Icon size={14} aria-hidden="true" /><span>{item.label}</span>
+          </button>;
+        })}
+      </nav>
       <label className="settings-search">
         <Search size={13} aria-hidden="true" />
         <input type="search" value={navQuery} onChange={(event) => setNavQuery(event.target.value)} placeholder="搜索设置，例如：图片数 / 语音 / 备份" aria-label="搜索设置" />
-        {navQuery && <button type="button" onClick={() => setNavQuery('')} title="清除搜索"><X size={12} /></button>}
+        {navQuery && <button type="button" onClick={() => setNavQuery('')} title="清除搜索" aria-label="清除搜索"><X size={12} /></button>}
       </label>
-      <nav className="settings-nav-list">
-        {(() => {
-          const q = navQuery.trim().toLowerCase();
-          const tokens = q.split(/\s+/).filter(Boolean);
-          // 多关键词按空格拆分，全部命中才算匹配（与整串包含相比更适合「生图 数量」这类输入）。
-          const matchesQuery = (haystack) => tokens.every((token) => haystack.toLowerCase().includes(token));
-          const fieldMatches = q
-            ? SEARCH_FIELDS.filter((item) => matchesQuery(`${item.label}\n${item.keywords}`))
-            : [];
-          const matches = NAV_ITEMS.filter((item) => !q || matchesQuery(`${item.label}\n${NAV_KEYWORDS[item.key] || ''}`));
-          if (!matches.length && !fieldMatches.length) return <div className="settings-nav-empty">没有匹配的设置项</div>;
-          return <>
-            {fieldMatches.map((item) => {
-              const Icon = item.icon;
-              return <button key={`field-${item.key}`} type="button" className="settings-nav-item st-search-field" title={`${item.label} · ${item.badge}`} onClick={() => goField(item)}>
-                <Icon size={15} /><span>{item.label}</span><small>{item.badge}</small>
-              </button>;
-            })}
-            {matches.map((item) => {
-              const Icon = item.icon;
-              return <button key={item.key} className={`settings-nav-item ${section === item.key ? 'active' : ''}`} onClick={() => goSection(item)}>
-                <Icon size={15} /><span>{item.label}</span>
-              </button>;
-            })}
-          </>;
-        })()}
-      </nav>
-      <div className="settings-nav-foot"><span className="status-dot" />本地数据已启用</div>
-    </aside>}
+      {navQueryText && <div className="settings-search-panel" role="listbox" aria-label="设置搜索结果">
+        {!navFieldMatches.length && !navItemMatches.length && <div className="settings-nav-empty">没有匹配的设置项</div>}
+        {navFieldMatches.map((item) => {
+          const Icon = item.icon;
+          return <button key={`field-${item.key}`} type="button" role="option" className="settings-search-item st-search-field" title={`${item.label} · ${item.badge}`} onClick={() => { setNavQuery(''); void goField(item); }}>
+            <Icon size={15} aria-hidden="true" /><span>{item.label}</span><small>{item.badge}</small>
+          </button>;
+        })}
+        {navItemMatches.map((item) => {
+          const Icon = item.icon;
+          return <button key={item.key} type="button" role="option" className={`settings-search-item ${section === item.key ? 'active' : ''}`} onClick={() => { setNavQuery(''); void goSection(item); }}>
+            <Icon size={15} aria-hidden="true" /><span>{item.label}</span>
+          </button>;
+        })}
+      </div>}
+    </header>}
     <section className="settings-content">
       <header className="settings-head">
         {hideNav && <button className="back-link settings-drawer-back" onClick={handleBack}><ArrowLeft size={14} />返回</button>}

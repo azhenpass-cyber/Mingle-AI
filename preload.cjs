@@ -68,6 +68,7 @@ contextBridge.exposeInMainWorld('mingle', Object.freeze({
   migrateLegacyData: () => ipcRenderer.invoke('app:migrate-legacy-data'),
   setZoom: (zoom) => ipcRenderer.invoke('window:set-zoom', zoom),
   setFullscreen: (flag) => ipcRenderer.invoke('window:set-fullscreen', Boolean(flag)),
+  minimizeWindow: () => ipcRenderer.invoke('window:minimize'),
   setGenerating: (active) => ipcRenderer.send('app:generating', Boolean(active)),
   copyText: (text) => ipcRenderer.invoke('clipboard:write', text),
   exportCharacter: (persona) => ipcRenderer.invoke('character:export', persona),
