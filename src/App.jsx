@@ -61,6 +61,9 @@ import './featureDialogs.css';
 
 import { CharacterStartScreen } from './CharacterStartScreen.jsx';
 import { CharacterPickerDialog, ExportDialog, FeedbackDialog, GreetingDialog, RewriteDialog, SelectionToolbar } from './AppDialogs.jsx';
+import GroupChat, { GroupSidebarSection, loadGroupReadMap, saveGroupReadMap } from './GroupChat.jsx';
+import { normalizeGroupChats } from './groupChatCore.js';
+import { runGroupBurst, cancelGroupBurst } from './groupRunner.js';
 import {
   DEFAULT_QUICK_PROMPTS, SESSION_DRAFTS_KEY, buildSession, chatErrorText, chatImagePolicyOption, defaults,
   id, loadStoredDrafts, memoryMessagesOf, memoryStatsOf, normalizeAppearanceArchives, normalizeImageRuleSource, resolveChatProvider, resolveImageProvider,
@@ -86,6 +89,11 @@ function measureImageDataUrl(dataUrl) {
 export default function App() {
   const [state, setState] = useState(defaults);
   const [ready, setReady] = useState(false);
+  // G05：群聊视图、当前群、新建群请求与本地未读游标（未读游标只存 localStorage，不写入 state.groupChats）
+  const [groupView, setGroupView] = useState(false);
+  const [activeGroupId, setActiveGroupId] = useState('');
+  const [groupCreateSignal, setGroupCreateSignal] = useState(0);
+  const [groupReadMap, setGroupReadMap] = useState(() => loadGroupReadMap());
   const [firstRunOpen, setFirstRunOpen] = useState(false);
   const [sessionId, setSessionId] = useState('');
   const [personaId, setPersonaId] = useState('');
@@ -231,6 +239,10 @@ export default function App() {
   const lastPluginErrorRef = useRef('');
   const firstRunComfyIdRef = useRef('');
 
+  const groupReadMapRef = useRef(groupReadMap);
+  groupReadMapRef.current = groupReadMap;
+  const groupChats = Array.isArray(state.groupChats) ? state.groupChats : [];
+  const hasStreamingGroupChat = groupChats.some((group) => (group.messages || []).some((message) => message?.status === 'streaming'));
   const current = state.sessions.find((item) => item.id === sessionId) || null;
   currentRef.current = current;
   const persona = state.personas.find((item) => item.id === (current?.personaId || personaId)) || state.personas[0] || null;
@@ -353,7 +365,7 @@ export default function App() {
     try { localStorage.setItem('mingle:studio-advanced-open', open ? '1' : '0'); } catch { /* ignore */ }
   }
   function goView(next) {
-    if (next === 'chat') { closeSettings(); return; }
+    if (next === 'chat') { closeSettings(); setGroupView(false); return; }
     if (next === 'characters') { openSettings('characters'); return; }
     if (next === 'images') { openSettings('images'); return; }
     if (next === 'workflows') { openSettings('workflows'); return; }
@@ -362,6 +374,45 @@ export default function App() {
     if (next === 'library') { setLibraryTab('presets'); openSettings('presets'); return; }
     openSettings('models');
   }
+  /* ---------- G05 群聊入口与未读游标（不改单聊 sessions） ---------- */
+  function markGroupRead(groupId) {
+    if (!groupId) return;
+    const list = Array.isArray(stateRef.current.groupChats) ? stateRef.current.groupChats : [];
+    const group = list.find((item) => item.id === groupId);
+    const messages = Array.isArray(group?.messages) ? group.messages : [];
+    const lastMessage = messages.length ? messages[messages.length - 1] : null;
+    if (!lastMessage?.id) return;
+    const previous = groupReadMapRef.current || {};
+    if (previous[groupId] === lastMessage.id) return;
+    const next = { ...previous, [groupId]: lastMessage.id };
+    groupReadMapRef.current = next;
+    setGroupReadMap(next);
+    saveGroupReadMap(next);
+  }
+  function openGroupView(groupId = '') {
+    const list = Array.isArray(stateRef.current.groupChats) ? stateRef.current.groupChats : [];
+    if (groupId && list.some((item) => item.id === groupId)) setActiveGroupId(groupId);
+    else if (!activeGroupId || !list.some((item) => item.id === activeGroupId)) setActiveGroupId(list[0]?.id || '');
+    setGroupView(true);
+    setSessionMenu(null);
+  }
+  function openGroupList() {
+    openGroupView(activeGroupId);
+  }
+  function openCreateGroup() {
+    setGroupView(true);
+    setSessionMenu(null);
+    setGroupCreateSignal((value) => value + 1);
+  }
+  function handleChangeGroups(next) {
+    setState((old) => {
+      const currentGroups = Array.isArray(old.groupChats) ? old.groupChats : [];
+      const resolved = typeof next === 'function' ? next(currentGroups) : next;
+      if (!Array.isArray(resolved) || resolved === currentGroups) return old;
+      return { ...old, groupChats: resolved };
+    });
+  }
+
   function navigateFromSettings(target, tab = '') {
     if (target === 'library') { const nextTab = tab === 'worldbooks' ? 'worldbooks' : 'presets'; setLibraryTab(nextTab); openSettings(nextTab); return; }
     if (target === 'settings') { openSettings('general'); return; }
@@ -397,6 +448,12 @@ export default function App() {
       next.settings.contextTokenBudget = Math.min(2000000, Math.max(0, Math.round(Number(next.settings.contextTokenBudget) || 0)));
       next.settings.memoryTokenBudget = Math.min(2000000, Math.max(0, Math.round(Number(next.settings.memoryTokenBudget) || 0)));
       next.imagePresets = mergeImagePresets(saved.imagePresets);
+      // G05：群聊独立存储于 state.groupChats；旧数据缺失/非法字段由 G01 归一化。
+      next.groupChats = normalizeGroupChats(saved.groupChats).map((group) => {
+        if (!Array.isArray(group.messages) || !group.messages.some((message) => message.status === 'streaming')) return group;
+        // 上次退出时仍在流式的消息视为被中断：保留已生成内容并标记为已停止，避免重启后一直显示“输入中”。
+        return { ...group, messages: group.messages.map((message) => (message.status === 'streaming' ? { ...message, status: 'stopped', error: '' } : message)) };
+      });
       // 默认 9:16 画布切换为 768×1360；旧版默认 1024×1792 自动迁移一次
       if (!String(next.settings.defaultImageSize || '').trim() || String(next.settings.defaultImageSize) === '1024x1792') {
         next.settings.defaultImageSize = '768x1360';
@@ -718,9 +775,24 @@ export default function App() {
 
   useEffect(() => {
     if (!ready || busyRef.current) return undefined;
+    // 群聊流式输出期间不频繁整份落盘；本轮结束后消息状态变为 done/stopped/error 会再次触发保存。
+    if (hasStreamingGroupChat) return undefined;
     const timer = setTimeout(() => { persistSnapshot(); }, 250);
     return () => clearTimeout(timer);
   }, [state, ready]);
+
+  // G05：群聊视图下维持当前群有效，并把当前群最后一条消息记为已读（游标只存本地，不写入群数据）。
+  useEffect(() => {
+    if (!groupView) return;
+    const list = Array.isArray(state.groupChats) ? state.groupChats : [];
+    const exists = activeGroupId && list.some((item) => item.id === activeGroupId);
+    if (exists) {
+      markGroupRead(activeGroupId);
+      return;
+    }
+    if (list.length) setActiveGroupId(list[0].id);
+    else if (activeGroupId) setActiveGroupId('');
+  }, [groupView, activeGroupId, state.groupChats]);
 
   function restoreChatScroll(sessionIdValue) {
     const el = chatBodyRef.current;
@@ -952,6 +1024,13 @@ export default function App() {
     const interval = setInterval(() => { persistSnapshot(); }, 2000);
     return () => clearInterval(interval);
   }, [ready, busy]);
+
+  // G05：群聊流式期间同样每 2 秒落盘一次（与单聊一致），避免中途关闭软件丢失本轮已生成内容。
+  useEffect(() => {
+    if (!ready || !hasStreamingGroupChat) return undefined;
+    const interval = setInterval(() => { persistSnapshot(); }, 2000);
+    return () => clearInterval(interval);
+  }, [ready, hasStreamingGroupChat]);
 
   useEffect(() => {
     const onUnload = () => {
@@ -5234,7 +5313,7 @@ export default function App() {
             <div className="session-edit-actions"><button onClick={() => setEditingSessionId('')}>取消</button><button className="primary" onClick={() => saveSessionMeta(item)}>保存</button></div>
           </div> : <div className={`session-row ${item.id === current?.id ? 'active' : ''}`} onContextMenu={(event) => { event.preventDefault(); setSessionMenu({ sessionId: item.id, x: Math.min(event.clientX, window.innerWidth - 190), y: Math.min(event.clientY, window.innerHeight - 300) }); }}>
             {batchMode && <input type="checkbox" className="session-check" checked={selectedIds.includes(item.id)} onChange={() => toggleSelected(item.id)} />}
-            <button className="session-select" onClick={() => { if (batchMode) { toggleSelected(item.id); return; } setSessionId(item.id); setPersonaId(item.personaId); }}>
+            <button className="session-select" onClick={() => { if (batchMode) { toggleSelected(item.id); return; } setSessionId(item.id); setPersonaId(item.personaId); setGroupView(false); }}>
               {(() => { const itemPersona = resolvePersona(state, item); return itemPersona?.avatar ? <span className="tavo-session-avatar"><img src={itemPersona.avatar} alt="" /></span> : <span className="tavo-session-avatar" style={{ background: itemPersona?.color || '#337f74' }}>{String(itemPersona?.name || item.title || '?').trim().slice(0, 1) || '?'}</span>; })()}
               <span className="session-copy">
                 <b>{item.title}</b>
@@ -5254,6 +5333,16 @@ export default function App() {
         {!state.personas.length && state.sessions.length > 0 && <div className="session-empty">先导入或新建角色卡，再查看已有对话</div>}
         {!orderedSessions.length && <div className="session-empty">{state.sessions.length ? '没有匹配的对话' : '还没有对话，先选择角色卡开始'}</div>}
       </div>
+      <GroupSidebarSection
+        groups={groupChats}
+        personas={state.personas}
+        readMap={groupReadMap}
+        activeGroupId={activeGroupId}
+        groupView={groupView}
+        onOpenGroupList={openGroupList}
+        onSelectGroup={openGroupView}
+        onNewGroup={openCreateGroup}
+      />
       <nav className="tavo-side-nav" aria-label="功能入口">
         <button type="button" title="角色中心" onClick={() => openSettings('characters')}><Bot size={15} /><span>角色中心</span></button>
         <button type="button" title="图片创作" onClick={() => goView('images')}><WandSparkles size={15} /><span>图片创作</span></button>
@@ -5264,6 +5353,23 @@ export default function App() {
         <button type="button" className="feedback-side-btn" title="遇到报错或使用不便时，一键导出 ZIP 反馈包" onClick={() => setFeedbackOpen(true)}><CircleHelp size={13} />反馈 / 报错导出</button>
       </div>
     </aside>
+      {groupView ? (
+        <GroupChat
+          state={state}
+          groups={groupChats}
+          activeGroupId={activeGroupId}
+          createSignal={groupCreateSignal}
+          onSelectGroup={(groupIdValue) => { setActiveGroupId(groupIdValue || ''); if (groupIdValue) setGroupView(true); }}
+          onBackToChat={() => setGroupView(false)}
+          onBack={() => setGroupView(false)}
+          onChangeGroups={handleChangeGroups}
+          onOpenSettings={openSettings}
+          onToast={setToast}
+          onCreateSignalHandled={() => setGroupCreateSignal(0)}
+          runBurst={runGroupBurst}
+          cancelBurst={cancelGroupBurst}
+        />
+      ) : <>
       <main className="main-panel chat-panel tavo-chat" onDragOver={(event) => { if (event.dataTransfer?.types?.includes('Files')) event.preventDefault(); }} onDrop={handleDrop}>
         <button type="button" className={`chat-settings-toggle ${rightPanelOpen ? 'active' : ''}`} onClick={toggleConversationPanel} title={rightPanelOpen ? '收起对话设置' : '打开对话设置'} aria-label="对话设置"><SlidersHorizontal size={14} /><span>对话设置</span></button>
         {chatBackgroundSrc && <div className="plugin-chat-background" style={{ backgroundImage: `url("${chatBackgroundSrc}")`, opacity: Number(current.background.opacity) || 0.35 }} />}
@@ -5551,6 +5657,7 @@ export default function App() {
         </footer>
       </aside>
     </>}
+      </>}
     </>}
     {sessionMenu && menuSession && <div className="session-menu" style={{ left: sessionMenu.x, top: sessionMenu.y }} onContextMenu={(event) => event.preventDefault()}>
       <button onClick={() => { toggleSessionFlag(menuSession, 'pinned'); setSessionMenu(null); }}><Pin size={14} />{menuSession.pinned ? '取消置顶' : '置顶'}</button>

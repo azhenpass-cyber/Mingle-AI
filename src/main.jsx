@@ -14,6 +14,7 @@ import './confirm.css';
 import './interactions.css';
 import './tick.css';
 import './appearance.css';
+import './groupChat.css';
 import { installButtonFeedback } from './buttonFeedback.js';
 import { installDiagnostics } from './diagnostics.js';
 

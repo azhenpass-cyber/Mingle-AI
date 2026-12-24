@@ -1,0 +1,908 @@
+/* ============================================================
+   G07 QQ 基础互动面板
+   - 独立样式，类名统一 gqi- 前缀，避免影响 GroupChat/单聊
+   - 只使用现有主题变量 --t-*，经典主题下用原有青绿色作回退
+   ============================================================ */
+
+.gqi-root {
+  --gqi-accent: var(--t-accent, #337f74);
+  --gqi-ink: var(--t-ink, #27343a);
+  --gqi-ink-2: var(--t-ink-2, #48575d);
+  --gqi-muted: var(--t-muted, #6b777c);
+  --gqi-surface: var(--t-surface, #fff);
+  --gqi-surface-2: var(--t-surface-2, #f8faf9);
+  --gqi-surface-3: var(--t-surface-3, #eef2f1);
+  --gqi-line: var(--t-line, #e1e6e4);
+  --gqi-line-strong: var(--t-line-strong, #c8d0cd);
+  --gqi-danger: var(--t-danger, #b5483f);
+  --gqi-danger-soft: var(--t-danger-soft, rgba(181, 72, 63, .09));
+  --gqi-accent-soft: var(--t-accent-soft, #e8f0f8);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  color: var(--gqi-ink);
+  font-size: 13px;
+  line-height: 1.45;
+  text-align: left;
+}
+
+.gqi-root *,
+.gqi-root *::before,
+.gqi-root *::after {
+  box-sizing: border-box;
+}
+
+/* G07 接入 GroupChat 后，消息/成员栏里的 gqi-* 小组件不在 .gqi-root 内，补一份同名变量。 */
+.group-chat-page,
+.tavo-group-chat {
+  --gqi-accent: var(--t-accent, #337f74);
+  --gqi-ink: var(--t-ink, #27343a);
+  --gqi-ink-2: var(--t-ink-2, #48575d);
+  --gqi-muted: var(--t-muted, #6b777c);
+  --gqi-surface: var(--t-surface, #fff);
+  --gqi-surface-2: var(--t-surface-2, #f8faf9);
+  --gqi-surface-3: var(--t-surface-3, #eef2f1);
+  --gqi-line: var(--t-line, #e1e6e4);
+  --gqi-line-strong: var(--t-line-strong, #c8d0cd);
+  --gqi-danger: var(--t-danger, #b5483f);
+  --gqi-danger-soft: var(--t-danger-soft, rgba(181, 72, 63, .09));
+  --gqi-accent-soft: var(--t-accent-soft, #e8f0f8);
+}
+
+/* ---------- 面板 ---------- */
+
+.gqi-panel {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--gqi-line);
+  border-radius: 10px;
+  background: var(--gqi-surface);
+}
+
+.gqi-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  margin-bottom: 9px;
+}
+
+.gqi-panel-head > svg {
+  flex: none;
+  color: var(--gqi-accent);
+}
+
+.gqi-panel-title {
+  margin: 0;
+  color: var(--gqi-ink);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.gqi-panel-count {
+  margin-left: auto;
+  color: var(--gqi-muted);
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.gqi-empty {
+  margin: 0;
+  color: var(--gqi-muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.gqi-hint {
+  margin: 8px 0 0;
+  color: var(--gqi-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.gqi-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  margin: 8px 0 0;
+  color: var(--gqi-danger);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.gqi-error > svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+/* ---------- 按钮 ---------- */
+
+.gqi-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 4px 9px;
+  border: 1px solid var(--gqi-line);
+  border-radius: 7px;
+  background: var(--gqi-surface);
+  color: var(--gqi-ink-2);
+  font-size: 12px;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background .15s ease, border-color .15s ease, color .15s ease, opacity .15s ease;
+}
+
+.gqi-btn:hover:not(:disabled) {
+  border-color: var(--gqi-line-strong);
+  background: var(--gqi-surface-3);
+  color: var(--gqi-ink);
+}
+
+.gqi-btn:disabled {
+  opacity: .5;
+  cursor: not-allowed;
+}
+
+.gqi-btn-primary {
+  border-color: var(--gqi-accent);
+  background: var(--gqi-accent);
+  color: var(--t-accent-ink, #fff);
+}
+
+.gqi-btn-primary:hover:not(:disabled) {
+  border-color: var(--gqi-accent);
+  background: var(--gqi-accent);
+  color: var(--t-accent-ink, #fff);
+  opacity: .86;
+}
+
+.gqi-btn-quiet {
+  border-color: transparent;
+  background: transparent;
+}
+
+.gqi-btn-quiet:hover:not(:disabled) {
+  border-color: var(--gqi-line);
+  background: var(--gqi-surface-3);
+}
+
+.gqi-btn-danger {
+  border-color: transparent;
+  background: transparent;
+  color: var(--gqi-danger);
+}
+
+.gqi-btn-danger:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--gqi-danger-soft);
+  color: var(--gqi-danger);
+}
+
+.gqi-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--gqi-muted);
+  cursor: pointer;
+  transition: background .15s ease, color .15s ease, border-color .15s ease;
+}
+
+.gqi-icon-btn:hover:not(:disabled) {
+  border-color: var(--gqi-line);
+  background: var(--gqi-surface-3);
+  color: var(--gqi-ink);
+}
+
+.gqi-icon-btn:disabled {
+  opacity: .5;
+  cursor: not-allowed;
+}
+
+.gqi-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ---------- 群公告 ---------- */
+
+.gqi-announcement-view {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.gqi-announcement-text {
+  margin: 0;
+  color: var(--gqi-ink);
+  font-size: 13px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.gqi-announcement-edit {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.gqi-textarea {
+  width: 100%;
+  min-height: 92px;
+  padding: 9px 10px;
+  border: 1px solid var(--gqi-line);
+  border-radius: 8px;
+  background: var(--t-input, var(--gqi-surface));
+  color: var(--gqi-ink);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.55;
+  resize: vertical;
+  outline: none;
+}
+
+.gqi-textarea::placeholder {
+  color: var(--gqi-muted);
+  opacity: .82;
+}
+
+.gqi-textarea:hover {
+  border-color: var(--gqi-line-strong);
+}
+
+.gqi-textarea:focus {
+  border-color: var(--gqi-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--gqi-accent) 18%, transparent);
+}
+
+.gqi-textarea.is-over {
+  border-color: var(--gqi-danger);
+}
+
+.gqi-textarea:disabled {
+  opacity: .68;
+}
+
+.gqi-announcement-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.gqi-count {
+  color: var(--gqi-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.gqi-count.is-over {
+  color: var(--gqi-danger);
+  font-weight: 600;
+}
+
+/* ---------- 置顶消息 ---------- */
+
+.gqi-pin-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gqi-pin-row {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--gqi-line);
+  border-radius: 8px;
+  background: var(--gqi-surface-2);
+}
+
+.gqi-pin-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 9px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: default;
+}
+
+.gqi-pin-jump {
+  cursor: pointer;
+}
+
+.gqi-pin-jump:hover {
+  background: var(--gqi-surface-3);
+}
+
+.gqi-pin-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--gqi-muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.gqi-pin-meta b {
+  overflow: hidden;
+  color: var(--gqi-ink-2);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gqi-pin-meta em {
+  flex: none;
+  color: var(--gqi-muted);
+  font-style: normal;
+}
+
+.gqi-pin-text {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--gqi-ink);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.gqi-pin-unpin {
+  flex: none;
+  align-self: flex-start;
+  margin: 5px 5px 0 0;
+}
+
+/* ---------- 引用提示 ---------- */
+
+.gqi-reply-bar {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  padding: 7px 6px 7px 9px;
+  border: 1px solid var(--gqi-line);
+  border-left: 3px solid var(--gqi-accent);
+  border-radius: 8px;
+  background: var(--gqi-surface-2);
+}
+
+.gqi-reply-bar.is-deleted {
+  border-left-color: var(--gqi-danger);
+  background: var(--gqi-danger-soft);
+}
+
+.gqi-reply-main {
+  flex: 1;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: default;
+}
+
+button.gqi-reply-main {
+  cursor: pointer;
+}
+
+button.gqi-reply-main:hover .gqi-reply-label {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.gqi-reply-main > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--gqi-accent);
+}
+
+.gqi-reply-bar.is-deleted .gqi-reply-main > svg {
+  color: var(--gqi-danger);
+}
+
+.gqi-reply-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.gqi-reply-label {
+  overflow: hidden;
+  color: var(--gqi-ink-2);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gqi-reply-text {
+  overflow: hidden;
+  color: var(--gqi-muted);
+  font-size: 12px;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 消息气泡里的引用摘要（GroupChat 集成样式） */
+.gqi-reply-quote {
+  min-width: 0;
+  max-width: min(100%, 420px);
+  padding: 5px 8px;
+  border-left: 2px solid var(--gqi-line-strong, #c8d0cd);
+  border-radius: 7px;
+  background: var(--gqi-surface-2, #f8faf9);
+}
+
+.gqi-reply-quote.is-deleted {
+  border-left-color: var(--gqi-danger, #b5483f);
+  background: var(--gqi-danger-soft, rgba(181, 72, 63, .09));
+}
+
+.gqi-reply-quote-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: default;
+}
+
+button.gqi-reply-quote-main {
+  cursor: pointer;
+}
+
+button.gqi-reply-quote-main:hover .gqi-reply-label {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.gqi-reply-quote-main > svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--gqi-accent, #337f74);
+}
+
+.gqi-reply-quote.is-deleted .gqi-reply-quote-main > svg {
+  color: var(--gqi-danger, #b5483f);
+}
+
+.group-msg-user .gqi-reply-quote {
+  align-self: flex-end;
+}
+
+/* ---------- 成员管理 ---------- */
+
+.gqi-member-list {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.gqi-member-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 0;
+}
+
+.gqi-member-row + .gqi-member-row {
+  border-top: 1px solid var(--gqi-line);
+}
+
+.gqi-member-row.is-muted .gqi-member-copy b {
+  color: var(--gqi-muted);
+}
+
+.gqi-member-row.is-disabled {
+  opacity: .66;
+}
+
+.gqi-member-copy {
+  flex: 1 1 96px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.gqi-member-copy b {
+  overflow: hidden;
+  color: var(--gqi-ink);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gqi-member-copy span {
+  color: var(--gqi-muted);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.gqi-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  overflow: hidden;
+  border-radius: 50%;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.gqi-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.gqi-member-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 3px;
+  margin-left: auto;
+}
+
+.gqi-member-actions .gqi-btn {
+  min-height: 26px;
+  padding: 3px 7px;
+}
+
+/* ---------- 单条消息操作 ---------- */
+
+.gqi-msg-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.gqi-msg-actions .gqi-btn {
+  min-height: 26px;
+  padding: 3px 7px;
+}
+
+.gqi-msg-actions.is-compact .gqi-btn {
+  padding: 3px 6px;
+}
+
+.gqi-msg-actions.is-compact .gqi-btn-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---------- 系统消息 ---------- */
+
+.gqi-system-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: var(--gqi-surface-2);
+  color: var(--gqi-ink-2);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.gqi-system-notice > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--gqi-muted);
+}
+
+.gqi-system-notice.is-error {
+  background: var(--gqi-danger-soft);
+  color: var(--gqi-danger);
+}
+
+.gqi-system-notice.is-error > svg {
+  color: var(--gqi-danger);
+}
+
+.gqi-system-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+button.gqi-system-text {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+button.gqi-system-text:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.gqi-system-list-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 220px;
+  overflow: auto;
+}
+
+/* ---------- 未读 / @ ---------- */
+
+.gqi-unread-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--gqi-ink-2);
+  font-size: 12px;
+}
+
+.gqi-unread-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  gap: 1px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--t-badge, var(--gqi-accent));
+  color: var(--t-accent-ink, #fff);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.gqi-unread-badge.has-mention {
+  background: var(--gqi-danger);
+  color: #fff;
+}
+
+.gqi-unread-panel .gqi-panel-head .gqi-panel-count {
+  margin-left: auto;
+}
+
+.gqi-unread-panel .gqi-panel-head .gqi-unread-badge {
+  margin-left: 2px;
+}
+
+.gqi-mention-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 6px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--gqi-accent-soft);
+  color: var(--gqi-accent);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+
+.gqi-mention-badge.is-all {
+  border-color: var(--gqi-line);
+  background: var(--gqi-surface-2);
+  color: var(--gqi-ink-2);
+}
+
+/* ---------- GroupChat 集成 ---------- */
+
+.group-g07-announcement-wrap {
+  flex: 0 0 auto;
+  padding: 10px 16px 0;
+}
+
+.group-g07-announcement-wrap .gqi-panel {
+  width: min(860px, 100%);
+  margin: 0 auto;
+}
+
+.group-g07-pinned-wrap {
+  flex: 0 0 auto;
+  padding: 10px 20px 0;
+}
+
+.group-g07-pinned-wrap:empty {
+  display: none;
+}
+
+.group-g07-pinned-wrap .gqi-panel {
+  width: min(860px, 100%);
+  margin: 0 auto;
+  padding: 8px 10px;
+}
+
+.group-g07-pinned-wrap .gqi-panel-head {
+  margin-bottom: 6px;
+}
+
+.group-g07-msg-tools {
+  display: flex;
+  justify-content: flex-start;
+  max-width: 100%;
+  opacity: .68;
+  transition: opacity .15s ease;
+}
+
+.group-msg:hover .group-g07-msg-tools,
+.group-msg:focus-within .group-g07-msg-tools,
+.group-msg-user .group-g07-msg-tools {
+  opacity: 1;
+}
+
+.group-msg-user .group-g07-msg-tools {
+  justify-content: flex-end;
+}
+
+.group-g07-msg-tools .gqi-msg-actions,
+.group-g07-system-tools .gqi-msg-actions {
+  gap: 2px;
+}
+
+.group-g07-msg-tools .gqi-btn,
+.group-g07-system-tools .gqi-btn {
+  min-height: 24px;
+  padding: 2px 6px;
+}
+
+.group-g07-system-tools {
+  display: inline-flex;
+  align-items: center;
+  opacity: .58;
+  transition: opacity .15s ease;
+}
+
+.group-msg-system:hover .group-g07-system-tools,
+.group-msg-system:focus-within .group-g07-system-tools {
+  opacity: 1;
+}
+
+/* G05 的引用条放在输入框上方 */
+.group-composer-wrap > .gqi-reply-bar {
+  margin: 0 0 6px;
+}
+
+/* 被 @ 的消息轻量高亮，不替换原有气泡颜色 */
+.group-msg.group-g07-mentioned .group-msg-bubble {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--gqi-accent, #337f74) 44%, transparent);
+  border-radius: 10px;
+}
+
+.group-msg.group-g07-mentioned .group-msg-bot-bubble {
+  padding: 5px 8px;
+  background: color-mix(in srgb, var(--gqi-accent-soft, #e8f0f8) 58%, transparent);
+}
+
+/* 从引用/置顶跳转到原消息时的短暂提示 */
+.group-msg.group-g07-flash {
+  border-radius: 12px;
+  animation: g07MessageFlash 1.4s ease;
+}
+
+@keyframes g07MessageFlash {
+  0% {
+    background: color-mix(in srgb, var(--gqi-accent-soft, #e8f0f8) 88%, transparent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--gqi-accent, #337f74) 30%, transparent);
+  }
+  100% {
+    background: transparent;
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+/* 成员栏里的 G07 操作按钮 */
+.group-member-row .gqi-member-actions {
+  width: auto;
+  margin-left: 0;
+  padding: 0 6px 6px 46px;
+  justify-content: flex-start;
+}
+
+.group-member-row .gqi-member-actions .gqi-btn {
+  min-height: 24px;
+  padding: 2px 6px;
+}
+
+/* 侧栏未读沿用 G05 位置，但使用 G07 徽标（含 @ 提示） */
+.gqi-unread-badge.group-side-unread {
+  display: inline-flex;
+  place-items: unset;
+  background: var(--t-badge, var(--t-accent, #111));
+  color: var(--t-accent-ink, #fff);
+}
+
+.gqi-unread-badge.group-side-unread.has-mention {
+  background: var(--gqi-danger, #b5483f);
+  color: #fff;
+}
+
+/* ---------- 响应式 ---------- */
+
+@media (max-width: 760px) {
+  .group-g07-announcement-wrap,
+  .group-g07-pinned-wrap {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+
+  .group-member-row .gqi-member-actions {
+    padding-left: 6px;
+  }
+}
+
+@media (max-width: 620px) {
+  .gqi-member-actions {
+    width: 100%;
+    justify-content: flex-start;
+    margin-left: 38px;
+  }
+
+  .gqi-pin-text {
+    -webkit-line-clamp: 3;
+  }
+}

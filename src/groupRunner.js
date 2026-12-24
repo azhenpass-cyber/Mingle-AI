@@ -1,0 +1,1060 @@
+/**
+ * G04 群聊多 API 顺序执行器（纯逻辑，不依赖 React / Electron）。
+ *
+ * 通过现有聊天 IPC（startChat / onChatEvent / cancelChat / offChatEvent）逐个成员生成群消息；
+ * 群消息只写在本地的 workingGroup 副本上，并通过 onUpdate(nextGroup, event) 回传，绝不写单聊 sessions。
+ *
+ * 约定：
+ * - runGroupBurst({ group, triggerMessage, onUpdate, signal, chatClient, state, ... })
+ *   - group：当前群（含已由 UI 追加的 triggerMessage；若 triggerMessage 不在 messages 里，本函数会补入一份副本）。
+ *   - triggerMessage：本轮触发消息；支持消息对象或字符串；不传则用群内最后一条非系统消息作为触发。
+ *   - onUpdate(nextGroup, event)：每次内容/状态变化都回传新的 group；event.type 见下方事件协议。
+ *   - signal：AbortSignal；中止时取消当前请求、保留已生成内容、把当前消息标 stopped、停止后续成员。
+ *   - chatClient：默认取 window.mingle；测试可注入 { startChat, onChatEvent, offChatEvent, cancelChat }。
+ *   - state：用于解析成员接口、角色卡/预设/世界书（只读，不修改）。
+ *   - onlyMemberId / failedMessageId：可选，供 UI 的“重试该成员”使用。onlyMemberId 时只执行该成员，不
+ *     调用导演、不续聊、不重置整轮；failedMessageId 若仍在群里会先移除旧失败消息再生成一条新消息。
+ *   - planTurns / buildMessages / isPassText / nextTurnBudget / parseMentions：可注入 G02/G03/G01 的对应函数；
+ *     默认在文件顶部接入 src/groupDirector.js、src/groupPrompt.js、src/groupChatCore.js。
+ * - 导演续聊：初始批次用用户触发消息规划；之后若 plan.end === false 且 allowBotToBot 允许，则把刚生成的
+ *   bot 消息作为新 trigger 再次规划，直到 end、预算用完或没有新成员。
+ * - 事件协议：
+ *   { type:'burst-start', groupId, triggerId }
+ *   { type:'member-start', groupId, memberId, memberName, messageId, requestId, providerId, model, attempt, fallback, retry }
+ *   { type:'delta', groupId, memberId, memberName, messageId, requestId, delta, reasoningDelta, content, attempt, fallback }
+ *   { type:'member-done', groupId, memberId, memberName, messageId, requestId, content, usage, attempt, fallback }
+ *   { type:'member-skipped', groupId, memberId, memberName, messageId, requestId, attempt, fallback }
+ *   { type:'member-stopped', groupId, memberId, memberName, messageId, requestId, content, attempt, fallback }
+ *   { type:'member-error', groupId, memberId, memberName, messageId, requestId, error, attempt, fallback, willRetry, final }
+ *   { type:'system', groupId, messageId, content, stopReason }
+ *   { type:'burst-end', groupId, reason, stopped, turns, replies, skipped, failed, startedAt, endedAt }
+ * - 结果：{ group, stopReason, stopped, turns, replies, skipped, failed, usage, startedAt, endedAt }。
+ *   stopReason：'user' | 'limit' | 'director-end' | 'empty' | 'bot-to-bot-disabled' | 'no-members' |
+ *               'client-unavailable' | 'director-error' | 'retry'。
+ *
+ * 说明（避免与单聊全局监听冲突）：
+ * - 每个请求使用唯一 requestId（前缀 grp-），事件处理只认自己的 requestId；退出时一定 offChatEvent。
+ * - 当前仓库的 chat:event 只提供 delta/done/error/aborted，没有 usage；真实 usage 若出现在事件或
+ *   startChat 返回值里会被累计，否则按字符数 / 4 估算 token，并同时记录字符数。
+ */
+
+import { isPassText as coreIsPassText, nextTurnBudget as coreNextTurnBudget, parseMentions as coreParseMentions } from './groupChatCore.js';
+import { planGroupTurns as directorPlanGroupTurns } from './groupDirector.js';
+import { buildGroupMemberMessages as promptBuildGroupMemberMessages } from './groupPrompt.js';
+
+const DEFAULT_SETTINGS = Object.freeze({
+  allowBotToBot: true,
+  maxConsecutiveBotTurns: 4,
+  maxTurnsPerBurst: 6,
+  directorMode: 'rules',
+});
+
+const stamp = () => new Date().toISOString();
+let serial = 0;
+const uid = (prefix) => `${prefix}-${Date.now().toString(36)}-${(++serial).toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+const ACTIVE_BURSTS = new Map();
+const finiteNumber = (value) => {
+  const num = Number(value);
+  return Number.isFinite(num) ? num : 0;
+};
+const clampInt = (value, min, max, fallback) => {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(num)));
+};
+const errorText = (error) => {
+  const raw = typeof error === 'string' ? error : (error?.message || '');
+  return String(raw || '').trim() || '请求失败。';
+};
+
+/** 无注入或注入函数异常时的 PASS 兜底识别。 */
+function fallbackIsPassText(text) {
+  const value = String(text ?? '').trim();
+  if (!value) return false;
+  return /^(?:pass|\[pass\]|（不发言）|\(不发言\)|跳过|沉默)$/i.test(value);
+}
+
+/** 无 G01 时的保守剩余轮次估算：数最后一条用户消息之后的机器人消息。 */
+function fallbackNextTurnBudget(group, trigger) {
+  const settings = group?.settings && typeof group.settings === 'object' ? group.settings : {};
+  const maxConsecutive = clampInt(settings.maxConsecutiveBotTurns, 1, 10, 4);
+  const maxPerBurst = clampInt(settings.maxTurnsPerBurst, 1, 50, 6);
+  const cap = Math.min(maxConsecutive, maxPerBurst);
+  const messages = Array.isArray(group?.messages) ? group.messages : [];
+  let count = 0;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const message = messages[i];
+    if (!message) continue;
+    if (message.senderType === 'user' || message.senderId === 'user') break;
+    if (message.senderType === 'bot') count += 1;
+  }
+  return Math.max(0, cap - count);
+}
+
+/** 无 G01 时的简化 @ 解析（只用于给群消息回填 mentions，G02 仍会自行判断）。 */
+function fallbackParseMentions(text, members) {
+  const value = String(text ?? '');
+  const memberIds = [];
+  for (const member of Array.isArray(members) ? members : []) {
+    if (!member || !member.id || !member.name) continue;
+    if (value.includes(`@${member.name}`)) memberIds.push(member.id);
+  }
+  return { memberIds, all: /@全体成员|@all(?![A-Za-z0-9_])/i.test(value), text: value };
+}
+
+function resolveChatClient(candidate) {
+  const client = candidate
+    || (typeof globalThis !== 'undefined' && globalThis.window?.mingle)
+    || (typeof globalThis !== 'undefined' && globalThis.mingle)
+    || null;
+  if (!client || typeof client.startChat !== 'function' || typeof client.onChatEvent !== 'function'
+    || typeof client.offChatEvent !== 'function') return null;
+  return client;
+}
+
+function cloneUsage(raw) {
+  const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const rawMembers = source.byMember && typeof source.byMember === 'object' && !Array.isArray(source.byMember) ? source.byMember : {};
+  const byMember = {};
+  for (const [memberId, value] of Object.entries(rawMembers)) {
+    if (value && typeof value === 'object' && !Array.isArray(value)) byMember[memberId] = { ...value };
+  }
+  return {
+    ...source,
+    turns: finiteNumber(source.turns),
+    promptTokens: finiteNumber(source.promptTokens),
+    completionTokens: finiteNumber(source.completionTokens),
+    estimatedCost: finiteNumber(source.estimatedCost),
+    byMember,
+  };
+}
+
+function ensureMemberUsage(usage, memberId) {
+  const base = usage.byMember[memberId] && typeof usage.byMember[memberId] === 'object' ? usage.byMember[memberId] : {};
+  const entry = {
+    turns: finiteNumber(base.turns),
+    promptTokens: finiteNumber(base.promptTokens),
+    completionTokens: finiteNumber(base.completionTokens),
+    cost: finiteNumber(base.cost),
+    estimatedPromptChars: finiteNumber(base.estimatedPromptChars),
+    estimatedCompletionChars: finiteNumber(base.estimatedCompletionChars),
+    ...base,
+  };
+  entry.turns = finiteNumber(entry.turns);
+  entry.promptTokens = finiteNumber(entry.promptTokens);
+  entry.completionTokens = finiteNumber(entry.completionTokens);
+  entry.cost = finiteNumber(entry.cost);
+  entry.estimatedPromptChars = finiteNumber(entry.estimatedPromptChars);
+  entry.estimatedCompletionChars = finiteNumber(entry.estimatedCompletionChars);
+  usage.byMember[memberId] = entry;
+  return entry;
+}
+
+function extractUsage(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const usage = raw.usage && typeof raw.usage === 'object' ? raw.usage : raw;
+  const pick = (...keys) => {
+    for (const key of keys) {
+      if (usage[key] === undefined || usage[key] === null || usage[key] === '') continue;
+      const num = Number(usage[key]);
+      if (Number.isFinite(num)) return num;
+    }
+    return null;
+  };
+  const promptTokens = pick('prompt_tokens', 'promptTokens', 'input_tokens', 'inputTokens');
+  const completionTokens = pick('completion_tokens', 'completionTokens', 'output_tokens', 'outputTokens');
+  const cost = pick('total_cost', 'totalCost', 'estimatedCost', 'cost');
+  if (promptTokens === null && completionTokens === null && cost === null) return null;
+  return { promptTokens, completionTokens, cost };
+}
+
+function messagesCharCount(messages) {
+  let total = 0;
+  for (const message of Array.isArray(messages) ? messages : []) {
+    if (!message) continue;
+    total += String(message.content ?? '').length;
+  }
+  return total;
+}
+
+function readRemainingBudget(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) return Math.max(0, Math.floor(value));
+  if (value && typeof value === 'object') {
+    for (const key of ['remaining', 'remainingTurns', 'left', 'budget']) {
+      const num = Number(value[key]);
+      if (Number.isFinite(num)) return Math.max(0, Math.floor(num));
+    }
+  }
+  return null;
+}
+
+function normalizePlanResult(plan) {
+  if (!plan) return { order: [], end: true, reason: '', eventCard: null };
+  if (Array.isArray(plan)) {
+    const order = plan.map((item) => (typeof item === 'string' ? item : (item?.memberId || item?.id || ''))).filter(Boolean);
+    return { order, end: order.length === 0, reason: '', eventCard: null };
+  }
+  const order = (Array.isArray(plan.order) ? plan.order : [])
+    .map((item) => (typeof item === 'string' ? item : (item?.memberId || item?.id || '')))
+    .filter(Boolean);
+  return {
+    order,
+    end: plan.end === true,
+    reason: typeof plan.reason === 'string' ? plan.reason : '',
+    eventCard: plan.eventCard || null,
+  };
+}
+
+function isAvailableMember(member) {
+  return Boolean(member) && member.enabled !== false && member.muted !== true;
+}
+
+function lastMessageExcludingTrigger(messages, trigger) {
+  const list = Array.isArray(messages) ? messages : [];
+  if (!trigger || !trigger.id) {
+    for (let i = list.length - 1; i >= 0; i -= 1) if (list[i] && list[i].senderType !== 'system') return list[i];
+    return list[list.length - 1] || null;
+  }
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const message = list[i];
+    if (message && message.id !== trigger.id && message.senderType !== 'system') return message;
+  }
+  return null;
+}
+
+function normalizeTriggerCopy(message, state, groupId, fallbackName) {
+  if (!message || typeof message !== 'object' || Array.isArray(message)) return null;
+  return {
+    senderType: 'user',
+    senderId: 'user',
+    senderName: fallbackName || String(state?.settings?.userName || '群主'),
+    content: '',
+    mentions: [],
+    replyTo: '',
+    images: [],
+    status: 'done',
+    error: '',
+    turnIndex: 0,
+    requestId: '',
+    meta: { groupId },
+    createdAt: stamp(),
+    ...message,
+    id: message.id || uid('gmsg-trigger'),
+  };
+}
+
+function stringTrigger(content, state, groupId) {
+  const text = String(content || '').trim();
+  if (!text) return null;
+  return {
+    id: uid('gmsg-trigger'),
+    senderType: 'user',
+    senderId: 'user',
+    senderName: String(state?.settings?.userName || '群主'),
+    content: text,
+    mentions: [],
+    replyTo: '',
+    images: [],
+    status: 'done',
+    error: '',
+    turnIndex: 0,
+    requestId: '',
+    meta: { groupId, autoTrigger: true },
+    createdAt: stamp(),
+  };
+}
+
+/**
+ * 解析成员的聊天接口与备用接口。
+ * 返回 { provider, providerId, model, usedFallback, fallbackProvider, fallbackProviderId, fallbackModel,
+ *        hasFallback, error }；无可用接口时不抛错，provider 为 null 且给出中文 error。
+ */
+export function resolveMemberProvider(member, state) {
+  const providers = Array.isArray(state?.providers) ? state.providers.filter((item) => item && item.type === 'chat') : [];
+  const find = (id) => (id ? providers.find((item) => item.id === id) || null : null);
+  const primaryProvider = find(member?.providerId);
+  const fallbackProvider = find(member?.fallbackProviderId);
+  const primaryModel = primaryProvider ? String(member?.model || primaryProvider.model || '') : '';
+  const fallbackModel = fallbackProvider ? String(member?.fallbackModel || fallbackProvider.model || '') : '';
+  if (primaryProvider) {
+    return {
+      provider: primaryProvider,
+      providerId: primaryProvider.id,
+      model: primaryModel,
+      usedFallback: false,
+      fallbackProvider,
+      fallbackProviderId: fallbackProvider ? fallbackProvider.id : '',
+      fallbackModel,
+      hasFallback: Boolean(fallbackProvider),
+      error: '',
+    };
+  }
+  if (fallbackProvider) {
+    return {
+      provider: fallbackProvider,
+      providerId: fallbackProvider.id,
+      model: fallbackModel,
+      usedFallback: true,
+      fallbackProvider: null,
+      fallbackProviderId: '',
+      fallbackModel: '',
+      hasFallback: false,
+      error: '',
+    };
+  }
+  const memberName = member?.name || member?.id || '未知成员';
+  return {
+    provider: null,
+    providerId: '',
+    model: '',
+    usedFallback: false,
+    fallbackProvider: null,
+    fallbackProviderId: '',
+    fallbackModel: '',
+    hasFallback: false,
+    error: member?.providerId
+      ? `成员「${memberName}」配置的聊天接口不存在或不可用。`
+      : `成员「${memberName}」未配置聊天接口。`,
+  };
+}
+
+/** 取消指定群正在进行的本轮（signal 中止，当前请求会调用 cancelChat）。 */
+export function cancelGroupBurst(groupId) {
+  const key = typeof groupId === 'string' || typeof groupId === 'number' ? String(groupId) : String(groupId?.id || '');
+  const entry = ACTIVE_BURSTS.get(key);
+  if (!entry) return false;
+  try {
+    entry.controller.abort();
+  } catch {
+    return false;
+  }
+  return true;
+}
+
+/** cancelGroupBurst 的别名。 */
+export function stopGroup(groupId) {
+  return cancelGroupBurst(groupId);
+}
+
+/**
+ * 启动一轮群聊顺序生成。
+ * 不会抛“无 provider/无成员/无客户端”这类运行期错误，而是返回明确结果并写系统消息。
+ */
+export async function runGroupBurst(options = {}) {
+  const input = options && typeof options === 'object' ? options : {};
+  const groupInput = input.group;
+  if (!groupInput || typeof groupInput !== 'object' || Array.isArray(groupInput)) {
+    throw new TypeError('runGroupBurst 需要一个群对象。');
+  }
+  const groupId = String(groupInput.id || '');
+  const state = input.state || null;
+  const onUpdate = typeof input.onUpdate === 'function' ? input.onUpdate : () => {};
+  const client = resolveChatClient(input.chatClient);
+  const eventTimeoutMs = Number.isFinite(Number(input.eventTimeoutMs)) ? Math.max(0, Number(input.eventTimeoutMs)) : 1000;
+  const deps = {
+    planTurns: input.planTurns || directorPlanGroupTurns,
+    buildMessages: input.buildMessages || promptBuildGroupMemberMessages,
+    isPassText: input.isPassText || coreIsPassText || fallbackIsPassText,
+    nextTurnBudget: input.nextTurnBudget || coreNextTurnBudget || fallbackNextTurnBudget,
+    parseMentions: input.parseMentions || coreParseMentions || fallbackParseMentions,
+  };
+
+  const rawSettings = groupInput.settings && typeof groupInput.settings === 'object' ? { ...groupInput.settings } : {};
+  const settings = { ...DEFAULT_SETTINGS, ...rawSettings };
+  const maxConsecutive = clampInt(settings.maxConsecutiveBotTurns, 1, 10, 4);
+  const maxTurnsPerBurst = clampInt(settings.maxTurnsPerBurst, 1, 50, 6);
+  const allowBotToBot = settings.allowBotToBot !== false;
+  const retryOnlyMemberId = input.onlyMemberId ? String(input.onlyMemberId) : '';
+  const retryFailedMessageId = input.failedMessageId ? String(input.failedMessageId) : '';
+  const startedAt = stamp();
+
+  let workingGroup = {
+    ...groupInput,
+    members: Array.isArray(groupInput.members) ? groupInput.members.slice() : [],
+    messages: Array.isArray(groupInput.messages) ? groupInput.messages.slice() : [],
+    settings: rawSettings,
+    usage: cloneUsage(groupInput.usage),
+  };
+
+  // 同一群同时只保留一轮；新的一轮会中止旧的一轮，避免重复生成和监听串台。
+  const controller = new AbortController();
+  const entry = { groupId, controller, currentRequestId: '', startedAt };
+  const previous = ACTIVE_BURSTS.get(groupId);
+  if (previous && previous !== entry) {
+    try { previous.controller.abort(); } catch { /* ignore */ }
+  }
+  ACTIVE_BURSTS.set(groupId, entry);
+  const externalSignal = input.signal && typeof input.signal.addEventListener === 'function' ? input.signal : null;
+  let externalAbortHandler = null;
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      try { controller.abort(); } catch { /* ignore */ }
+    } else {
+      externalAbortHandler = () => {
+        try { controller.abort(); } catch { /* ignore */ }
+      };
+      externalSignal.addEventListener('abort', externalAbortHandler, { once: true });
+    }
+  }
+  const burstSignal = controller.signal;
+
+  const publish = (event = {}) => {
+    onUpdate(workingGroup, { groupId, at: stamp(), ...event });
+  };
+
+  const replaceMessage = (messageId, updater) => {
+    let changed = false;
+    const messages = workingGroup.messages.map((message) => {
+      if (!message || message.id !== messageId) return message;
+      const next = updater(message);
+      if (next !== message) changed = true;
+      return next;
+    });
+    if (changed) workingGroup = { ...workingGroup, messages, updatedAt: stamp() };
+    return changed;
+  };
+
+  const appendMessage = (message) => {
+    workingGroup = { ...workingGroup, messages: [...workingGroup.messages, message], updatedAt: stamp() };
+  };
+
+  const appendSystemMessage = (content, meta = {}) => {
+    const message = {
+      id: uid('gmsg-sys'),
+      senderType: 'system',
+      senderId: 'system',
+      senderName: '系统',
+      content,
+      mentions: [],
+      replyTo: '',
+      images: [],
+      status: 'done',
+      error: '',
+      turnIndex: 0,
+      requestId: '',
+      meta: { ...meta },
+      createdAt: stamp(),
+    };
+    appendMessage(message);
+    publish({ type: 'system', messageId: message.id, content, stopReason: meta.stopReason || '' });
+    return message;
+  };
+
+  const recordTurnStart = (memberId) => {
+    const next = cloneUsage(workingGroup.usage);
+    next.turns += 1;
+    const memberUsage = ensureMemberUsage(next, memberId);
+    memberUsage.turns += 1;
+    workingGroup = { ...workingGroup, usage: next, updatedAt: stamp() };
+  };
+
+  const recordAttemptUsage = ({ memberId, promptChars, completionChars, realUsage }) => {
+    const real = extractUsage(realUsage);
+    const next = cloneUsage(workingGroup.usage);
+    const memberUsage = ensureMemberUsage(next, memberId);
+    const estimatedPrompt = Math.ceil(Math.max(0, promptChars) / 4);
+    const estimatedCompletion = Math.ceil(Math.max(0, completionChars) / 4);
+    const promptTokens = real && real.promptTokens !== null ? real.promptTokens : estimatedPrompt;
+    const completionTokens = real && real.completionTokens !== null ? real.completionTokens : estimatedCompletion;
+    const cost = real && real.cost !== null ? real.cost : 0;
+    next.promptTokens += promptTokens;
+    next.completionTokens += completionTokens;
+    next.estimatedCost = Number((next.estimatedCost + cost).toFixed(8));
+    next.estimatedPromptChars = finiteNumber(next.estimatedPromptChars) + Math.max(0, promptChars);
+    next.estimatedCompletionChars = finiteNumber(next.estimatedCompletionChars) + Math.max(0, completionChars);
+    memberUsage.promptTokens += promptTokens;
+    memberUsage.completionTokens += completionTokens;
+    memberUsage.cost = Number((memberUsage.cost + cost).toFixed(8));
+    memberUsage.estimatedPromptChars += Math.max(0, promptChars);
+    memberUsage.estimatedCompletionChars += Math.max(0, completionChars);
+    workingGroup = { ...workingGroup, usage: next, updatedAt: stamp() };
+  };
+
+  // 重试某成员时先移除旧的失败消息（若调用方还没移除），避免同一条失败消息残留。
+  let retryTriggerCandidate = null;
+  if (retryOnlyMemberId && retryFailedMessageId) {
+    const failedIndex = workingGroup.messages.findIndex((message) => message && message.id === retryFailedMessageId);
+    if (failedIndex > 0) {
+      for (let i = failedIndex - 1; i >= 0; i -= 1) {
+        const candidate = workingGroup.messages[i];
+        if (candidate && candidate.senderType !== 'system') { retryTriggerCandidate = candidate; break; }
+      }
+    }
+    const exists = failedIndex >= 0;
+    if (exists) {
+      workingGroup = {
+        ...workingGroup,
+        messages: workingGroup.messages.filter((message) => !message || message.id !== retryFailedMessageId),
+        updatedAt: stamp(),
+      };
+    }
+  }
+
+  // 触发消息：UI 已经 append 的消息不重复追加（按 id 去重）。
+  let trigger = null;
+  if (typeof input.triggerMessage === 'string') trigger = stringTrigger(input.triggerMessage, state, groupId);
+  else if (input.triggerMessage && typeof input.triggerMessage === 'object' && !Array.isArray(input.triggerMessage)) {
+    trigger = normalizeTriggerCopy(input.triggerMessage, state, groupId);
+  }
+  if (trigger && trigger.id) {
+    const existing = workingGroup.messages.find((message) => message && message.id === trigger.id);
+    if (existing) trigger = existing;
+    else if (!retryOnlyMemberId) appendMessage(trigger);
+    // 重试时不追加新的用户消息；trigger 仅作为提示词的“当前触发”。
+  } else if (retryOnlyMemberId) {
+    // 重试时优先用失败消息的前一条非系统消息作为触发；没有则退回最后一条用户消息。
+    trigger = retryTriggerCandidate;
+    if (!trigger) {
+      const messages = workingGroup.messages;
+      for (let i = messages.length - 1; i >= 0; i -= 1) {
+        if (messages[i] && (messages[i].senderType === 'user' || messages[i].senderId === 'user')) { trigger = messages[i]; break; }
+      }
+      if (!trigger) trigger = lastMessageExcludingTrigger(messages, null);
+    }
+  } else {
+    trigger = lastMessageExcludingTrigger(workingGroup.messages, null);
+  }
+
+  const lastMessageBeforeTurn = (triggerForPlan) => lastMessageExcludingTrigger(workingGroup.messages, triggerForPlan);
+
+  const callDirector = async (remaining, triggerForPlan = trigger) => {
+    if (typeof deps.planTurns !== 'function') throw new Error('尚未接入群聊导演模块（planGroupTurns）。');
+    const plan = await deps.planTurns({
+      group: workingGroup,
+      trigger: triggerForPlan,
+      triggerMessage: triggerForPlan,
+      userMentions: Array.isArray(triggerForPlan?.mentions) ? triggerForPlan.mentions.slice() : [],
+      lastMessage: lastMessageBeforeTurn(triggerForPlan),
+      remainingBudget: remaining,
+      directorMode: settings.directorMode || 'rules',
+      allowBotToBot,
+      state,
+    });
+    return normalizePlanResult(plan);
+  };
+
+  const buildMessagesFor = async (member, directorNote, triggerForPrompt = trigger) => {
+    if (typeof deps.buildMessages !== 'function') throw new Error('尚未接入群聊提示词模块（buildGroupMemberMessages）。');
+    const personas = Array.isArray(state?.personas) ? state.personas : [];
+    const presets = Array.isArray(state?.presets) ? state.presets : [];
+    const persona = personas.find((item) => item && item.id === member.personaId) || null;
+    const preset = presets.find((item) => item && item.id === member.presetId)
+      || presets.find((item) => item && item.id === state?.settings?.defaultPresetId)
+      || null;
+    const appearanceArchive = member.personaId && state?.appearanceArchives && typeof state.appearanceArchives === 'object'
+      ? state.appearanceArchives[member.personaId] || null
+      : null;
+    const built = await deps.buildMessages({
+      group: workingGroup,
+      member,
+      trigger: triggerForPrompt,
+      triggerMessage: triggerForPrompt,
+      transcript: workingGroup.messages,
+      summary: workingGroup.summary || '',
+      announcement: workingGroup.announcement || '',
+      userDescription: state?.settings?.userDescription || '',
+      userName: state?.settings?.userName || '你',
+      persona,
+      preset,
+      worldBooks: Array.isArray(state?.worldBooks) ? state.worldBooks : [],
+      appearanceArchive,
+      directorNote: directorNote || '',
+      contextMessages: settings.contextMessages,
+      maxOutputTokens: buildOptionsFor(member, state, null).maxTokens,
+      state,
+    });
+    const messages = Array.isArray(built) ? built : (Array.isArray(built?.messages) ? built.messages : null);
+    if (!messages || !messages.length) throw new Error('群成员提示词为空。');
+    return messages;
+  };
+
+  let stopReason = '';
+  let turnsThisBurst = 0;
+  let replies = 0;
+  let skipped = 0;
+  let failed = 0;
+  let turnBudget = 0;
+  let lastDirectorNote = '';
+  const seen = new Set();
+
+  const executeMemberTurn = async ({ member, turnIndex, directorNote, triggerForPrompt = trigger }) => {
+    if (burstSignal.aborted) return { outcome: 'aborted', started: false };
+    const resolved = resolveMemberProvider(member, state);
+    const messageId = uid('gmsg');
+    const baseMeta = {
+      providerId: resolved.providerId,
+      model: resolved.model,
+      attempt: 0,
+      fallback: Boolean(resolved.usedFallback),
+    };
+    const makeMessage = (patch = {}) => ({
+      id: messageId,
+      senderType: 'bot',
+      senderId: member.id,
+      senderName: member.name || '',
+      content: '',
+      mentions: [],
+      replyTo: '',
+      images: [],
+      status: 'streaming',
+      error: '',
+      turnIndex,
+      requestId: '',
+      meta: { ...baseMeta },
+      createdAt: stamp(),
+      ...patch,
+    });
+
+    if (!resolved.provider) {
+      appendMessage(makeMessage({ status: 'error', error: resolved.error, meta: { ...baseMeta, error: resolved.error } }));
+      recordTurnStart(member.id);
+      publish({
+        type: 'member-error', memberId: member.id, memberName: member.name || '', messageId, requestId: '', providerId: '', model: '',
+        error: resolved.error, attempt: 0, fallback: false, willRetry: false, final: true, start: true,
+      });
+      return { outcome: 'error', started: true, error: resolved.error };
+    }
+
+    // 先构建提示词再创建流式消息：本成员自己的空占位消息不会进入 transcript。
+    let apiMessages;
+    try {
+      apiMessages = await buildMessagesFor(member, directorNote, triggerForPrompt);
+    } catch (error) {
+      const message = `构建群聊请求失败：${errorText(error)}`;
+      appendMessage(makeMessage({ status: 'error', error: message, meta: { ...baseMeta, error: message } }));
+      recordTurnStart(member.id);
+      publish({ type: 'member-error', memberId: member.id, memberName: member.name || '', messageId, requestId: '', error: message, attempt: 0, fallback: false, willRetry: false, final: true, start: true });
+      return { outcome: 'error', started: true, error: message };
+    }
+    if (burstSignal.aborted) return { outcome: 'aborted', started: false };
+
+    appendMessage(makeMessage());
+    recordTurnStart(member.id);
+
+    const attempts = [];
+    if (resolved.usedFallback) {
+      attempts.push({ provider: resolved.provider, providerId: resolved.providerId, model: resolved.model, fallback: true });
+    } else {
+      attempts.push({ provider: resolved.provider, providerId: resolved.providerId, model: resolved.model, fallback: false });
+      if (resolved.fallbackProvider) {
+        attempts.push({ provider: resolved.fallbackProvider, providerId: resolved.fallbackProviderId, model: resolved.fallbackModel, fallback: true });
+      }
+    }
+    const promptChars = messagesCharCount(apiMessages);
+
+    for (let attemptIndex = 0; attemptIndex < attempts.length; attemptIndex += 1) {
+      if (burstSignal.aborted) {
+        replaceMessage(messageId, (old) => ({ ...old, status: 'stopped', requestId: '', meta: { ...old.meta, stopped: true } }));
+        publish({ type: 'member-stopped', memberId: member.id, memberName: member.name || '', messageId, requestId: '', content: workingGroup.messages.find((m) => m?.id === messageId)?.content || '', attempt: attemptIndex, fallback: Boolean(attempts[attemptIndex]?.fallback) });
+        return { outcome: 'aborted', started: true };
+      }
+      const attempt = attempts[attemptIndex];
+      const requestId = `grp-${groupId || 'group'}-${member.id || 'member'}-${Date.now().toString(36)}-${(++serial).toString(36)}`;
+      entry.currentRequestId = requestId;
+      replaceMessage(messageId, (old) => ({
+        ...old,
+        status: 'streaming',
+        content: '',
+        error: '',
+        requestId,
+        meta: {
+          ...old.meta,
+          requestId,
+          providerId: attempt.providerId,
+          model: attempt.model,
+          attempt: attemptIndex + 1,
+          fallback: Boolean(attempt.fallback),
+          ...(attemptIndex > 0 ? { retriedFrom: old.meta?.providerId || '' } : {}),
+        },
+      }));
+      publish({
+        type: 'member-start', memberId: member.id, memberName: member.name || '', messageId, requestId, providerId: attempt.providerId,
+        model: attempt.model, attempt: attemptIndex + 1, fallback: Boolean(attempt.fallback), retry: attemptIndex > 0,
+      });
+
+      const optionsForCall = buildOptionsFor(member, state, attempt);
+      const result = await runChatAttempt({
+        client,
+        requestId,
+        provider: attempt.provider,
+        messages: apiMessages,
+        options: optionsForCall,
+        signal: burstSignal,
+        eventTimeoutMs,
+        onDelta: ({ delta, reasoningDelta, content }) => {
+          if (burstSignal.aborted) return;
+          replaceMessage(messageId, (old) => ({
+            ...old,
+            content,
+            meta: {
+              ...old.meta,
+              ...(reasoningDelta ? { reasoning: String(old.meta?.reasoning || '') + reasoningDelta } : {}),
+            },
+          }));
+          publish({
+            type: 'delta', memberId: member.id, memberName: member.name || '', messageId, requestId, delta, reasoningDelta,
+            content, attempt: attemptIndex + 1, fallback: Boolean(attempt.fallback),
+          });
+        },
+      });
+      if (entry.currentRequestId === requestId) entry.currentRequestId = '';
+
+      const completion = String(result.content ?? '');
+      recordAttemptUsage({
+        memberId: member.id,
+        promptChars,
+        completionChars: completion.length,
+        realUsage: result.usage || null,
+      });
+
+      if (result.outcome === 'aborted') {
+        replaceMessage(messageId, (old) => ({
+          ...old, status: 'stopped', content: completion || old.content || '', error: '', requestId: '',
+          meta: { ...old.meta, stopped: true, stoppedByUser: Boolean(result.fromSignal), lastRequestId: requestId },
+        }));
+        publish({ type: 'member-stopped', memberId: member.id, memberName: member.name || '', messageId, requestId, content: completion, attempt: attemptIndex + 1, fallback: Boolean(attempt.fallback) });
+        return { outcome: 'aborted', started: true };
+      }
+
+      let attemptError = '';
+      if (result.outcome === 'error') attemptError = result.message || '请求失败。';
+      else if (!completion.trim()) attemptError = '服务商没有返回正文内容。';
+      else {
+        let pass = false;
+        try { pass = Boolean(deps.isPassText(completion)); } catch { pass = fallbackIsPassText(completion); }
+        if (pass) {
+          replaceMessage(messageId, (old) => ({
+            ...old, status: 'skipped', content: '', error: '', requestId: '', mentions: [],
+            meta: { ...old.meta, pass: true, lastRequestId: requestId, attempt: attemptIndex + 1, fallback: Boolean(attempt.fallback) },
+          }));
+          publish({ type: 'member-skipped', memberId: member.id, memberName: member.name || '', messageId, requestId, attempt: attemptIndex + 1, fallback: Boolean(attempt.fallback) });
+          return { outcome: 'skipped', started: true };
+        }
+        let mentions = [];
+        try {
+          const parsed = deps.parseMentions(completion, workingGroup.members);
+          mentions = Array.isArray(parsed?.memberIds) ? parsed.memberIds.filter((id) => id && id !== member.id) : [];
+        } catch { mentions = []; }
+        replaceMessage(messageId, (old) => ({
+          ...old,
+          status: 'done',
+          content: completion,
+          error: '',
+          requestId: '',
+          mentions,
+          meta: {
+            ...old.meta,
+            finishReason: result.finishReason ?? null,
+            ...(result.reasoning ? { reasoning: result.reasoning } : {}),
+            lastRequestId: requestId,
+            attempt: attemptIndex + 1,
+            fallback: Boolean(attempt.fallback),
+          },
+        }));
+        publish({
+          type: 'member-done', memberId: member.id, memberName: member.name || '', messageId, requestId, content: completion,
+          usage: result.usage || null, attempt: attemptIndex + 1, fallback: Boolean(attempt.fallback),
+        });
+        return { outcome: 'done', started: true, content: completion };
+      }
+
+      // 失败（含空回复）：有备用接口则重试一次，否则标记 error 并跳过。
+      const willRetry = attemptIndex < attempts.length - 1;
+      replaceMessage(messageId, (old) => ({
+        ...old,
+        status: 'error',
+        content: completion,
+        error: willRetry ? `${attemptError}（正在尝试备用接口）` : attemptError,
+        requestId: '',
+        meta: {
+          ...old.meta,
+          error: attemptError,
+          lastRequestId: requestId,
+          attempt: attemptIndex + 1,
+          fallback: Boolean(attempt.fallback),
+          ...(willRetry ? { willRetry: true } : { willRetry: false }),
+        },
+      }));
+      publish({
+        type: 'member-error', memberId: member.id, memberName: member.name || '', messageId, requestId, error: attemptError,
+        attempt: attemptIndex + 1, fallback: Boolean(attempt.fallback), willRetry, final: !willRetry,
+      });
+      if (!willRetry) return { outcome: 'error', started: true, error: attemptError };
+    }
+    return { outcome: 'error', started: true, error: '请求失败。' };
+  };
+
+  let finalText = '';
+  let finalStopReason = '';
+  try {
+    publish({ type: 'burst-start', startedAt, triggerId: trigger?.id || '' });
+
+    if (retryOnlyMemberId) {
+      // 单成员重试：只执行该成员，不调用导演、不续聊、不追加“本轮结束”系统消息（原轮已经有）。
+      if (burstSignal.aborted) finalStopReason = 'user';
+      else if (!client) finalStopReason = 'client-unavailable';
+      else {
+        const member = workingGroup.members.find((item) => item && item.id === retryOnlyMemberId);
+        if (!isAvailableMember(member)) finalStopReason = 'no-members';
+        else {
+          const turnNumber = turnsThisBurst + 1;
+          const outcome = await executeMemberTurn({ member, turnIndex: turnNumber, directorNote: '' });
+          if (outcome.started) {
+            turnsThisBurst = turnNumber;
+            if (outcome.outcome === 'done') replies += 1;
+            else if (outcome.outcome === 'skipped') skipped += 1;
+            else if (outcome.outcome === 'error') failed += 1;
+          }
+          if (outcome.outcome === 'aborted' || burstSignal.aborted) finalStopReason = 'user';
+          else finalStopReason = 'retry';
+        }
+      }
+    } else if (burstSignal.aborted) finalStopReason = 'user';
+    else if (!workingGroup.members.some(isAvailableMember)) finalStopReason = 'no-members';
+    else if (!client) finalStopReason = 'client-unavailable';
+    else {
+      let remainingForBudget = null;
+      try {
+        remainingForBudget = readRemainingBudget(deps.nextTurnBudget(workingGroup, trigger));
+      } catch { remainingForBudget = null; }
+      if (remainingForBudget === null) remainingForBudget = fallbackNextTurnBudget(workingGroup, trigger);
+      turnBudget = Math.max(0, Math.min(remainingForBudget, maxTurnsPerBurst, maxConsecutive));
+
+      if (turnBudget <= 0) finalStopReason = 'limit';
+      else {
+        let planEnd = false;
+        let plannedOnce = false;
+        let queue = [];
+        let continuationTrigger = trigger;
+        let lastBotMessage = null;
+        let activePlanTrigger = trigger;
+        while (!finalStopReason) {
+          if (burstSignal.aborted) { finalStopReason = 'user'; break; }
+          if (turnsThisBurst >= maxTurnsPerBurst || turnsThisBurst >= turnBudget) { finalStopReason = 'limit'; break; }
+          if (!queue.length) {
+            if (plannedOnce) {
+              if (planEnd) { finalStopReason = 'director-end'; break; }
+              if (!allowBotToBot) { finalStopReason = 'bot-to-bot-disabled'; break; }
+            }
+            const remaining = Math.max(0, Math.min(turnBudget, maxTurnsPerBurst) - turnsThisBurst);
+            const isContinuation = plannedOnce;
+            let plan;
+            const directorTrigger = isContinuation ? (lastBotMessage || continuationTrigger) : trigger;
+            try {
+              // G02 约定：初始批次用用户触发消息；续聊时把刚生成的 bot 消息作为新 trigger。
+              plan = await callDirector(remaining, directorTrigger);
+            } catch (error) {
+              finalStopReason = 'director-error';
+              lastDirectorNote = `导演调度失败：${errorText(error)}`;
+              break;
+            }
+            activePlanTrigger = directorTrigger;
+            plannedOnce = true;
+            planEnd = plan.end;
+            lastDirectorNote = plan.reason || '';
+            let order = plan.order;
+            // 第一份计划完全信任导演顺序（允许用户重复 @ 同一成员）；后续续聊过滤已发过言的成员，防止循环。
+            if (isContinuation) order = order.filter((id) => !seen.has(id));
+            order = order.filter((id) => isAvailableMember(workingGroup.members.find((item) => item && item.id === id)));
+            queue = order;
+            if (!queue.length) { finalStopReason = 'empty'; break; }
+          }
+          const memberId = queue.shift();
+          const member = workingGroup.members.find((item) => item && item.id === memberId);
+          if (!isAvailableMember(member)) continue;
+          if (burstSignal.aborted) { finalStopReason = 'user'; break; }
+          if (turnsThisBurst >= maxTurnsPerBurst || turnsThisBurst >= turnBudget) { finalStopReason = 'limit'; break; }
+          const turnNumber = turnsThisBurst + 1;
+          const outcome = await executeMemberTurn({ member, turnIndex: turnNumber, directorNote: lastDirectorNote, triggerForPrompt: activePlanTrigger });
+          if (outcome.started) {
+            turnsThisBurst = turnNumber;
+            seen.add(memberId);
+            if (outcome.outcome === 'done') replies += 1;
+            else if (outcome.outcome === 'skipped') skipped += 1;
+            else if (outcome.outcome === 'error') failed += 1;
+            for (let i = workingGroup.messages.length - 1; i >= 0; i -= 1) {
+              if (workingGroup.messages[i] && workingGroup.messages[i].senderType === 'bot') { lastBotMessage = workingGroup.messages[i]; break; }
+            }
+          }
+          if (outcome.outcome === 'aborted' || burstSignal.aborted) { finalStopReason = 'user'; break; }
+        }
+      }
+    }
+
+    // 本轮结束系统消息（单成员重试不重复追加）。
+    if (finalStopReason === 'retry') finalText = '';
+    else if (finalStopReason === 'user') finalText = '群主停止了本轮 AI 讨论';
+    else if (finalStopReason === 'no-members') finalText = '没有可发言的群成员。';
+    else if (finalStopReason === 'client-unavailable') finalText = '聊天接口不可用，无法生成群回复。';
+    else if (finalStopReason === 'director-error') finalText = lastDirectorNote || '导演调度失败，本轮结束。';
+    else finalText = '本轮 AI 对话结束';
+    if (finalText) appendSystemMessage(finalText, { stopReason: finalStopReason });
+
+    stopReason = finalStopReason;
+  } finally {
+    if (entry.currentRequestId) {
+      try { if (typeof client?.cancelChat === 'function') client.cancelChat(entry.currentRequestId); } catch { /* ignore */ }
+      entry.currentRequestId = '';
+    }
+    if (externalAbortHandler && externalSignal) {
+      try { externalSignal.removeEventListener('abort', externalAbortHandler); } catch { /* ignore */ }
+    }
+    if (ACTIVE_BURSTS.get(groupId) === entry) ACTIVE_BURSTS.delete(groupId);
+  }
+
+  const endedAt = stamp();
+  const result = {
+    group: workingGroup,
+    stopReason,
+    stopped: stopReason === 'user',
+    turns: turnsThisBurst,
+    replies,
+    skipped,
+    failed,
+    usage: workingGroup.usage,
+    startedAt,
+    endedAt,
+  };
+  publish({
+    type: 'burst-end', reason: stopReason, stopped: stopReason === 'user',
+    turns: turnsThisBurst, replies, skipped, failed, startedAt, endedAt,
+  });
+  return result;
+}
+
+function buildOptionsFor(member, state, attempt) {
+  const memberSettings = state?.settings || {};
+  const presets = Array.isArray(state?.presets) ? state.presets : [];
+  const preset = presets.find((item) => item && item.id === member?.presetId)
+    || presets.find((item) => item && item.id === memberSettings.defaultPresetId)
+    || null;
+  const temperature = member?.temperature ?? preset?.temperature ?? memberSettings.temperature ?? 0.7;
+  const maxTokens = member?.maxTokens ?? preset?.maxTokens ?? memberSettings.maxTokens ?? 2048;
+  return {
+    model: attempt?.model || member?.model || '',
+    temperature,
+    maxTokens,
+  };
+}
+
+/**
+ * 调用一次 startChat 并等待该 requestId 的事件结束；只处理自己的 requestId。
+ * 返回 { outcome: 'done'|'error'|'aborted', content, reasoning, finishReason, usage, message }。
+ */
+function runChatAttempt({ client, requestId, provider, messages, options, signal, onDelta, eventTimeoutMs }) {
+  return new Promise((resolve) => {
+    let settled = false;
+    let buffer = '';
+    let reasoning = '';
+    let timer = null;
+    let handler = null;
+    let onAbort = null;
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      if (timer) { clearTimeout(timer); timer = null; }
+      try { if (handler) client.offChatEvent(handler); } catch { /* ignore */ }
+      try { if (onAbort && signal) signal.removeEventListener('abort', onAbort); } catch { /* ignore */ }
+    };
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(result);
+    };
+    const fromResult = (result) => {
+      if (settled) return;
+      if (!result) {
+        // 某些实现/测试桩只通过事件返回；等事件，超时后用已缓冲内容收尾。
+        timer = setTimeout(() => finish({ outcome: 'done', content: buffer, reasoning, finishReason: null, usage: null, startResult: null, eventMissing: true }), eventTimeoutMs);
+        return;
+      }
+      if (result.cancelled || result.ok === false) {
+        finish({
+          outcome: result.cancelled ? 'aborted' : 'error',
+          message: result.cancelled ? '' : (errorText(result.error) || '请求失败。'),
+          content: buffer,
+          reasoning,
+          usage: result.usage || null,
+          startResult: result,
+        });
+        return;
+      }
+      if (typeof result.content === 'string' || result.usage) {
+        finish({
+          outcome: 'done',
+          content: typeof result.content === 'string' ? result.content : buffer,
+          reasoning: typeof result.reasoning === 'string' ? result.reasoning : reasoning,
+          finishReason: result.finishReason ?? null,
+          usage: result.usage || null,
+          startResult: result,
+        });
+        return;
+      }
+      timer = setTimeout(() => finish({ outcome: 'done', content: buffer, reasoning, finishReason: null, usage: null, startResult: result, eventMissing: true }), eventTimeoutMs);
+    };
+    handler = (payload) => {
+      if (!payload || payload.requestId !== requestId) return;
+      if (payload.type === 'delta') {
+        const delta = typeof payload.delta === 'string' ? payload.delta : '';
+        const reasoningDelta = typeof payload.reasoningDelta === 'string' ? payload.reasoningDelta : '';
+        if (delta) buffer += delta;
+        if (reasoningDelta) reasoning += reasoningDelta;
+        if (delta || reasoningDelta) {
+          try { onDelta?.({ delta, reasoningDelta, content: buffer }); } catch { /* onUpdate 异常不应中断当前请求 */ }
+        }
+      } else if (payload.type === 'done') {
+        finish({
+          outcome: 'done',
+          content: typeof payload.content === 'string' ? payload.content : buffer,
+          reasoning: typeof payload.reasoning === 'string' ? payload.reasoning : reasoning,
+          finishReason: payload.finishReason ?? null,
+          usage: payload.usage || null,
+          raw: payload,
+        });
+      } else if (payload.type === 'error') {
+        finish({
+          outcome: 'error',
+          message: errorText(payload.message || payload.error),
+          content: buffer,
+          reasoning,
+          usage: payload.usage || null,
+          raw: payload,
+        });
+      } else if (payload.type === 'aborted') {
+        finish({ outcome: 'aborted', content: buffer, reasoning, raw: payload });
+      }
+    };
+    onAbort = () => {
+      finish({ outcome: 'aborted', content: buffer, reasoning, fromSignal: true });
+      try { if (typeof client.cancelChat === 'function') client.cancelChat(requestId); } catch { /* ignore */ }
+    };
+
+    try { client.onChatEvent(handler); } catch (error) {
+      finish({ outcome: 'error', message: errorText(error), content: buffer, reasoning });
+      return;
+    }
+    if (signal) {
+      if (signal.aborted) onAbort();
+      else {
+        try { signal.addEventListener('abort', onAbort, { once: true }); } catch { /* ignore */ }
+      }
+    }
+    if (settled) return;
+
+    let startPromise = null;
+    try {
+      startPromise = Promise.resolve(client.startChat(requestId, provider, messages, options));
+    } catch (error) {
+      finish({ outcome: 'error', message: errorText(error), content: buffer, reasoning });
+      return;
+    }
+    startPromise.then(
+      (result) => { fromResult(result); },
+      (error) => { finish({ outcome: 'error', message: errorText(error), content: buffer, reasoning }); },
+    );
+    // 若事件已先到并 settle，后续 startChat 的 rejection 仍需被吞掉。
+    startPromise.catch(() => {});
+  });
+}

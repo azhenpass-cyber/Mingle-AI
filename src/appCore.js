@@ -5,6 +5,9 @@ import { stripImageBlocks } from './chatImages.js';
 import { DEFAULT_IMAGE_RULE } from './imageRule.js';
 import { normalizeAppearanceArchive } from './appearanceArchive.js';
 
+// G01：群聊数据归一化（复用 groupChatCore，不产生循环依赖）。App 既可从本文件也可从群聊核心导入。
+export { normalizeGroupChat, normalizeGroupChats } from './groupChatCore.js';
+
 /** 从 App.jsx 顶部迁出的纯函数与常量；不依赖 React / DOM（loadStoredDrafts 仅在调用时读取 localStorage）。 */
 
 export const worldbookOptionsOf = (st) => ({
@@ -28,6 +31,8 @@ export const defaults = {
   providers: [],
   personas: [],
   sessions: [],
+  // G01：群聊独立存储，不影响单聊 sessions；旧 state 缺该字段时由 normalizeGroupChats 返回 []。
+  groupChats: [],
   lastSessionId: '',
   images: [],
   workflows: [],
