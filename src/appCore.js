@@ -14,6 +14,16 @@ export const worldbookOptionsOf = (st) => ({
 });
 export const DEFAULT_QUICK_PROMPTS = ['继续推进剧情', '回顾一下前情', '切换到一个新场景', '写一段角色的内心独白', '总结当前章节'];
 
+/**
+ * T35 生图指令来源：
+ * - 'worldbook'（默认）：世界书优先，软件只给新 img 格式、数量、位置、characters 与外观档案约束；
+ * - 'software'：回退旧 T29 全局出图规则 + T33 阶段规则行为（测试/兼容用）。
+ */
+export const IMAGE_RULE_SOURCES = Object.freeze(['worldbook', 'software']);
+export function normalizeImageRuleSource(value) {
+  return value === 'software' ? 'software' : 'worldbook';
+}
+
 export const defaults = {
   providers: [],
   personas: [],
@@ -34,7 +44,7 @@ export const defaults = {
     temperature: 0.7, maxTokens: 2048, ttsRate: 1, autoSpeak: false,
     zoom: 1.15, userName: '你', userColor: '#c8795b', userDescription: '', userAppearanceTags: '', defaultImageSize: '768x1360', chatImageCount: 'story',
     memoryEnabled: true, shortMemoryCount: 50, memoryInterval: 20, memoryProviderId: '', memoryTokenBudget: 0, theme: 'paper',
-    quickPrompts: DEFAULT_QUICK_PROMPTS, disclaimerAccepted: false, imagePromptConfirm: false, imagePromptMode: 'tags', imageRule: { ...DEFAULT_IMAGE_RULE }, imageUpscaleEnabled: true,
+    quickPrompts: DEFAULT_QUICK_PROMPTS, disclaimerAccepted: false, imagePromptConfirm: false, imagePromptMode: 'tags', imageRule: { ...DEFAULT_IMAGE_RULE }, imageRuleSource: 'worldbook', imageUpscaleEnabled: true,
     worldbookScanDepth: 6, worldbookRecursive: false, worldbookTokenBudget: 0,
     contextTokenBudget: 0,
     imageStudioSize: '768x1360', imageStudioKeepSize: false, workflowLastUsed: {},

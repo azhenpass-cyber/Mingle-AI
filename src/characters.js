@@ -182,10 +182,14 @@ export function buildChatMessagesWithMeta(persona, history, extras = {}) {
   const archiveForPrompt = appearanceArchive || (typeof imageGen === 'object' && imageGen ? imageGen.appearanceArchive : null);
   const appearanceBlock = buildAppearancePromptBlock(archiveForPrompt);
   if (appearanceBlock) systemParts.push(appearanceBlock);
-  if (imageGen) systemParts.push(buildImageInstruction(
-    typeof imageGen === 'object' && imageGen.count !== undefined && imageGen.count !== null ? imageGen.count : 'auto',
-    typeof imageGen === 'object' ? imageGen : {},
-  ));
+  if (imageGen) {
+    // T35：imageGen 原样转发（含 imageRuleSource），worldbook/software 分支由 buildImageInstruction 处理。
+    const imageGenOptions = typeof imageGen === 'object' && imageGen ? imageGen : {};
+    systemParts.push(buildImageInstruction(
+      imageGenOptions.count !== undefined && imageGenOptions.count !== null ? imageGenOptions.count : 'auto',
+      { ...imageGenOptions, imageRuleSource: imageGenOptions.imageRuleSource },
+    ));
+  }
   // 系统提示词末尾再提醒一次当前身份与选项处理（长世界书容易稀释前面的规则）
   systemParts.push(`【本轮最高优先级提醒】当前身份：「${charName}」。严格保持角色、设定与上一轮选项；不要出戏，不要把用户的数字回复当成测试；用户发数字/数字串时按选项编号直接演绎，按当前角色与设定推进剧情。`);
   const fixedMessages = systemParts.length ? [{ role: 'system', content: systemParts.join('\n\n') }] : [];

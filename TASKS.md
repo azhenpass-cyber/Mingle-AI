@@ -1,6 +1,6 @@
 # TASKS.md — 并行任务板
 
-最后更新：2026-12-23
+最后更新：2026-12-24
 
 本文件给**其他对话中的智能体**领取任务使用。开始前必须先读 `AGENTS.md`、`README.md`、`改动记录/00-索引.md`，并遵守其中的安全、测试与提交规则。
 
@@ -92,6 +92,25 @@
   - 发布：`release-package\Mingle AI-0.1.0-win.zip` SHA-256 `f1f993958c68f9f3c1c45cf729d199c4d54110ca96f80287c52470e69e064ca7`；`win-unpacked\Mingle AI.exe` SHA-256 `43b2ded0f6051670dbb954c4745ba7fe51819fec24cc7bbfbdc2f96150b3159e`；已重建并恢复正式便携数据。
   - 清洁版：桌面 `C:\Users\Administrator\Desktop\Mingle AI-0.1.0-win.zip`（SHA-256 `8ECFB8B48B181025FC016D2403367B6B4D80BECCC03FD4A00837B647988A018C`）；保留世界书/预设/角色卡/工作流/本地 ComfyUI，清除聊天、图片、密钥/聊天接口、用户资料、头像、外观档案、插件/日志/备份/缓存；已解压启动验证，测试目录已删。
   - **跨场景长相一致性后续思路**（本次已用档案持久化解决基础：同 persona 跨会话沿用同一份档案、稳定字段继承、nude 不回退、配图按档案约束）：① 档案手动编辑/重置与按新世界书重种子；② 生图前按档案做角色特征缺失兜底/冲突校验；③ 工作室与参考图带入档案；④ 字段来源/版本与“世界书优先/AI 优先”合并策略；⑤ 无衣物清理词表与否定语境增强；⑥ 世界书级基础档案 + persona 级覆盖（多个主角路线共享 NPC 长相）。
+
+## 已完成（T35，本会话）
+
+- **T35 世界书优先生图模式**（已完成，真实 AI/ComfyUI 测试通过；已提交/推送；主数据暂未切换、发布包未更新）
+  - 默认 `settings.imageRuleSource = 'worldbook'`（旧 state 无该字段默认 worldbook；非法回退 worldbook；`'software'` 保留旧 T29/T33 行为，测试/回退用；暂无 UI 开关）。
+  - 新增 `buildWorldbookImageInstruction` / `buildWorldbookImageFillInstruction`：只给新 `img` JSON（`title`/`characters`/`prompt`，不要求 `stage`）、数量（沿用 `chatImageCount` / `parseImageCountPolicy`：fixed N 硬性、auto/story 最多 6、soft 最多 N，用户明确要求优先）、位置（紧跟剧情段落，禁止堆叠/末尾/选项后）、characters（实际出场、左到右、没有写 `[]`、可用角色来自档案/世界书、不强制用户入画）与 T34 外观档案约束；不注入 T29 全局规则、T33 阶段规则、`customInstruction`、`forbidFixedAppearance`、旧外观前缀、旧 `<image>`/`image###`。
+  - 保留：T34 档案/`<appearance>`/小条/nude 清理、写实锁定 `applyRealismLock`、新格式解析、旧 `<image>` 兼容解析、T33 可选 `stage` 解析与本地阶段元数据（worldbook 指令不提阶段规则）。
+  - 接线：`src/appCore.js` 默认值与 `normalizeImageRuleSource`；`src/chatImages.js` 分支；`src/characters.js` 转发 `imageRuleSource`；`src/App.jsx` 加载归一、`imageGen`/补图传 `imageRuleSource`、worldbook 模式不追加旧补图文案；`buildImageInstruction`/`buildImageFillInstruction` 默认仍为 software（旧哈希/测试不变），App 显式传 worldbook。
+  - 写入范围：`src/appCore.js`、`src/chatImages.js`、`src/characters.js`、`src/App.jsx`、`scripts/test-worldbook-image.mjs`（新增）、`scripts/test-app-core.mjs`、`package.json`、文档。
+  - 测试：`scripts/test-worldbook-image.mjs` 18 项；`npm test` 300→318 项 / 24→25 脚本、`test:workflows` 1 项、`build`、`git diff --check` 通过。
+  - 实现记录：`改动记录/2026-12-24 T35-世界书优先生图.md`。
+  - 真实测试（主 Agent）：独立数据目录、适配 v2 新格式、本地 ComfyUI、固定 6 张。弱甲 3.8 出现一次 `terminated` 流中断（上游断开；重跑正常）、拒绝/空回复；按用户要求换 3.6 后完成日常/明确/无衣物/事后/冲突 5 类场景，均 6/6；无衣物场景档案记 `nude`、提示词无衣物、识图确认；冲突场景修复后衣服更新为白衬衫、无 sex/插入标签。修复：拒绝后不再自动补图（防“补图中…”卡住）、换场景必须重写衣服、世界书非成人场景禁 sex/插入、无衣物标签插在写实前缀后。详见 T35 记录。
+  - 风险：弱甲 3.8 存在上游 `terminated`/拒绝/空回复，未做自动重试；拒绝后补图保护未再用真实拒绝复测；archive 与 faceless male/无外貌角色可能冲突；T29 设置 UI 在 worldbook 默认下不生效；`imageRuleSource` 无 UI 开关；主数据暂未切换、发布包未更新。
+
+## 群聊功能规划（待执行）
+
+- 详细任务清单：[群聊功能任务清单.md](群聊功能任务清单.md)（G01~G17；含数据模型、导演/AI 互聊控制、多 API 执行器、QQ 基础互动、事件卡/投票、幕后采访、私聊密语、多模型圆桌、关系图/群记忆、表情包/相册、隐藏身份/游戏、平行世界/模板、语音/跨群等）。
+- 已确认：群成员只有 AI、用户为群主；每个 AI 成员可绑定不同角色卡/接口/模型；支持 AI 互聊；默认智能讨论、连续 AI 发言上限 4、PASS、停止本轮；群聊用独立 `state.groupChats`，优先复用现有聊天 IPC，不改单聊核心。
+- 开工前置：先处理 T35 未提交改动（commit/stash），在干净工作区按 G01→G02/G03→G04→G05→G06... 推进；不调真实 API、不改发布包/主数据、不 commit/push。
 
 ## 已完成（第二批）
 
@@ -200,7 +219,7 @@ T1–T5 已由其他对话的智能体完成并报告，主 Agent 已验收、�
 
 ## 当前基线（供领取任务时参考）
 
-- `npm test`：300 项（24 个测试脚本：chat-images 12、models 14、image-prompt 18、import-compat 6、app-core 15、session-model 9、chat-meta 10、image-presets 10、texttools 9、provider-url 5、workflows-extra 12、workflow-open 14、security 14、role-guard 8、content-pack 13、worldinfo-extra 16、prompt-slots 5、prompt-budget 6、structured-memory 3、image-rule 15、data-root 16、user-identity 10、story-state 27、appearance-archive 33）
+- `npm test`：318 项（25 个测试脚本：chat-images 12、models 14、image-prompt 18、import-compat 6、app-core 15、session-model 9、chat-meta 10、image-presets 10、texttools 9、provider-url 5、workflows-extra 12、workflow-open 14、security 14、role-guard 8、content-pack 13、worldinfo-extra 16、prompt-slots 5、prompt-budget 6、structured-memory 3、image-rule 15、data-root 16、user-identity 10、story-state 27、appearance-archive 33、worldbook-image 18）
 - `npm run test:workflows`：1 项
 - `npm run build`：通过
 - 便携包：`release-package/Mingle AI-0.1.0-win.zip`（本地构建，不入库）

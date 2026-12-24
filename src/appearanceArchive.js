@@ -716,7 +716,7 @@ export function buildAppearancePromptBlock(archive, { presentNames } = {}) {
     '规则：',
     '1. 只写本轮真正在场的角色；不在场角色不要写；角色名用【角色名】。',
     '2. 字段固定：眼睛、脸型、头发、体型、衣服、配饰、特征；未知或本轮的字段可以省略，省略即沿用档案里的上一轮值。',
-    '3. 眼睛、脸型、头发、体型、特征为稳定特征，不必每轮重复写；衣服按剧情变化，不强制每轮更新。',
+    '3. 眼睛、脸型、头发、体型、特征为稳定特征，不必每轮重复写；衣服按剧情变化，不强制每轮更新；但换场景/地点/时间或新会话第一轮必须重新写当前衣服（包括「无」），不能沿用上一场景的服装。',
     '4. 无衣物/裸体剧情必须写「衣服：无」，不得给角色加衣服；配图 prompt 也不得出现任何衣物、鞋袜、内衣标签。',
     '5. 字段值用简短英文标签（如 brown eyes、long dark hair、white shirt）；无配饰/无特征可留空。',
     '6. 本轮没有角色出场时输出空块 <appearance></appearance>；配图 characters 使用档案里的角色名。',
@@ -785,7 +785,15 @@ function ensureNudeTags(prompt, tags) {
       continue;
     }
     if (tag === 'nude' && /\b(?:nude|naked|bare)\b/i.test(next)) continue;
-    next = next ? `${tag}, ${next}` : tag;
+    if (next) {
+      // 保持世界书要求的第一标签 photorealistic；无衣物标签插在写实前缀之后。
+      const lead = next.match(/^(photorealistic(?:\s*,\s*realistic photo)?(?:\s*,\s*real person)?(?:\s*,\s*natural skin texture)?)\s*,?\s*/i);
+      next = lead
+        ? `${lead[1]}, ${tag}, ${next.slice(lead[0].length)}`
+        : `${tag}, ${next}`;
+    } else {
+      next = tag;
+    }
   }
   return next;
 }

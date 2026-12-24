@@ -13,6 +13,12 @@ import { analyzeWorkflow, defaultsFromAnalysis, normalizeWorkflow, promptMapping
 import { IMAGE_SIZE_PRESETS, QUALITY_PRESETS, SIZE_SNAP_MULTIPLE, normalizeImageLoras, qualityStepsFor, seedForMode, snapImageDimension, validateImageSize } from './imageOptions.js';
 import { applyImagePreset, createImagePresetFromStudio, mergeImagePresets, normalizeImagePreset, presetSummary } from './imagePresets.js';
 const ImagePresetDialog = lazy(() => import('./ImagePresetDialog.jsx').then((module) => ({ default: module.ImagePresetDialog })));
+// 模型拒绝/空回复保护：不要把拒绝文案当成“缺图”反复自动补图，避免界面长时间停在“补图中…”。
+const looksLikeImageRefusal = (text) => {
+  const raw = String(text || '');
+  if (!raw.trim() || raw.includes('```img')) return false;
+  return /(?:I\s+cannot\s+fulfill|I\s+can't\s+fulfill|I\s+cannot\s+assist|I\s+can't\s+assist|I'm\s+sorry,?\s+but|无法满足|不能提供|不能生成|不能协助|抱歉[，,]?\s*(?:我)?不能|拒绝生成)/i.test(raw);
+};
 import { aiPromptInstruction, insertPromptFragment } from './imagePromptTools.js';
 import { DEFAULT_PRESET_ID, DEFAULT_PRESET_NAME, buildWorldInfo, buildWorldInfoDetailed, mergePresets, normalizeWorldBook, presetCard, presetImportFromRaw, presetPromptOf, resolveSessionPreset, worldBookCard } from './library.js';
 import { buildImageFillInstruction, mergeBlocksIntoStory, parseImageBlocks, parseImageFillBlocks, repairImageBlockPlacement, sanitizeImageFillBlock, splitImageContent, storyContextTextOf, stripImageBlocks } from './chatImages.js';
@@ -57,7 +63,7 @@ import { CharacterStartScreen } from './CharacterStartScreen.jsx';
 import { CharacterPickerDialog, ExportDialog, FeedbackDialog, GreetingDialog, RewriteDialog, SelectionToolbar } from './AppDialogs.jsx';
 import {
   DEFAULT_QUICK_PROMPTS, SESSION_DRAFTS_KEY, buildSession, chatErrorText, chatImagePolicyOption, defaults,
-  id, loadStoredDrafts, memoryMessagesOf, memoryStatsOf, normalizeAppearanceArchives, resolveChatProvider, resolveImageProvider,
+  id, loadStoredDrafts, memoryMessagesOf, memoryStatsOf, normalizeAppearanceArchives, normalizeImageRuleSource, resolveChatProvider, resolveImageProvider,
   resolvePersona, stamp, timeLabel, worldbookOptionsOf,
 } from './appCore.js';
 
@@ -382,6 +388,8 @@ export default function App() {
       // 首次启动向导：没有可用接口且尚未完成时展示；点「稍后设置」也会写入 true
       next.settings.firstRunDone = next.settings.firstRunDone === true;
       next.settings.imageRule = normalizeImageRule(next.settings.imageRule);
+      // T35：生图指令来源；旧 state 没有该字段时按默认 worldbook，非法值回退 worldbook。
+      next.settings.imageRuleSource = normalizeImageRuleSource(next.settings.imageRuleSource);
       next.settings.imageUpscaleEnabled = next.settings.imageUpscaleEnabled !== false;
       next.settings.worldbookScanDepth = Math.min(50, Math.max(1, Math.round(Number(next.settings.worldbookScanDepth) || 6)));
       next.settings.worldbookRecursive = next.settings.worldbookRecursive === true;
@@ -1480,6 +1488,7 @@ export default function App() {
               const sessionLatest = stLatest.sessions.find((item) => item.id === sid);
               const msgLatest = sessionLatest?.messages.find((item) => item.id === mid);
               if (!msgLatest?.imageShortfall) return;
+              if (looksLikeImageRefusal(stripAppearanceBlock(String(msgLatest.content || '')))) return;
               fillMissingImages(msgLatest);
             }, 900);
           }
@@ -2314,6 +2323,7 @@ export default function App() {
           promptMode: normalizeImagePromptMode(stNow.settings.imagePromptMode),
           realism: isRealisticWorkflow(stNow.workflows.find((item) => item.id === stNow.settings.activeWorkflowId) || null),
           rule: normalizeImageRule(stNow.settings.imageRule),
+          imageRuleSource: normalizeImageRuleSource(stNow.settings.imageRuleSource),
           storyState: detectStoryState(storyContextText),
           ...(appearanceArchive ? { appearanceArchive } : {}),
         }
@@ -2402,7 +2412,7 @@ export default function App() {
         memories: memories || '',
         longMemory,
         regexRules: (stNow.regexRules || []).map((rule) => ({ name: rule.name || '未命名规则', enabled: rule.enabled !== false })),
-        imageGen: imageGen ? { count: imageGen.count, promptMode: imageGen.promptMode, characters: (imageGen.appearances || []).map((item) => item.name), storyStage: imageGen.storyState?.stage || '', appearanceNames: Object.keys(appearanceArchive?.characters || {}) } : null,
+        imageGen: imageGen ? { count: imageGen.count, promptMode: imageGen.promptMode, imageRuleSource: imageGen.imageRuleSource, characters: (imageGen.appearances || []).map((item) => item.name), storyStage: imageGen.storyState?.stage || '', appearanceNames: Object.keys(appearanceArchive?.characters || {}) } : null,
         imageProviderName: imageProvider?.name || '',
         imageProviderModel: imageProvider?.model || '',
         imageWorkflowName: imageWorkflow?.name || '',
@@ -2705,6 +2715,8 @@ export default function App() {
       const fillWorkflow = imageProvider.kind === 'comfyui'
         ? (stNow.workflows.find((item) => item.id === stNow.settings.activeWorkflowId) || null)
         : null;
+      // T35：补图指令来源；worldbook（默认）只补新格式 img 块，software 回退旧 T29/T33 行为。
+      const imageRuleSource = normalizeImageRuleSource(stNow.settings.imageRuleSource);
       let validBlocks = [];
       let lastError = '';
       for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -2719,12 +2731,17 @@ export default function App() {
           realism: isRealisticWorkflow(fillWorkflow),
           styleExamples: [...existingBlocks, ...validBlocks].map((block) => block.prompt).filter(Boolean),
           rule: normalizeImageRule(stNow.settings.imageRule),
+          imageRuleSource,
           storyState: fillStoryState,
           ...(fillArchive ? { appearanceArchive: fillArchive } : {}),
         })
           + (existingSummary ? `\n- 已生成的图片（不要重复标题和画面）：${existingSummary}。` : '')
-          + '\n- 每个代码块必须有非空 title 和完整剧情 prompt（场景+动作/互动+景别），不要大头照/证件照；至少 10 个英文标签，不要用 HTML 标签。'
-          + '\n- 严格只输出 ```img 代码块：每个代码块一行 JSON，格式 {"title":"短标题","stage":"阶段","characters":["角色名"],"prompt":"英文提示词"}（"stage" 可选，填中文或英文阶段名）；不要使用 <image> 标签、Danbooru 标签列表或其它格式。';
+          // T35：worldbook 模式下不再追加 T29/T33 文案（至少 10 个英文标签、stage、旧 <image> 禁令等）；
+          // 这些补充只保留给 software 回退路径。
+          + (imageRuleSource === 'software'
+            ? '\n- 每个代码块必须有非空 title 和完整剧情 prompt（场景+动作/互动+景别），不要大头照/证件照；至少 10 个英文标签，不要用 HTML 标签。'
+              + '\n- 严格只输出 ```img 代码块：每个代码块一行 JSON，格式 {"title":"短标题","stage":"阶段","characters":["角色名"],"prompt":"英文提示词"}（"stage" 可选，填中文或英文阶段名）；不要使用 <image> 标签、Danbooru 标签列表或其它格式。'
+            : '');
         const historyForAttempt = attempt === 0 ? recentHistory : recentHistory.slice(-3);
         const messages = [
           {
@@ -2743,6 +2760,10 @@ export default function App() {
         if (!res?.ok || !String(res.content || '').trim()) {
           lastError = res?.error || '补图请求没有返回内容。';
           continue;
+        }
+        if (looksLikeImageRefusal(String(res.content))) {
+          lastError = '模型拒绝补图，已停止自动补图。';
+          break;
         }
         const found = parseImageFillBlocks(String(res.content))
           .map(sanitizeImageFillBlock)

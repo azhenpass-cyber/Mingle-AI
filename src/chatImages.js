@@ -13,6 +13,10 @@ import { buildAppearanceImageConstraint } from './appearanceArchive.js';
  * 位置就是围栏块在正文中的位置。
  *
  * 旧格式（仅兼容历史消息）：<image>…image###提示词###</image>
+ *
+ * T35：App 默认传 imageRuleSource:'worldbook'，走 buildWorldbookImageInstruction /
+ * buildWorldbookImageFillInstruction（世界书优先，只补新格式/数量/位置/characters/档案约束）；
+ * 不传或传 'software' 时保持旧 T29 全局规则 + T33 阶段规则行为（兼容/回退/测试）。
  */
 
 const LEGACY_BLOCK_RE = /<image(?:\s[^>]*)?>([\s\S]*?)<\/image>/gi;
@@ -656,8 +660,114 @@ function userPresenceLine(userName, archiveMode = false) {
     : `- 用户/主角「${userName}」如入画，characters 必须包含「${userName}」，并按实际左右位置排列；其固定外观由后台自动拼接。`;
 }
 
+/* ------------------------------------------------------------------ */
+/* T35 世界书优先生图指令（worldbook 模式）                              */
+/* ------------------------------------------------------------------ */
+
+/** 世界书模式可用的角色名：优先当前 persona 的外观档案，其次世界书/用户外观。 */
+function worldbookUsableNames(options, archiveMode) {
+  const appearances = options && Array.isArray(options.appearances) ? options.appearances : [];
+  const names = appearances.map((item) => String(item?.name || '').trim()).filter(Boolean);
+  const archiveNames = archiveMode ? Object.keys(options?.appearanceArchive?.characters || {}) : [];
+  return archiveNames.length ? archiveNames : names;
+}
+
+/** 世界书模式只保留数量要求（沿用 chatImageCount 手动设置语义），不再使用 T29/T33 规则。 */
+function worldbookCountRule(policy) {
+  if (policy.mode === 'fixed') {
+    return `硬性要求：本轮回复正文中必须插入 ${policy.count} 个 \`\`\`img 代码块，一个都不能少。`;
+  }
+  if (policy.mode === 'soft') {
+    return `本轮最多配 ${policy.count} 张图；按剧情自然决定，普通问答、短回复可以少配甚至 0 张，不要硬凑。`;
+  }
+  if (policy.mode === 'story') {
+    return '仅剧情画面配图：普通问答、解释、确认、闲聊、选项或极短回复不配图（0 个 img 块）；有剧情画面时按篇幅自然配图，最多 6 张，不要为了凑数强行配图。';
+  }
+  return '本轮配图数量根据篇幅和剧情自行决定：约每 150~250 字 1 张，最多 6 张；普通短问答可以少配或不配，不要为了凑数强行配图。';
+}
+
+function worldbookOpening(policy) {
+  return policy.mode === 'fixed'
+    ? '你必须在回复正文中直接配图：在需要配图的位置（两个段落之间）单独放一个 ```img 代码块，块内是一行 JSON：'
+    : '在回复正文中需要配图的位置（两个段落之间）直接插入 ```img 代码块，块内是一行 JSON：';
+}
+
+const WORLDBOOK_POSITION_LINE = '- 位置：每个 img 块必须紧跟它所描写的那个剧情段落之后、下一个剧情段落之前，形成「剧情段落 → img 块 → 下一段剧情」；禁止把两个以上 img 块连续堆在一起，禁止把 img 块集中放在回复末尾、选项列表之后或 NPC 状态栏之前；你想怎么做/选项列表、NPC状态栏、其他代码块必须排在所有剧情与 img 块之后。';
+
+const WORLDBOOK_CHARACTERS_LINE = '- characters：按本图人物从左到右列出实际出场的角色名（可用别名），只列本图出现的角色；没有人物写 []；角色名只写进 characters，不写进 prompt。';
+
+const WORLDBOOK_PROMPT_LINE = '- 提示词：prompt 用英文逗号分隔的标签（tag 风格）；画面内容、动作、表情、互动、场景、镜头、光线、词序与质量要求按世界书中的设定与生图词库来写。';
+
+/** 世界书模式的外观约束：只负责当前在场角色的长相/衣服，不参与动作/格式/张数。 */
+function worldbookAppearanceBlock(archive, archiveConstraint) {
+  if (!archiveConstraint) return '';
+  return `- 角色外观（最高优先级）：以【角色外观档案约束】为准；prompt 必须写当前在场角色的稳定特征（眼睛/脸型/头发/体型）、当前衣服与配饰；无衣物角色禁止任何衣物/鞋袜/内衣标签。\n${archiveConstraint}\n`;
+}
+
+function worldbookAvailableLine(usableNames, archiveMode) {
+  return usableNames.length
+    ? `- 可用角色（按${archiveMode ? '角色外观档案' : '世界书/角色卡/用户外观'}）：${usableNames.join('、')}。`
+    : '- 可用角色：按世界书/角色卡中实际出场的角色名填写。';
+}
+
+/**
+ * T35 世界书优先模式的主配图指令（纯文本，不含 T29 全局规则 / T33 阶段规则 / 用户入画强制 / 旧外观前缀）。
+ * 只规定新 img JSON 格式、数量（沿用 chatImageCount）、位置、characters 与 T34 外观档案约束；
+ * 内容/动作/词序/质量规则交给世界书；用户明确要求优先。
+ */
+export function buildWorldbookImageInstruction(count = 'auto', options = {}) {
+  const policy = parseImageCountPolicy(count);
+  const archive = options?.appearanceArchive;
+  const archiveMode = Boolean(archive && typeof archive === 'object' && Object.keys(archive.characters || {}).length > 0);
+  const archiveConstraint = buildAppearanceImageConstraint(archive);
+  const usableNames = worldbookUsableNames(options, archiveMode);
+  const selfCheck = policy.mode === 'fixed'
+    ? '输出前自查：数一遍正文里的 ```img 代码块数量，必须符合上面的数量要求，不足就补齐后再输出。'
+    : '输出前自查：图片数量与剧情篇幅匹配，不要重复画面或强行凑数；每个 img 块是否都放在对应剧情段落之后。';
+  return `【本轮配图要求（必须遵守）】
+${worldbookOpening(policy)}
+\`\`\`img
+{"title":"5-12字中文画面标题","characters":["角色名A","角色名B"],"prompt":"英文逗号标签"}
+\`\`\`
+- 数量：${worldbookCountRule(policy)}如果用户在本轮消息里明确说了要几张图或说了不要配图，以用户说的为准。
+${WORLDBOOK_POSITION_LINE}
+${WORLDBOOK_CHARACTERS_LINE}
+${worldbookAvailableLine(usableNames, archiveMode)}
+${worldbookAppearanceBlock(archive, archiveConstraint)}${WORLDBOOK_PROMPT_LINE}
+- 正文照常写故事，不要提到“提示词”“生成”“标签”“代码块”等机制。
+- ${selfCheck}`;
+}
+
+/**
+ * T35 世界书优先模式的补图指令：只补 missing 个新格式 img 块；
+ * 同样只用数量、位置、characters 与 T34 外观档案约束，不带 T29/T33/customInstruction。
+ */
+export function buildWorldbookImageFillInstruction(options = {}) {
+  const {
+    missing = 1, expected = 0, actual = 0, appearances = [], appearanceArchive = null,
+  } = options || {};
+  const archive = appearanceArchive;
+  const archiveMode = Boolean(archive && typeof archive === 'object' && Object.keys(archive.characters || {}).length > 0);
+  const archiveConstraint = buildAppearanceImageConstraint(archive);
+  const usableNames = worldbookUsableNames({ appearances, appearanceArchive }, archiveMode);
+  const missingCount = Math.max(1, Math.round(Number(missing) || 1));
+  const expectedText = expected ? `要求配 ${expected} 张图，目前只有 ${actual} 张` : `目前还缺 ${missingCount} 张图`;
+  return `上一轮${expectedText}。请不要再写剧情正文，只补输出 ${missingCount} 个独立的 \`\`\`img 代码块，每个代码块一行 JSON：
+\`\`\`img
+{"title":"5-12字中文画面标题","characters":["角色名A","角色名B"],"prompt":"英文逗号标签"}
+\`\`\`
+- 数量：只补 ${missingCount} 个 img 块，不要多补或少补；如果用户在本轮消息里明确说了要几张图或说了不要配图，以用户说的为准。
+- 位置：按剧情先后顺序输出，每个 img 块对应一个剧情段落，后台会把块紧跟对应剧情段落插入；不要堆叠、不要堆在末尾或选项之后，不要重复已有图片画面。
+${WORLDBOOK_CHARACTERS_LINE}
+${worldbookAvailableLine(usableNames, archiveMode)}
+${worldbookAppearanceBlock(archive, archiveConstraint)}${WORLDBOOK_PROMPT_LINE}
+- 只输出代码块，不要解释。`;
+}
+
 /** 只给补图请求用的轻量指令：模型只输出 img 代码块，不写正文。 */
-export function buildImageFillInstruction({ missing = 1, expected = 0, actual = 0, appearances = [], realism = false, styleExamples = [], rule, userName = '', storyState = null, storyStagesEnabled = true, appearanceArchive = null } = {}) {
+export function buildImageFillInstruction(options = {}) {
+  if (options && options.imageRuleSource === 'worldbook') return buildWorldbookImageFillInstruction(options);
+  const { missing = 1, expected = 0, actual = 0, appearances = [], realism = false, styleExamples = [], rule, userName = '', storyState = null, storyStagesEnabled = true, appearanceArchive = null } = options || {};
   const { names, userName: userLabel } = promptModeOption({ appearances, realism, userName });
   const normalizedRule = normalizeImageRule(rule);
   const storyEnabled = storyStagesEnabled !== false;
@@ -712,6 +822,7 @@ ${usableNames.length ? `- 可用角色：${usableNames.join('、')}` : ''}
 }
 
 export function buildImageInstruction(count = 'auto', options = {}) {
+  if (options && options.imageRuleSource === 'worldbook') return buildWorldbookImageInstruction(count, options);
   const policy = parseImageCountPolicy(count);
   const { names, realism, userName } = promptModeOption(options);
   const rule = normalizeImageRule(options?.rule);

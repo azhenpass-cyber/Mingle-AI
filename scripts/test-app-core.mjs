@@ -347,6 +347,7 @@ test('appCore: defaults 与 DEFAULT_QUICK_PROMPTS 默认状态', () => {
   assert.equal(defaults.settings.disclaimerAccepted, false);
   assert.equal(defaults.settings.imagePromptConfirm, false);
   assert.equal(defaults.settings.imagePromptMode, 'tags');
+  assert.equal(defaults.settings.imageRuleSource, 'worldbook');
   assert.equal(defaults.settings.imageUpscaleEnabled, true);
   assert.equal(defaults.settings.worldbookScanDepth, 6);
   assert.equal(defaults.settings.worldbookRecursive, false);
