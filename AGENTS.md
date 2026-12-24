@@ -17,7 +17,7 @@
 
 ```powershell
 npm install                 # 首次安装
-npm test                    # 318 项（25 个脚本：chat-images / models / image-prompt / import-compat / app-core / session-model / chat-meta / image-presets / texttools / provider-url / workflows-extra / workflow-open / security / role-guard / content-pack / worldinfo-extra / prompt-slots / prompt-budget / structured-memory / image-rule / data-root / user-identity / story-state / appearance-archive / worldbook-image）
+npm test                    # 551 项（33 个脚本：chat-images / models / image-prompt / import-compat / app-core / session-model / chat-meta / image-presets / texttools / provider-url / workflows-extra / workflow-open / security / role-guard / content-pack / worldinfo-extra / prompt-slots / prompt-budget / structured-memory / image-rule / data-root / user-identity / story-state / appearance-archive / worldbook-image / group-core / group-director / group-prompt / group-runner / group-modes / group-qq / group-settings / group-ui）
 npm run test:data-root      # 16 项数据目录/迁移/ComfyUI 探测纯逻辑测试（无 Electron）
 npm run test:worldbook-image # 18 项世界书优先生图测试（无 Electron）
 npm run test:workflows      # 1 项 ComfyUI 工作流测试
@@ -117,7 +117,7 @@ npm start
 截至 2026-12-24：
 
 - 仓库已初始化并推送；`main` 包含 UX 优化、双栏布局、生图高级参数收纳、导入兼容测试与工作流脱敏。
-- 测试：`npm test` 318 项（25 个脚本）+ `npm run test:workflows` 1 项，全部通过。
+- 测试：`npm test` 551 项（33 个脚本）+ `npm run test:workflows` 1 项，全部通过。
 - 第二批参考项目任务：T21 防出戏、T22 提示词槽位、T23 上下文预算、T24 世界书高级语义、T25 结构化长期记忆、T26 内容包核心已完成并验收；T27/T28 低优先登记。
 - T30 开放工作流导入 + 提示词节点手动映射已完成并验收：任意 API 格式工作流照收、未知节点原样透传、提示词节点可手动映射与搜索、主进程去掉强制 `CLIPTextEncode` 依赖；实现见 `改动记录/2026-12-23 T30-开放工作流导入.md`，测试见 `scripts/test-workflow-open.mjs`。
 - T31 便携数据目录 + 首次启动 ComfyUI 检测已完成并验收：数据根解析/回退、旧数据迁移计划与确认、首次启动卡片、本机 ComfyUI 短超时探测；实现见 `改动记录/2026-12-23 T31-便携数据目录与首次启动.md`，测试见 `scripts/test-data-root.mjs`（15 项）。T30 的 `workflowPrompt.cjs`、`src/workflows.js`、`src/workflows.jsx` 未被 T31 修改。
@@ -127,6 +127,7 @@ npm start
 - T34 角色外观档案已实现（待主 Agent 验收与真实模型测试）：新增 `src/appearanceArchive.js` + `src/appearance.css`；从世界书/用户外观标签生成 persona 级档案种子（旧标签只用于首次种子解析，不再拼进 prompt）；每轮 AI 在回复末尾输出 `<appearance>` 字段块（只写在场角色、稳定特征可沿用、衣服按剧情不强制、无衣物必须写「衣服：无」）；档案按 `appearanceArchives[personaId]` 跨会话持久化；App 去掉旧固定外观前缀，配图/补图/重试/改词重画/工作室重画按档案约束并做保守无衣物后置清理（仅本图角色全部 nude 时删衣物标签）；输入框上方新增可折叠「角色外观」小条，每轮完成自动折叠；图片详情可显示「角色外观」。实现见 `改动记录/2026-12-23 T34-角色外观档案.md`，测试见 `scripts/test-appearance-archive.mjs`（33 项）；`test-user-identity` 9→10、`test-story-state` 26→27；无档案时 T33/T29 输出哈希不变。真实模型是否按字段输出、无衣物清理是否误伤需主 Agent 用真实接口抽样验证。
 - T35 世界书优先生图模式已实现（待主 Agent 验收与真实模型测试）：新增 `settings.imageRuleSource`（默认 `'worldbook'`，非法回退 `'worldbook'`，`'software'` 回退旧 T29/T33 行为，暂无 UI 开关）；worldbook 模式使用 `buildWorldbookImageInstruction` / `buildWorldbookImageFillInstruction`，只给新 `img` JSON（title/characters/prompt，不要求 stage）、数量（沿用 `chatImageCount`：固定 N 硬性、auto/story 最多 6、soft 最多 N，用户明确要求优先）、位置、characters 与 T34 外观档案约束；不再注入 T29 全局规则、T33 阶段规则、用户入画强制、旧外观前缀，`customInstruction`/`forbidFixedAppearance` 不再生效。保留 T34 档案/小条/nude 清理、写实锁定 `applyRealismLock`、新格式解析、旧 `<image>` 兼容解析、T33 可选 `stage` 与本地阶段元数据。App 显式传 `imageRuleSource`；`buildImageInstruction`/`buildImageFillInstruction` 默认参数仍为 `software`（旧哈希/测试不变）。实现见 `改动记录/2026-12-24 T35-世界书优先生图.md`，测试见 `scripts/test-worldbook-image.mjs`（18 项）；`npm test` 318 项 / 25 脚本。风险：真实模型是否遵守世界书 v2 新格式、适配后的世界书若删掉角色外观标签会让 T34 档案种子为空、archive 与 faceless male/无外貌角色可能冲突、T29 设置 UI 在 worldbook 默认下不生效。
 - 流式配图提前启动与截断消息保留已完成：完整 img 块流式出现即入队生图，截断/空回复/流错误保留已输出正文、思考过程与已开始图片；详见 `改动记录/2026-12-23 流式配图提前启动与截断消息保留.md`。
+- 群聊 MVP（G01–G07）已完成并提交（`069ac49`）：独立 `state.groupChats`、每成员不同接口/模型、导演调度/互聊上限/PASS/停止、成员独立角色卡/世界书/上下文、多 API 顺序执行与备用重试、侧栏群聊与群页面、G06 回复模式设置、G07 引用/@/公告/置顶/禁言/拍一拍/移除/删除撤回/未读/系统消息；G08 成本/用量纯逻辑、面板和测试已准备但未接入；G09–G17 未开始。实现记录见 `改动记录/2026-12-24 群聊MVP-G01-G07集成.md`；新增 8 个群聊测试脚本，`npm test` 551 项 / 33 脚本。隔离 Electron（两个 mock provider）已验证 @Alpha/@Beta 不同接口回复、落盘/刷新恢复、群设置模式面板和新建群绑定两个接口。
 - 便携包：`release-package/Mingle AI-0.1.0-win.zip`（本地构建，不入库）。
 - 可继续优化的方向见 `改动记录/2026-12-23 UX体验优化记录.md` 与 `2026-12-23 第二轮界面与导入优化.md` 的“未完成/后续”：
   - 设置搜索字段级定位

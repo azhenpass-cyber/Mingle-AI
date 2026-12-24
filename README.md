@@ -26,6 +26,7 @@ Windows x64 桌面 AI 聊天与图片创作工具。本软件不提供任何 AI 
 ----
 
 - **免责声明**：首次打开（或旧数据尚未确认过）会弹出免责声明，说明本软件不提供任何 AI 服务、仅供学习与交流、完全开源及源码地址，并明确免费开源、花钱购买即为被骗；必须勾选“我已阅读并知悉以上内容”并点击“同意并继续”后才能进入。确认后记录在 `settings.disclaimerAccepted`，之后不再弹出。
+- **群聊（MVP，G01–G07）**：独立于单聊的 AI 群聊；侧边栏「群聊」分组可新建/切换群、显示未读；成员只能来自角色卡，每个成员可绑定不同的聊天接口和模型；支持 @ 成员/全体成员、仅@/智能讨论/全员/自由讨论、AI 互聊开关、连续发言上限、PASS、停止本轮、失败成员隔离与备用接口重试、单成员重试；每个成员独立使用自己的角色卡/预设/世界书/用户身份和共享群记录；QQ 基础互动包括引用回复、@ 高亮、群公告、置顶、禁言/解除、拍一拍、移除成员、删除/撤回、未读和系统消息；群设置包含回复模式/互聊上限/上下文条数/单条长度等。G08 成本/用量面板和预算硬停仅准备好纯逻辑与独立面板，尚未接入；事件卡/投票/私聊密语/圆桌/游戏等 G09–G17 未开始。详见 `群聊功能任务清单.md` 和 `改动记录/2026-12-24 群聊MVP-G01-G07集成.md`。
 
 - **会话**：多会话、全文搜索（标题/消息/标签）、置顶、收藏、文件夹、标签、重命名、批量删除、自动标题（取首条用户消息）；列表标题与筛选标签会显示当前生效的收藏/角色/文件夹/搜索条件；删除会话后可在提示条中撤销。
 - **消息**：Markdown 渲染与代码高亮（可复制代码块）、流式输出、停止生成、重新生成并保留多个回答版本可切换、编辑用户消息后重发、删除单条消息、从任意消息分支新对话、复制、朗读（系统 TTS，语速可调）。
@@ -105,7 +106,7 @@ AI 协作
 ### 测试与主要模块
 
 ```powershell
-npm test                 # 318 项（25 个脚本）：聊天配图、模型、提示词、导入兼容、appCore、sessionModel、chatMeta、imagePresets、texttools、providerUrl、workflows-extra、workflow-open、security、role-guard、content-pack、worldinfo-extra、prompt-slots、prompt-budget、structured-memory、image-rule、data-root、user-identity、story-state、appearance-archive、worldbook-image
+npm test                 # 551 项（33 个脚本）：聊天配图、模型、提示词、导入兼容、appCore、sessionModel、chatMeta、imagePresets、texttools、providerUrl、workflows-extra、workflow-open、security、role-guard、content-pack、worldinfo-extra、prompt-slots、prompt-budget、structured-memory、image-rule、data-root、user-identity、story-state、appearance-archive、worldbook-image、group-core、group-director、group-prompt、group-runner、group-modes、group-qq、group-settings、group-ui
 npm run test:data-root   # 16 项数据目录/迁移/ComfyUI 探测纯逻辑测试（无 Electron）
 npm run test:story-state # 27 项剧情阶段判断/规则/解析测试（无 Electron）
 npm run test:appearance-archive # 33 项角色外观档案（种子/解析/合并/约束/无衣物清理）测试（无 Electron）

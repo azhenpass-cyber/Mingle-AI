@@ -106,11 +106,16 @@
   - 真实测试（主 Agent）：独立数据目录、适配 v2 新格式、本地 ComfyUI、固定 6 张。弱甲 3.8 出现一次 `terminated` 流中断（上游断开；重跑正常）、拒绝/空回复；按用户要求换 3.6 后完成日常/明确/无衣物/事后/冲突 5 类场景，均 6/6；无衣物场景档案记 `nude`、提示词无衣物、识图确认；冲突场景修复后衣服更新为白衬衫、无 sex/插入标签。修复：拒绝后不再自动补图（防“补图中…”卡住）、换场景必须重写衣服、世界书非成人场景禁 sex/插入、无衣物标签插在写实前缀后。详见 T35 记录。
   - 风险：弱甲 3.8 存在上游 `terminated`/拒绝/空回复，未做自动重试；拒绝后补图保护未再用真实拒绝复测；archive 与 faceless male/无外貌角色可能冲突；T29 设置 UI 在 worldbook 默认下不生效；`imageRuleSource` 无 UI 开关；主数据暂未切换、发布包未更新。
 
-## 群聊功能规划（待执行）
+## 群聊功能（G01–G07 MVP 已完成，G08 基础准备）
 
 - 详细任务清单：[群聊功能任务清单.md](群聊功能任务清单.md)（G01~G17；含数据模型、导演/AI 互聊控制、多 API 执行器、QQ 基础互动、事件卡/投票、幕后采访、私聊密语、多模型圆桌、关系图/群记忆、表情包/相册、隐藏身份/游戏、平行世界/模板、语音/跨群等）。
+- **已完成（2026-12-24，主 Agent 提交 `069ac49`）**：G01 群聊数据模型与纯逻辑（`src/groupChatCore.js`，39 项）、G02 导演/调度（`src/groupDirector.js`，37 项）、G03 成员提示词/上下文（`src/groupPrompt.js`，37 项）、G04 多 API 顺序执行器（`src/groupRunner.js`，23 项）、G05 MVP 界面/App 接线（`src/GroupChat.jsx`、`groupChat.css`、App/main；16 项源码检查）、G06 回复模式/互聊控制（`src/groupModes.js`、`GroupChatModesPanel.jsx`，35 项）、G07 QQ 互动/群管理（`src/groupQQ.js`、`GroupChatInteractions.jsx`，18 项，已接入群聊页）。测试已加入 `package.json` 的 `test` 链；`npm test` 551 项 / 33 脚本。
+- **G08 基础准备（未接入界面）**：`src/groupUsage.js`、`GroupCostPanel.jsx`、`groupCost.css`、`scripts/test-group-settings.mjs`（28 项）已完成；成本面板、成本设置白名单、预算硬停、失败统计持久化尚未接入，G08 不算完成。
+- 验收：隔离 Electron（两个 mock provider）验证了群列表、@Alpha/@Beta 分别由不同接口/模型回复、消息落盘/刷新恢复、群设置模式面板；另验证新建群并绑定两个不同接口。未调真实 API/ComfyUI、未改正式数据。
+- 记录：`改动记录/2026-12-24 群聊MVP-G01-G07集成.md` 及 `群聊G01`–`群聊G08` 独立记录。
+- 未开始：G09–G17（事件卡/投票/待办、幕后采访/日报、私聊密语、多模型圆桌/评审团、关系图/群记忆/群文件、表情包/相册、隐藏身份/游戏、平行世界/模板、语音/跨群）。
 - 已确认：群成员只有 AI、用户为群主；每个 AI 成员可绑定不同角色卡/接口/模型；支持 AI 互聊；默认智能讨论、连续 AI 发言上限 4、PASS、停止本轮；群聊用独立 `state.groupChats`，优先复用现有聊天 IPC，不改单聊核心。
-- 开工前置：先处理 T35 未提交改动（commit/stash），在干净工作区按 G01→G02/G03→G04→G05→G06... 推进；不调真实 API、不改发布包/主数据、不 commit/push。
+- 开工前置已处理：T35 未提交改动已提交，群聊任务在干净工作区完成。
 
 ## 调试工具（待执行）
 
@@ -202,7 +207,7 @@ T1–T5 已由其他对话的智能体完成并报告，主 Agent 已验收、�
 - **T31. 便携数据目录 + 首次启动 ComfyUI 检测（已完成，主 Agent 已验收合并）**：数据默认放解压目录 `data/`、旧数据迁移、ComfyUI 服务探测；不扫描磁盘、不自动启动。实现见 `改动记录/2026-12-23 T31-便携数据目录与首次启动.md`，测试见 `scripts/test-data-root.mjs`。后续修复：便携模式首次启动会复制旧 `Local State` 到 `data/cache/Local State`，避免 safeStorage 密钥解密失败（详见同记录「后续修复」）。
 - **T33. 剧情阶段自动判断 + 生图提示词用词约束（已完成，待主 Agent 验收与真实模型测试）**：`src/storyState.js` 6 阶段检测与冲突合并；主配图/补图指令按阶段约束标签方向，img 块支持可选 `stage`；App 写入 `storyStage` 元数据，图片详情显示「剧情阶段」。实现见 `改动记录/2026-12-23 T33-剧情阶段与用词约束.md`，测试见 `scripts/test-story-state.mjs`（26 项）。
 - **流式配图提前启动与截断消息保留（已完成）**：完整 img 块流式出现即入队生图；截断/空回复/流错误时保留已输出正文、思考过程与已开始图片。详见 `改动记录/2026-12-23 流式配图提前启动与截断消息保留.md`。
-- **T27. 多角色群聊与发言控制（后续低优先，暂不执行）**：群成员轮换、点名、排除上轮发言者、轮次/费用上限、停止；保留每角色及平台级身份锁。当前仅登记。
+- **T27. 多角色群聊与发言控制（已由 2026-12-24 群聊 MVP G01–G07 实现）**：群成员轮换、点名、排除上轮发言者、轮次上限、停止；保留每角色及平台级身份锁。详见群聊 MVP 记录。
 - **T28. Provider 体验（后续低优先，暂不执行）**：provider 能力标志、多 Key 轮换/冷却、命名连接配置；密钥继续使用现有加密存储，不引入云同步。当前仅登记。
 
 ## 可独立并行领取（不要碰 `App.jsx`）
@@ -226,7 +231,7 @@ T1–T5 已由其他对话的智能体完成并报告，主 Agent 已验收、�
 
 ## 当前基线（供领取任务时参考）
 
-- `npm test`：318 项（25 个测试脚本：chat-images 12、models 14、image-prompt 18、import-compat 6、app-core 15、session-model 9、chat-meta 10、image-presets 10、texttools 9、provider-url 5、workflows-extra 12、workflow-open 14、security 14、role-guard 8、content-pack 13、worldinfo-extra 16、prompt-slots 5、prompt-budget 6、structured-memory 3、image-rule 15、data-root 16、user-identity 10、story-state 27、appearance-archive 33、worldbook-image 18）
+- `npm test`：551 项（33 个测试脚本：chat-images 12、models 14、image-prompt 18、import-compat 6、app-core 15、session-model 9、chat-meta 10、image-presets 10、texttools 9、provider-url 5、workflows-extra 12、workflow-open 14、security 14、role-guard 8、content-pack 13、worldinfo-extra 16、prompt-slots 5、prompt-budget 6、structured-memory 3、image-rule 15、data-root 16、user-identity 10、story-state 27、appearance-archive 33、worldbook-image 18、group-core 39、group-director 37、group-prompt 37、group-runner 23、group-modes 35、group-qq 18、group-settings 28、group-ui 16）
 - `npm run test:workflows`：1 项
 - `npm run build`：通过
 - 便携包：`release-package/Mingle AI-0.1.0-win.zip`（本地构建，不入库）
