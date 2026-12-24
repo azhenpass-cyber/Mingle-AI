@@ -223,6 +223,8 @@ function emptyEntry(name, isUser = false) {
   return {
     name,
     isUser: Boolean(isUser),
+    // T36：世界书要求男方 faceless male 时，只保留体型/衣服/配饰，不把眼睛/脸型/头发写进 prompt。
+    faceless: false,
     eyes: '', face: '', hair: '', body: '', clothing: '', accessories: '', marks: '',
     gender: '',
     // 内部元数据：世界书关键词里的别名（如「书瑶」→「秦书瑶」），用于解析 characters / 外观块里的别名。
@@ -261,6 +263,7 @@ export function normalizeAppearanceArchive(raw) {
       entry[field] = field === 'clothing' ? normalizeClothing(rawValue) : rawValue;
     }
     entry.gender = normalizeGender(value.gender) || inferGenderFromText(fieldTextOf(entry));
+    entry.faceless = value.faceless === true;
     entry.aliases = uniqueNames(value.aliases);
     entry.source = value.source === 'ai' ? 'ai' : 'worldbook';
     entry.updatedAt = typeof value.updatedAt === 'string' ? value.updatedAt : '';
@@ -271,7 +274,22 @@ export function normalizeAppearanceArchive(raw) {
     const name = cleanValue(rawName);
     if (name && characters[name] && !present.includes(name)) present.push(name);
   }
-  return { characters, present, updatedAt: typeof src.updatedAt === 'string' ? src.updatedAt : '' };
+  // T36：在场角色按会话保存，避免切换旧会话时串场。
+  const presentBySession = {};
+  const sessionsSrc = src.presentBySession && typeof src.presentBySession === 'object' && !Array.isArray(src.presentBySession)
+    ? src.presentBySession
+    : {};
+  for (const [sessionId, rawNames] of Object.entries(sessionsSrc)) {
+    const sid = cleanValue(sessionId);
+    if (!sid) continue;
+    const names = [];
+    for (const rawName of Array.isArray(rawNames) ? rawNames : []) {
+      const name = cleanValue(rawName);
+      if (name && characters[name] && !names.includes(name)) names.push(name);
+    }
+    presentBySession[sid] = names;
+  }
+  return { characters, present, presentBySession, updatedAt: typeof src.updatedAt === 'string' ? src.updatedAt : '' };
 }
 
 function findEntryKey(characters, token) {
@@ -302,10 +320,17 @@ function findEntryKey(characters, token) {
  */
 export function seedAppearanceArchive({ worldBooks, settings, existing } = {}) {
   const now = stamp();
-  const base = existing && typeof existing === 'object' ? normalizeAppearanceArchive(existing) : { characters: {}, present: [], updatedAt: '' };
+  const base = existing && typeof existing === 'object' ? normalizeAppearanceArchive(existing) : { characters: {}, present: [], presentBySession: {}, updatedAt: '' };
   const characters = {};
   for (const [key, value] of Object.entries(base.characters)) characters[key] = { ...value };
   const appearances = collectCharacterAppearances(worldBooks, settings || {});
+  // T36：世界书要求 faceless male 时，用户/男主标记无脸；外观档案仍记录，但生图不写脸/发/眼。
+  const worldbookText = (Array.isArray(worldBooks) ? worldBooks : [])
+    .filter((book) => book && book.enabled !== false)
+    .flatMap((book) => (Array.isArray(book.entries) ? book.entries : Object.values(book.entries || {})))
+    .map((entry) => String(entry?.content || ''))
+    .join('\n');
+  const worldbookFaceless = /faceless\s*male|无脸|不露脸/i.test(worldbookText);
   const userSeed = appearances.find((item) => item?.isUser) || null;
   const oldUserEntry = Object.values(base.characters).find((entry) => entry.isUser) || null;
   // 用户改名：把旧用户档案迁移到新名字，避免档案里出现两个“主角”。
@@ -342,6 +367,7 @@ export function seedAppearanceArchive({ worldBooks, settings, existing } = {}) {
       const entry = emptyEntry(name, isUser);
       for (const field of APPEARANCE_FIELDS) entry[field] = parsed[field] || '';
       entry.gender = parsed.gender || inferGenderFromText(fieldTextOf(entry));
+      entry.faceless = Boolean(isUser && worldbookFaceless);
       entry.aliases = uniqueNames([name, ...(Array.isArray(item.aliases) ? item.aliases : [])]);
       entry.source = 'worldbook';
       entry.updatedAt = now;
@@ -365,6 +391,7 @@ export function seedAppearanceArchive({ worldBooks, settings, existing } = {}) {
       touched = true;
     }
     if (isUser && !entry.isUser) { entry.isUser = true; touched = true; }
+    if (isUser && worldbookFaceless && entry.faceless !== true) { entry.faceless = true; touched = true; }
     if (touched) entry.updatedAt = now;
   }
   const present = [];
@@ -373,7 +400,17 @@ export function seedAppearanceArchive({ worldBooks, settings, existing } = {}) {
     const key = findEntryKey(characters, mapped);
     if (key && !present.includes(key)) present.push(key);
   }
-  return { characters, present, updatedAt: now };
+  const presentBySession = {};
+  for (const [sid, rawNames] of Object.entries(base.presentBySession || {})) {
+    const names = [];
+    for (const rawName of Array.isArray(rawNames) ? rawNames : []) {
+      const mapped = renamedFrom && rawName === renamedFrom ? cleanValue(userSeed?.name) || rawName : rawName;
+      const key = findEntryKey(characters, mapped);
+      if (key && !names.includes(key)) names.push(key);
+    }
+    presentBySession[sid] = names;
+  }
+  return { characters, present, presentBySession, updatedAt: now };
 }
 
 /* ------------------------------------------------------------------ */
@@ -590,8 +627,8 @@ function buildNameResolver(archive, knownNames) {
  * - present 只包含本轮 entries 中的已知角色（去重、保持顺序）；不在场角色保留档案但不出现在 present；
  * - 返回新档案，不修改入参。
  */
-export function mergeAppearanceUpdate(archive, parsed, knownNames = []) {
-  const base = archive && typeof archive === 'object' ? normalizeAppearanceArchive(archive) : { characters: {}, present: [], updatedAt: '' };
+export function mergeAppearanceUpdate(archive, parsed, knownNames = [], options = {}) {
+  const base = archive && typeof archive === 'object' ? normalizeAppearanceArchive(archive) : { characters: {}, present: [], presentBySession: {}, updatedAt: '' };
   const resolver = buildNameResolver(base, knownNames);
   const characters = {};
   for (const [key, value] of Object.entries(base.characters)) characters[key] = { ...value };
@@ -632,7 +669,10 @@ export function mergeAppearanceUpdate(archive, parsed, knownNames = []) {
     characters[finalKey] = entry;
     if (!present.includes(finalKey)) present.push(finalKey);
   }
-  return { ...base, characters, present, updatedAt: now };
+  const presentBySession = { ...(base.presentBySession || {}) };
+  const sessionId = cleanValue(options?.sessionId);
+  if (sessionId) presentBySession[sessionId] = [...present];
+  return { ...base, characters, present, presentBySession, updatedAt: now };
 }
 
 /* ------------------------------------------------------------------ */
@@ -672,9 +712,11 @@ function selectEntriesForImage(archive, presentNames) {
   return Object.values(characters).filter(Boolean);
 }
 
-function appearanceLineOf(entry, { nudeLabel = APPEARANCE_NUDE_LABEL } = {}) {
+function appearanceLineOf(entry, { nudeLabel = APPEARANCE_NUDE_LABEL, faceless = false } = {}) {
   const parts = [];
+  const skipForFaceless = faceless ? new Set(['eyes', 'face', 'hair']) : null;
   for (const def of APPEARANCE_FIELD_DEFS) {
+    if (skipForFaceless && skipForFaceless.has(def.key)) continue;
     if (def.key === 'clothing') {
       const value = entry.clothing === APPEARANCE_NUDE ? nudeLabel : cleanValue(entry.clothing);
       if (value) parts.push(`衣服 ${value}`);
@@ -698,11 +740,11 @@ export function buildAppearancePromptBlock(archive, { presentNames } = {}) {
   if (!entries.length) return '';
   const summary = entries.map((entry) => {
     const line = appearanceLineOf(entry, { nudeLabel: APPEARANCE_NUDE_FORBID_LABEL });
-    return `- ${entry.name}${entry.isUser ? '（用户/主角）' : ''}：${line || '暂无外观字段'}`;
+    return `- ${entry.name}${entry.isUser ? '（用户/主角）' : ''}${entry.faceless ? '（无脸/faceless）' : ''}：${line || '暂无外观字段'}`;
   }).join('\n');
   return [
     '【角色外观档案（每轮回复必须更新）】',
-    '每轮回复正文写完后，在整条回复的最末尾追加一个 <appearance> 数据块；它不是代码，不要放进 ``` 代码围栏，也不要输出 HTML、脚本、界面或解释。只填字段，格式：',
+    '每轮回复开头、`<Slate>` 之后、第一段正文/第一张 img 块之前，先放一个 <appearance> 数据块（放在开头是为了避免长回复被截断/过滤时丢失）；它不是代码，不要放进 ``` 代码围栏，也不要输出 HTML、脚本、界面或解释。只填字段，格式：',
     '<appearance>',
     '【角色名】',
     '眼睛：...',
@@ -718,8 +760,9 @@ export function buildAppearancePromptBlock(archive, { presentNames } = {}) {
     '2. 字段固定：眼睛、脸型、头发、体型、衣服、配饰、特征；未知或本轮的字段可以省略，省略即沿用档案里的上一轮值。',
     '3. 眼睛、脸型、头发、体型、特征为稳定特征，不必每轮重复写；衣服按剧情变化，不强制每轮更新；但换场景/地点/时间或新会话第一轮必须重新写当前衣服（包括「无」），不能沿用上一场景的服装。',
     '4. 无衣物/裸体剧情必须写「衣服：无」，不得给角色加衣服；配图 prompt 也不得出现任何衣物、鞋袜、内衣标签。',
-    '5. 字段值用简短英文标签（如 brown eyes、long dark hair、white shirt）；无配饰/无特征可留空。',
-    '6. 本轮没有角色出场时输出空块 <appearance></appearance>；配图 characters 使用档案里的角色名。',
+    '5. faceless 角色（无脸，如世界书的 faceless male）保持无脸；配图 prompt 不写眼睛/脸型/头发/胡须/肤色，档案字段仍可照常记录。',
+    '6. 字段值用简短英文标签（如 brown eyes、long dark hair、white shirt）；无配饰/无特征可留空。',
+    '7. 本轮没有角色出场时输出空块 <appearance></appearance>；配图 characters 使用档案里的角色名。',
     '当前档案（沿用与更新时参考）：',
     summary,
   ].join('\n');
@@ -736,11 +779,15 @@ export function buildAppearanceImageConstraint(archive, { presentNames } = {}) {
   const entries = selectEntriesForImage(src, presentNames).filter((entry) => appearanceLineOf(entry).length > 0);
   if (!entries.length) return '';
   const nudeNames = entries.filter((entry) => entry.clothing === APPEARANCE_NUDE).map((entry) => entry.name);
+  const facelessNames = entries.filter((entry) => entry.faceless === true).map((entry) => entry.name);
   const lines = ['【角色外观档案约束（生图必须遵守）】'];
   for (const entry of entries) {
-    lines.push(`- ${entry.name}${entry.isUser ? '（用户/主角）' : ''}：${appearanceLineOf(entry, { nudeLabel: '无衣物（禁止任何衣物/鞋袜/内衣标签）' })}`);
+    lines.push(`- ${entry.name}${entry.isUser ? '（用户/主角）' : ''}${entry.faceless ? '（无脸/faceless）' : ''}：${appearanceLineOf(entry, { nudeLabel: '无衣物（禁止任何衣物/鞋袜/内衣标签）', faceless: entry.faceless === true })}`);
   }
   lines.push('- 只写当前在场角色；角色名只进 characters，不写进 prompt；prompt 必须写上述稳定特征（眼睛/脸型/头发/体型）与当前衣服/配饰。');
+  if (facelessNames.length) {
+    lines.push(`- 无脸角色：${facelessNames.join('、')}；保持 faceless male / 不露脸，prompt 不写这些角色的眼睛、脸型、头发、胡须、肤色；只写体型、衣服、配饰。`);
+  }
   if (nudeNames.length) {
     lines.push(`- 当前无衣物角色：${nudeNames.join('、')}；禁止给这些角色添加任何衣物、鞋袜、内衣标签（shirt, blouse, cardigan, skirt, dress, trousers, pants, shorts, underwear, bra, panties, stockings, socks, shoes, uniform, nightgown 等），只保留 nude/naked/bare 等无衣物描述，不得给角色加衣服。`);
     if (nudeNames.length < entries.length) lines.push('- 其余穿衣角色按档案与剧情穿着，不要因为有无衣物角色就把所有角色都写成无衣物。');
@@ -806,7 +853,7 @@ function ensureNudeTags(prompt, tags) {
  * - 删除后保留 nude/naked/bare，并按档案性别（或 1girl/1boy / 文字推断）补 nude female / nude male；
  * - 返回 { prompt, changed, nudeNames }，不修改入参。
  */
-export function enforceNudityInPrompt(prompt, characters, archive) {
+export function enforceNudityInPrompt(prompt, characters, archive, options = {}) {
   const original = String(prompt ?? '');
   const untouched = { prompt: original, changed: false, nudeNames: [] };
   const src = archive && typeof archive === 'object' ? archive : null;
@@ -815,7 +862,11 @@ export function enforceNudityInPrompt(prompt, characters, archive) {
   const rawTokens = (Array.isArray(characters) ? characters : (typeof characters === 'string' ? characters.split(/[，,、;；]/) : []))
     .map(cleanValue)
     .filter(Boolean);
-  const tokens = rawTokens.length ? rawTokens : (Array.isArray(src.present) ? src.present.map(cleanValue).filter(Boolean) : []);
+  const hasPresentOverride = Array.isArray(options?.presentNames);
+  const fallbackPresent = hasPresentOverride
+    ? options.presentNames.map(cleanValue).filter(Boolean)
+    : (Array.isArray(src.present) ? src.present.map(cleanValue).filter(Boolean) : []);
+  const tokens = rawTokens.length ? rawTokens : fallbackPresent;
   if (!tokens.length) return untouched;
   const entries = [];
   let unknownCount = 0;

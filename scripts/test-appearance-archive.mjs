@@ -639,7 +639,7 @@ test('appCore：appearanceArchives 默认 {}，normalizeAppearanceArchives 归�
 });
 
 test('normalizeAppearanceArchive：非法输入安全，字段裁剪与衣服归一', () => {
-  assert.deepEqual(normalizeAppearanceArchive(null), { characters: {}, present: [], updatedAt: '' });
+  assert.deepEqual(normalizeAppearanceArchive(null), { characters: {}, present: [], presentBySession: {}, updatedAt: '' });
   const normalized = normalizeAppearanceArchive({
     characters: {
       甲: { name: '甲', eyes: '  blue eyes  ', clothing: 'none', isUser: true, source: 'weird' },
@@ -656,6 +656,57 @@ test('normalizeAppearanceArchive：非法输入安全，字段裁剪与衣服归
   assert.equal(normalized.characters['甲'].source, 'worldbook');
   assert.deepEqual(normalized.present, ['甲']);
   assert.equal(normalized.updatedAt, 't');
+});
+
+test('T36 faceless：世界书 faceless male 时用户标记无脸，约束不写脸/发/眼', () => {
+  const facelessBook = normalizeWorldBook({
+    id: 'book-faceless',
+    name: 'faceless 测试',
+    enabled: true,
+    entries: [
+      { id: 'f-rule', name: '生图规则', content: '有男方时使用 faceless male；不露脸。', constant: true },
+      { id: 'f-user', name: '阿振', keywords: ['阿振'], appearanceTags: '1boy, male, 18-year-old, short black hair, clean-shaven, dark eyes, lean build, white shirt' },
+    ],
+  });
+  const archive = seedAppearanceArchive({ worldBooks: [facelessBook], settings: { userName: '阿振', userAppearanceTags: '1boy, male, 18-year-old, short black hair, clean-shaven, dark eyes, lean build, white shirt' } });
+  const user = archive.characters['阿振'];
+  assert.equal(user.faceless, true);
+  const constraint = buildAppearanceImageConstraint(archive, { presentNames: ['阿振'] });
+  assert.match(constraint, /无脸角色：阿振/);
+  assert.match(constraint, /faceless male|不露脸/);
+  assert.equal(/dark eyes|clean-shaven|short black hair/i.test(constraint), false, 'faceless 约束不应写用户脸/发/眼');
+  assert.match(constraint, /lean build|white shirt/i);
+  const promptBlock = buildAppearancePromptBlock(archive);
+  assert.match(promptBlock, /无脸\/faceless/);
+  // 无 faceless 规则的普通世界书不应误标
+  assert.equal(seed().characters['阿振'].faceless, false);
+});
+
+test('T36 presentBySession：按会话保存在场角色，不串场；清理 fallback 支持当前会话', () => {
+  const base = seed();
+  const s1 = mergeAppearanceUpdate(base, parseAppearanceBlock('<appearance>【秦书瑶】\n衣服：无\n</appearance>'), [], { sessionId: 's1' });
+  assert.deepEqual(s1.present, ['秦书瑶']);
+  assert.deepEqual(s1.presentBySession.s1, ['秦书瑶']);
+  const s2 = mergeAppearanceUpdate(s1, parseAppearanceBlock('<appearance>【林兰馨】\n衣服：white shirt\n</appearance>'), [], { sessionId: 's2' });
+  assert.deepEqual(s2.present, ['林兰馨']);
+  assert.deepEqual(s2.presentBySession.s1, ['秦书瑶'], '旧会话 present 保留');
+  assert.deepEqual(s2.presentBySession.s2, ['林兰馨']);
+  assert.equal(appearanceSummary(s2, ['秦书瑶'])[0].name, '秦书瑶');
+  assert.equal(appearanceSummary(s2, ['林兰馨'])[0].name, '林兰馨');
+  // 当前会话 present 为空时，不拿全局 present 做清理
+  const prompt = '1girl, white shirt, standing in classroom';
+  assert.equal(enforceNudityInPrompt(prompt, [], s2, { presentNames: [] }).changed, false);
+  // 指定当前会话 present 为 nude 的秦书瑶时才清理
+  const cleaned = enforceNudityInPrompt('1girl, white shirt, standing in classroom', [], s2, { presentNames: ['秦书瑶'] });
+  assert.equal(cleaned.changed, true);
+  assert.match(cleaned.prompt, /nude female/);
+});
+
+test('T36 外观块位置：提示词要求放在开头（Slate 后、正文/首图前），不再要求末尾', () => {
+  const block = buildAppearancePromptBlock(seed());
+  assert.match(block, /开头/);
+  assert.match(block, /<Slate>/);
+  assert.equal(block.includes('最末尾'), false);
 });
 
 test('完整链路：seed → AI 回复块 → merge → 配图约束 → 无衣物清理 → 小条摘要', () => {
@@ -712,6 +763,7 @@ test('App 接线（源码检查）：旧外观前缀停用，档案链路与底�
     'seedAppearanceArchive(', 'parseAppearanceBlock(', 'stripAppearanceBlock(', 'mergeAppearanceUpdate(',
     'enforceNudityInPrompt(', 'appearanceSummary(', 'buildAppearanceImageConstraint(',
     'appearanceArchives', 'appearance-bar', 'setAppearanceBarOpen(false)',
+    'presentBySession', 'appearanceStale', 'archiveWithSessionPresent(',
   ]) {
     assert.equal(appSource.includes(token), true, `App 应包含 ${token}`);
   }

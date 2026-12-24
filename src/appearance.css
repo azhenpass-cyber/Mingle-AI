@@ -6,6 +6,7 @@
 .appearance-bar-title>svg{flex:0 0 auto;color:var(--t-accent,#337f74)}
 .appearance-bar-title b{flex:0 0 auto;font-weight:600}
 .appearance-bar-names{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:var(--t-muted,#6f7d78)}
+.appearance-stale{flex:0 0 auto;font-style:normal;font-size:10px;padding:1px 5px;border-radius:7px;background:#fbf3e6;color:#9a6a2f}
 .appearance-bar-toggle{display:inline-flex;align-items:center;gap:3px;flex:0 0 auto;font-size:11px;color:var(--t-muted,#6f7d78)}
 .appearance-bar-toggle svg{transition:transform .15s}
 .appearance-bar.open .appearance-bar-toggle svg{transform:rotate(180deg)}
