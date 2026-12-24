@@ -1,4 +1,4 @@
-﻿# TASKS.md — 并行任务板
+# TASKS.md — 并行任务板
 
 最后更新：2026-12-24
 
@@ -95,7 +95,7 @@
 
 ## 已完成（T35，本会话）
 
-- **T35 世界书优先生图模式**（已完成，真实 AI/ComfyUI 测试通过；已提交/推送；主数据暂未切换、发布包未更新）
+- **T35 世界书优先生图模式**（已完成，真实 AI/ComfyUI 测试通过；已提交/推送；2026-12-24 已切换主数据到适配 v2 并重建发布包/清洁版，见“群聊入口与发布包重建”）
   - 默认 `settings.imageRuleSource = 'worldbook'`（旧 state 无该字段默认 worldbook；非法回退 worldbook；`'software'` 保留旧 T29/T33 行为，测试/回退用；暂无 UI 开关）。
   - 新增 `buildWorldbookImageInstruction` / `buildWorldbookImageFillInstruction`：只给新 `img` JSON（`title`/`characters`/`prompt`，不要求 `stage`）、数量（沿用 `chatImageCount` / `parseImageCountPolicy`：fixed N 硬性、auto/story 最多 6、soft 最多 N，用户明确要求优先）、位置（紧跟剧情段落，禁止堆叠/末尾/选项后）、characters（实际出场、左到右、没有写 `[]`、可用角色来自档案/世界书、不强制用户入画）与 T34 外观档案约束；不注入 T29 全局规则、T33 阶段规则、`customInstruction`、`forbidFixedAppearance`、旧外观前缀、旧 `<image>`/`image###`。
   - 保留：T34 档案/`<appearance>`/小条/nude 清理、写实锁定 `applyRealismLock`、新格式解析、旧 `<image>` 兼容解析、T33 可选 `stage` 解析与本地阶段元数据（worldbook 指令不提阶段规则）。
@@ -127,13 +127,22 @@
 
 ## 已完成（T36，本会话）
 
-- **T36 外观档案冲突修复（faceless / 截断兜底 / 在场按会话）**（已完成；真实测试通过；待与调试工具改动分开提交）
+- **T36 外观档案冲突修复（faceless / 截断兜底 / 在场按会话）**（已完成；真实测试通过；已随 `9ebbc5c` 提交推送）
   - F01：档案角色增加 `faceless`；从世界书 `faceless male` 自动给用户/男主标记；生图约束跳过眼睛/脸型/头发/胡须，保留体型/衣服/配饰与 `faceless male`。
   - F02：`<appearance>` 改为放在 `<Slate>` 后、正文/首图前；只有本轮有块才更新档案/衣服；无块（过滤/截断/漏块）保留上一轮 present、不做旧 nude 清理、不自动补图，小条显示“本轮外观未更新”。
   - F04：档案增加 `presentBySession`；小条/清理按当前会话；旧会话回退最后一条图片 `appearanceNames`；不串场。
   - 测试：`test-appearance-archive` 33 → 36 项；真实测试用弱甲 3.8 high/flash + 本地 ComfyUI：faceless 不再与用户脸/发同现；切旧会话小条正确；flash 漏 `<appearance>` 时兜底保留 present、显示“本轮外观未更新”、不误删新衣服。
   - 未做：F03 标签数不足（用户否决自动重试模型，另行决定）。
   - 记录：`改动记录/2026-12-24 T36-外观冲突修复.md`。
+
+## 群聊入口与发布包重建（2026-12-24）
+
+- 用户选 A：保留源码群聊，重新打包；不搬插件。原因：之前按“包先不更新”只改源码，旧发布包/桌面清洁版没有群聊入口。
+- 发布包：`npm run dist:zip` 重建；`release-package/Mingle AI-0.1.0-win.zip` 154,164,036 字节 SHA-256 `98ef252ea48b41b52c861c55ed33e7b0f5761c902ee5f56fa0777a7751446521`；`win-unpacked/Mingle AI.exe` SHA-256 `e71a075ea29113eae3410ffeb7bc284f17b526770c3b291ad6c93d590ebd88c8`；`SHA256SUMS.txt` 已更新；正式便携数据已恢复。
+- 清洁版：桌面 `Mingle AI-0.1.0-win.zip` 159,982,190 字节 SHA-256 `72F873FD2870300C0DF770130D98DD535AA4B8A6E2D87FC0B2E898119F7A2BE2`；旧版备份 `E:\codex\不重要\backups\Mingle AI-0.1.0-win-clean-20261223.zip`；只留星澄学园角色卡、2 本世界书（星澄学园+适配 v2）、4 预设、Moss 工作流、本地 ComfyUI；清除聊天/图片/群聊/外观/密钥/聊天接口/用户资料/头像/插件/缓存；首次免责声明 + 群聊入口 + 自动识别 4 角色已解压验证。
+- 正式数据：切到适配 v2 新格式（v3 停用、`imageRuleSource:'worldbook'`、`customInstruction` 清空、固定 6 张）；旧数据备份 `E:\codex\不重要\portable-data-backup-20261224-1235`；切换后备份 `...-1235-new`；保留 11 会话、用户阿振、角色卡/预设/工作流；`groupChats:0`。
+- 重建 exe 已实测左侧「群聊 → 新建群聊」和自动识别 4 角色；未创建群、未调真实 AI；ComfyUI 未动；测试窗口已关闭。
+- 记录：`改动记录/2026-12-24 群聊入口与发布包重建.md`。
 
 ## 调试工具（D01–D05 已验收，待提交）
 
