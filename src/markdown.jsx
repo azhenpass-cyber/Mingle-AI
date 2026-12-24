@@ -90,6 +90,8 @@ export function Markdown({ content, renderHtml = true }) {
   useEffect(() => {
     const root = ref.current;
     if (!root) return;
+    // 切换 renderHtml 或内容变化时，从原始 sanitized HTML 重建 DOM，避免旧代码块/iframe 包裹残留。
+    root.innerHTML = html;
     root.querySelectorAll('pre').forEach((pre) => {
       if (pre.parentElement?.classList.contains('md-code')) return;
       const code = pre.querySelector('code');

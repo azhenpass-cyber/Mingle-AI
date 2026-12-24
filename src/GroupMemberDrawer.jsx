@@ -928,7 +928,7 @@ export default function GroupMemberDrawer({
         </div>
         <div className="gmd-msg-bubble">
           {message.content
-            ? (mine ? <span className="gmd-msg-plain">{message.content}</span> : <Markdown content={message.content} />)
+            ? (mine ? <span className="gmd-msg-plain">{message.content}</span> : <Markdown content={message.content} renderHtml={state?.settings?.renderHtmlBlocks !== false && !streaming} />)
             : (streaming ? <span className="gmd-msg-typing">正在输入…</span> : null)}
           {streaming ? <span className="gmd-stream-cursor" aria-hidden="true">▍</span> : null}
           {renderPrivateImages(message)}

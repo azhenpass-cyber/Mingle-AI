@@ -2159,7 +2159,7 @@ export default function GroupChat({
           ) : null}
           {(message.content || streaming) && (
             <div className={`group-msg-bubble group-msg-bot-bubble ${streaming ? 'is-streaming' : ''}`}>
-              {message.content ? <Markdown content={message.content} /> : (streaming ? <span className="group-typing-dots" aria-hidden="true"><i /><i /><i /></span> : null)}
+              {message.content ? <Markdown content={message.content} renderHtml={settings.renderHtmlBlocks !== false && !streaming} /> : (streaming ? <span className="group-typing-dots" aria-hidden="true"><i /><i /><i /></span> : null)}
               {streaming ? <span className="group-stream-cursor" aria-hidden="true">▍</span> : null}
             </div>
           )}

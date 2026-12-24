@@ -416,4 +416,23 @@ test('security: 主进程 IPC 全部经过可信包装，导航拦截、CSP、ZI
   assert.ok(pkg.build.files.includes('security.cjs'));
 });
 
+test('security: 正则 HTML 代码块使用最小沙箱 iframe，不授予 same-origin/弹窗/表单/顶层导航权限', () => {
+  const markdownSource = fs.readFileSync(path.join(repoRoot, 'src', 'markdown.jsx'), 'utf8');
+  // 只允许脚本在沙箱内执行（不透明源），禁止 same-origin 及所有危险能力。
+  assert.ok(markdownSource.includes("iframe.setAttribute('sandbox', 'allow-scripts')"), '缺少最小 sandbox 属性');
+  for (const forbidden of [
+    'allow-same-origin', 'allow-top-navigation', 'allow-top-navigation-by-user-activation',
+    'allow-popups', 'allow-popups-to-escape-sandbox', 'allow-forms', 'allow-modals',
+    'allow-downloads', 'allow-pointer-lock', 'allow-presentation',
+    'allow-storage-access-by-user-activation', 'allow-orientation-lock',
+  ]) {
+    assert.equal(markdownSource.includes(forbidden), false, `不应授予 iframe 权限：${forbidden}`);
+  }
+  assert.ok(markdownSource.includes("iframe.setAttribute('referrerpolicy', 'no-referrer')"));
+  assert.ok(markdownSource.includes('iframe.srcdoc = withHeightBridge(source, frameId)'));
+  assert.ok(markdownSource.includes('frame.contentWindow === event.source'), 'postMessage 高度上报必须校验来源 iframe');
+  assert.ok(markdownSource.includes('frame.dataset.frameId === data.id'), 'postMessage 高度上报必须校验 frame id');
+  assert.ok(markdownSource.includes('Math.min(1200, Math.max(36, Math.ceil(height)))'), 'height 上报必须限幅');
+});
+
 console.log(`\n${passed} security tests passed.`);

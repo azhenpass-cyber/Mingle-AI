@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { BUILTIN_PRESETS, DEFAULT_PRESET_ID } from '../src/library.js';
 import {
   DEFAULT_QUICK_PROMPTS,
@@ -357,6 +360,7 @@ test('appCore: defaults 与 DEFAULT_QUICK_PROMPTS 默认状态', () => {
   assert.equal(defaults.settings.worldbookTokenBudget, 0);
   assert.equal(defaults.settings.imageStudioSize, '768x1360');
   assert.equal(defaults.settings.imageStudioKeepSize, false);
+  assert.equal(defaults.settings.renderHtmlBlocks, true);
   assert.deepEqual(defaults.settings.workflowLastUsed, {});
   assert.deepEqual(defaults.settings.recentImagePresets, []);
   assert.deepEqual(defaults.settings.recentPrompts, []);
@@ -432,6 +436,40 @@ test('appCore: loadStoredDrafts 草稿读取与容错', () => {
     if (hadLocalStorage) globalThis.localStorage = original;
     else delete globalThis.localStorage;
   }
+});
+
+test('appCore: 正则 HTML 开关与预设「设为默认」菜单接入检查', () => {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const read = (relativePath) => fs.readFileSync(path.join(repoRoot, relativePath), 'utf8');
+  const library = read('src/library.jsx');
+  const settings = read('src/settings.jsx');
+  const app = read('src/App.jsx');
+  const markdown = read('src/markdown.jsx');
+  const groupChat = read('src/GroupChat.jsx');
+  const drawer = read('src/GroupMemberDrawer.jsx');
+
+  // 预设列表每行「…」菜单新增「设为默认」，已是当前默认时禁用并显示「当前默认」。
+  assert.ok(library.includes('isPresets &&'));
+  assert.ok(library.includes('设为默认'));
+  assert.ok(library.includes('当前默认'));
+  assert.ok(library.includes('onSetActivePreset?.(menuItem.id)'));
+  assert.ok(library.includes('disabled={activePresetId === menuItem.id}'));
+
+  // 正则设置里提供可编辑的 HTML 渲染开关，默认开启，并直接写回 settings。
+  assert.ok(settings.includes('renderHtmlBlocks'));
+  assert.ok(settings.includes("onUpdateSettings?.({ renderHtmlBlocks: event.target.checked })"));
+  assert.ok(settings.includes('渲染 html 代码块（默认开启）'));
+  assert.ok(app.includes('next.settings.renderHtmlBlocks = next.settings.renderHtmlBlocks !== false'));
+  assert.ok(app.includes('renderHtml={state.settings.renderHtmlBlocks !== false && !message.streaming}'));
+
+  // 群聊/小手机私聊也遵循同一开关，流式期间仍按代码块显示。
+  assert.ok(groupChat.includes('renderHtml={settings.renderHtmlBlocks !== false && !streaming}'));
+  assert.ok(drawer.includes('renderHtml={state?.settings?.renderHtmlBlocks !== false && !streaming}'));
+
+  // markdown 支持按 html 代码块渲染；内容/开关变化时从原始 HTML 重建 DOM。
+  assert.ok(markdown.includes('export function Markdown({ content, renderHtml = true })'));
+  assert.ok(markdown.includes('/^(html|htm)$/i.test(lang)'));
+  assert.ok(markdown.includes('root.innerHTML = html;'));
 });
 
 console.log(`\n${passed} app-core tests passed.`);
