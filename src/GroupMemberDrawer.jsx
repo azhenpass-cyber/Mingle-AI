@@ -10,7 +10,7 @@ import { useModalA11y } from './modalA11y.js';
 import { imageSrc } from './imageModel.js';
 import { timeLabel } from './appCore.js';
 import { collectMemberImages, collectMemberMoments, deriveMemberProfile } from './groupMedia.js';
-import { countMemberUnread, findDirectThread, findWhisperThreadsForMember } from './groupPrivate.js';
+import { countMemberWhisperUnread, findDirectThread, findWhisperThreadsForMember } from './groupPrivate.js';
 import { GROUP_CHAT_PRESET } from './groupPreset.js';
 import './groupMemberDrawer.css';
 
@@ -19,16 +19,20 @@ import './groupMemberDrawer.css';
  *
  * 结构：
  * - 全屏覆盖层 + 手机壳（深色圆角边框、状态栏、灵动岛、底部 Home 指示条）+ 右上角关闭按钮；
- * - 锁屏页：大时钟/日期/星期、成员头像/名字/签名、未读通知摘要；支持上滑（>60px）、点击、
- *   Enter/Space 解锁；打开时显示锁屏，解锁后按 initialTab 进入对应 app 或主屏；
+ * - 锁屏页：大时钟/日期/星期、成员头像/名字/签名、未读通知（只列私聊/密语未读，可点击直达）；
+ *   支持上滑（>60px）、点击、Enter/Space 解锁；首次打开显示锁屏，同一成员解锁后（localStorage 记忆）
+ *   再次打开保持解锁，一键锁屏可重新锁定。锁屏只是外观效果，不是加密锁，没有 PIN；
  * - 主屏：成员小组件 + App 网格（私聊/相册/动态/密语/资料/便签/日历/设置）+ 底部 Dock；
- * - App 页：顶部返回主屏/标题/锁屏按钮，内容区滚动，复用原有资料/相册/动态/私聊/密语渲染；
+ * - App 页：顶部返回主屏/标题/锁屏按钮；.gmd-body 是真实滚动容器，私聊/密语更新自动滚到底；
+ *   initialTab=profile/private/whisper 解锁后直接进入对应 App（不再绕回主屏）；
  * - 资料：外观、简介、标签、发言数/加入时间、模型（只显示接口名与模型名，不显示任何密钥）；
  *   私聊、@TA、生成/重新生成头像、编辑资料（签名/简介/标签，保存交回 onSaveProfile）；
  * - 相册：collectMemberImages 网格；动态：collectMemberMoments 时间线；
  * - 私聊：direct 线程消息、发送/停止/清空/公开到群里、仅你与 TA 可见提示；
- * - 密语：findWhisperThreadsForMember 线程列表与消息，可查看/公开到群里；
- * - 便签：成员摘要 + 本机 localStorage 备注（按群/成员隔离，容错读写）；
+ * - 密语：findWhisperThreadsForMember 线程列表与消息，可查看/公开到群里；支持 initialWhisperId 定位线程，
+ *   未读角标只用 whisperUnread（不含私聊未读）；
+ * - 便签：成员摘要 + state.groupMemberNotes 备注（按群/成员保存、随备份/迁移；旧 localStorage 一次性迁移）；
+ *   保存失败会显示错误状态，不再静默吞掉；无状态数据时回退本机缓存并明示不在备份中；
  * - 日历：真实当月日历网格，今天高亮，可切上/下月；
  * - 设置：群聊专用预设信息卡（GROUP_CHAT_PRESET，只读展示）+ 成员/手机信息。
  *
@@ -40,6 +44,8 @@ const PROFILE_TAG_SPLIT = /[，,、;；\n]/;
 const LOCK_SWIPE_THRESHOLD = 60;
 const NOTE_MAX_CHARS = 2000;
 const NOTE_STORAGE_PREFIX = 'mingle:group-member-note:v1';
+const NOTE_SAVE_DEBOUNCE_MS = 320;
+const PHONE_UNLOCK_STORAGE_KEY = 'mingle:group-member-unlocked:v1';
 const WEEKDAYS = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
 const CAL_WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
 
@@ -68,10 +74,10 @@ function formatLockDate(date) {
   return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日 ${WEEKDAYS[date.getDay()] || ''}`.trim();
 }
 
-/** 打开小手机时：非 profile 的 app 直接进入，否则回主屏；关闭的 app 回退主屏。 */
+/** 打开小手机时：profile/private/whisper 等合法 app 直接进入，解锁后直达不再绕回主屏。 */
 function resolveInitialApp(initialTab, { whisperEnabled = true, privateEnabled = true, momentsEnabled = true } = {}) {
   const wanted = String(initialTab || '').trim();
-  if (!wanted || wanted === 'profile' || wanted === 'home') return 'home';
+  if (!wanted || wanted === 'home') return 'home';
   if (!PHONE_APP_IDS.has(wanted)) return 'home';
   if (wanted === 'whisper' && !whisperEnabled) return 'home';
   if (wanted === 'private' && !privateEnabled) return 'home';
@@ -119,12 +125,65 @@ function loadMemberNote(key) {
 
 function saveMemberNote(key, value) {
   try {
-    if (!key || typeof window === 'undefined' || !window.localStorage) return;
+    if (!key || typeof window === 'undefined' || !window.localStorage) return false;
     const clean = String(value || '').slice(0, NOTE_MAX_CHARS);
-    if (clean) window.localStorage.setItem(key, clean);
+    if (clean.trim()) window.localStorage.setItem(key, clean);
     else window.localStorage.removeItem(key);
+    return true;
   } catch {
-    // localStorage 不可用时只保留当前会话内的编辑，不影响其它功能。
+    // localStorage 不可用时返回 false，由调用方显示错误状态。
+    return false;
+  }
+}
+
+/** 本次运行内已解锁的小手机（localStorage 不可用时的兜底）；以及 localStorage 持久记忆。 */
+const unlockedPhoneMemory = new Set();
+
+function phoneUnlockKey(groupId, memberId) {
+  const gid = String(groupId || '').trim();
+  const mid = String(memberId || '').trim();
+  if (!gid || !mid) return '';
+  return `${gid}:${mid}`;
+}
+
+function readUnlockedPhoneMap() {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return {};
+    const raw = window.localStorage.getItem(PHONE_UNLOCK_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function isPhoneUnlocked(groupId, memberId) {
+  const key = phoneUnlockKey(groupId, memberId);
+  if (!key) return false;
+  if (unlockedPhoneMemory.has(key)) return true;
+  const map = readUnlockedPhoneMap();
+  if (map[key] === true) {
+    unlockedPhoneMemory.add(key);
+    return true;
+  }
+  return false;
+}
+
+function rememberPhoneUnlocked(groupId, memberId, unlocked) {
+  const key = phoneUnlockKey(groupId, memberId);
+  if (!key) return;
+  if (unlocked) unlockedPhoneMemory.add(key);
+  else unlockedPhoneMemory.delete(key);
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    const map = readUnlockedPhoneMap();
+    if (unlocked) map[key] = true;
+    else delete map[key];
+    if (Object.keys(map).length) window.localStorage.setItem(PHONE_UNLOCK_STORAGE_KEY, JSON.stringify(map));
+    else window.localStorage.removeItem(PHONE_UNLOCK_STORAGE_KEY);
+  } catch {
+    // localStorage 不可用时只保留本次会话内的解锁记忆。
   }
 }
 
@@ -214,6 +273,9 @@ export default function GroupMemberDrawer({
   privateThreads = [],
   privateBusyThreadId = '',
   initialTab = 'profile',
+  initialWhisperId = '',
+  openSeq = 0,
+  onSaveMemberNote,
   onClose,
   onMention,
   onGenerateAvatar,
@@ -230,13 +292,26 @@ export default function GroupMemberDrawer({
   const whisperEnabled = groupSettings.whisperEnabled !== false;
   const privateEnabled = groupSettings.privateChatEnabled !== false;
   const momentsEnabled = groupSettings.momentsEnabled !== false;
-  // 当前打开的 app（'home' 表示主屏）；锁屏由 locked 单独控制。
+  const noteGroupId = String(group?.id || '').trim();
+  const noteMemberId = String(member?.id || '').trim();
+  const initialNotesMap = state?.groupMemberNotes && typeof state.groupMemberNotes === 'object' && !Array.isArray(state.groupMemberNotes)
+    ? state.groupMemberNotes
+    : null;
+  const initialNoteValue = (() => {
+    if (initialNotesMap) {
+      const groupMap = initialNotesMap[noteGroupId];
+      const raw = groupMap && typeof groupMap === 'object' ? groupMap[noteMemberId] : '';
+      return typeof raw === 'string' ? raw.slice(0, NOTE_MAX_CHARS) : '';
+    }
+    return loadMemberNote(noteStorageKey(noteGroupId, noteMemberId));
+  })();
+  // 当前打开的 app（'home' 表示主屏）；锁屏由 locked 单独控制。同一成员解锁后保持解锁，一键锁屏可重锁。
   const [activeTab, setActiveTab] = useState(() => resolveInitialApp(initialTab, {
     whisperEnabled,
     privateEnabled,
     momentsEnabled,
   }));
-  const [locked, setLocked] = useState(true);
+  const [locked, setLocked] = useState(() => !isPhoneUnlocked(noteGroupId, noteMemberId));
   const [now, setNow] = useState(() => new Date());
   const [lockPull, setLockPull] = useState(0);
   const [lockDragging, setLockDragging] = useState(false);
@@ -244,8 +319,9 @@ export default function GroupMemberDrawer({
     const today = new Date();
     return { year: today.getFullYear(), month: today.getMonth() };
   });
-  const [noteKey, setNoteKey] = useState('');
-  const [noteText, setNoteText] = useState('');
+  const [noteText, setNoteText] = useState(() => initialNoteValue);
+  const [noteStatus, setNoteStatus] = useState('idle');
+  const [noteError, setNoteError] = useState('');
   const [editing, setEditing] = useState(false);
   const [draftSignature, setDraftSignature] = useState('');
   const [draftBio, setDraftBio] = useState('');
@@ -254,18 +330,21 @@ export default function GroupMemberDrawer({
   const [privateSending, setPrivateSending] = useState(false);
   const [avatarBusy, setAvatarBusy] = useState(false);
   const [preview, setPreview] = useState(null);
-  const [whisperId, setWhisperId] = useState('');
+  const [whisperId, setWhisperId] = useState(() => String(initialWhisperId || '').trim());
   const [profileError, setProfileError] = useState('');
 
   const drawerRef = useRef(null);
-  const privateListRef = useRef(null);
-  const whisperListRef = useRef(null);
+  const bodyRef = useRef(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const onSaveMemberNoteRef = useRef(onSaveMemberNote);
+  onSaveMemberNoteRef.current = onSaveMemberNote;
+  const noteTextRef = useRef(noteText);
+  noteTextRef.current = noteText;
+  const noteSaveTimerRef = useRef(null);
+  const persistNoteRef = useRef(() => {});
   const lockDragRef = useRef({ active: false, startY: 0, moved: false, pointerId: null });
   const lockSuppressClickRef = useRef(false);
-  const noteGroupId = String(group?.id || '').trim();
-  const noteMemberId = String(member?.id || '').trim();
 
   useModalA11y({
     onClose: () => onCloseRef.current?.(),
@@ -354,9 +433,9 @@ export default function GroupMemberDrawer({
     }
   }, [threads, safeGroup?.id, safeMember?.id]);
 
-  const totalUnread = useMemo(() => {
+  const whisperUnread = useMemo(() => {
     try {
-      return Number(countMemberUnread(threads, safeGroup?.id || '', safeMember?.id || '')) || 0;
+      return Number(countMemberWhisperUnread(threads, safeGroup?.id || '', safeMember?.id || '')) || 0;
     } catch {
       return 0;
     }
@@ -392,7 +471,6 @@ export default function GroupMemberDrawer({
   const avatarError = safeMember?.avatarStatus === 'error';
 
   const directUnread = Number(directThread?.unread) || 0;
-  const whisperUnread = whisperThreads.reduce((sum, item) => sum + (Number(item?.unread) || 0), 0);
 
   const clockText = formatClock(now);
   const lockDateText = formatLockDate(now);
@@ -410,11 +488,10 @@ export default function GroupMemberDrawer({
       backgroundImage: `linear-gradient(160deg, color-mix(in srgb, ${accent} 78%, #14120f) 0%, ${accent} 44%, color-mix(in srgb, ${accent} 42%, #14120f) 100%)`,
     };
 
+  // 锁屏只列私聊/密语未读（相册/动态不是未读通知，只在主屏 App 角标显示中性数量）。
   const notifications = [];
-  if (directUnread > 0) notifications.push({ key: 'private', icon: MessageCircle, text: `${directUnread} 条私聊未读` });
-  if (whisperUnread > 0) notifications.push({ key: 'whisper', icon: Lock, text: `${whisperUnread} 条密语未读` });
-  if (moments.length > 0) notifications.push({ key: 'moments', icon: ImageIcon, text: `${moments.length} 条动态` });
-  if (album.length > 0) notifications.push({ key: 'album', icon: Images, text: `${album.length} 张照片` });
+  if (directUnread > 0) notifications.push({ key: 'private', icon: MessageCircle, text: `${directUnread} 条私聊未读`, tab: 'private' });
+  if (whisperUnread > 0) notifications.push({ key: 'whisper', icon: Lock, text: `${whisperUnread} 条密语未读`, tab: 'whisper' });
 
   const widgetChips = [];
   if (directUnread > 0) widgetChips.push({ key: 'direct', text: `${directUnread} 条私聊未读` });
@@ -453,16 +530,36 @@ export default function GroupMemberDrawer({
     return () => window.clearInterval(timer);
   }, []);
 
+  // 父级重新请求打开某个 app / 指定密语线程时（同一成员不重挂载），更新当前 app 与线程。
   useEffect(() => {
-    const nextKey = noteStorageKey(noteGroupId, noteMemberId);
-    setNoteKey(nextKey);
-    setNoteText(loadMemberNote(nextKey));
+    setActiveTab(resolveInitialApp(initialTab, { whisperEnabled, privateEnabled, momentsEnabled }));
+    setWhisperId(String(initialWhisperId || '').trim());
+  }, [openSeq, initialTab, initialWhisperId]);
+
+  // 便签：切换群/成员时从 state（或旧 localStorage 回退）读取。
+  useEffect(() => {
+    const notesMap = state?.groupMemberNotes && typeof state.groupMemberNotes === 'object' && !Array.isArray(state.groupMemberNotes)
+      ? state.groupMemberNotes
+      : null;
+    const fromState = notesMap
+      ? (() => {
+        const groupMap = notesMap[noteGroupId];
+        const raw = groupMap && typeof groupMap === 'object' ? groupMap[noteMemberId] : '';
+        return typeof raw === 'string' ? raw.slice(0, NOTE_MAX_CHARS) : '';
+      })()
+      : loadMemberNote(noteStorageKey(noteGroupId, noteMemberId));
+    setNoteText(fromState);
+    setNoteStatus('idle');
+    setNoteError('');
   }, [noteGroupId, noteMemberId]);
 
-  useEffect(() => {
-    if (!noteKey) return;
-    saveMemberNote(noteKey, noteText);
-  }, [noteKey, noteText]);
+  useEffect(() => () => {
+    if (!noteSaveTimerRef.current) return;
+    window.clearTimeout(noteSaveTimerRef.current);
+    noteSaveTimerRef.current = null;
+    // 卸载时静默落最后一次输入，不再写本组件状态。
+    persistNoteRef.current?.(noteTextRef.current, { silent: true });
+  }, []);
 
   useEffect(() => {
     if (!locked) return undefined;
@@ -494,20 +591,36 @@ export default function GroupMemberDrawer({
     }
   }, [locked, activeTab, activeWhisper?.id, activeWhisper?.unread, onMarkPrivateRead]);
 
-  const directMessageCount = directThread?.messages?.length || 0;
-  const whisperMessageCount = activeWhisper?.messages?.length || 0;
+  const directMessages = Array.isArray(directThread?.messages) ? directThread.messages : [];
+  const whisperMessages = Array.isArray(activeWhisper?.messages) ? activeWhisper.messages : [];
+  const directTail = directMessages.length ? directMessages[directMessages.length - 1] : null;
+  const whisperTail = whisperMessages.length ? whisperMessages[whisperMessages.length - 1] : null;
+  // 消息数、末条 id/正文长度/状态/图片数变化都触发滚到底（流式正文增长也能跟随）。
+  const directTailKey = `${directMessages.length}:${directTail?.id || ''}:${String(directTail?.content || '').length}:${directTail?.status || ''}:${Array.isArray(directTail?.images) ? directTail.images.length : 0}`;
+  const whisperTailKey = `${whisperMessages.length}:${whisperTail?.id || ''}:${String(whisperTail?.content || '').length}:${whisperTail?.status || ''}:${Array.isArray(whisperTail?.images) ? whisperTail.images.length : 0}`;
+
+  // 真正的滚动容器是 .gmd-body（不是 .gmd-private-list），私聊/密语新消息与流式更新都滚到底。
+  useEffect(() => {
+    if (locked || activeTab !== 'private') return;
+    const el = bodyRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, [locked, activeTab, directThread?.id, directTailKey]);
 
   useEffect(() => {
-    if (activeTab === 'private' && privateListRef.current) {
-      privateListRef.current.scrollTop = privateListRef.current.scrollHeight;
-    }
-  }, [activeTab, directMessageCount, directThread?.id]);
+    if (locked || activeTab !== 'whisper') return;
+    const el = bodyRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, [locked, activeTab, activeWhisper?.id, whisperTailKey]);
 
+  // 从私聊/密语切到其它 App 时回到顶部，避免沿用上一页的滚动位置。
   useEffect(() => {
-    if (activeTab === 'whisper' && whisperListRef.current) {
-      whisperListRef.current.scrollTop = whisperListRef.current.scrollHeight;
-    }
-  }, [activeTab, whisperMessageCount, activeWhisper?.id]);
+    if (locked) return;
+    if (activeTab === 'private' || activeTab === 'whisper') return;
+    const el = bodyRef.current;
+    if (el) el.scrollTop = 0;
+  }, [activeTab, locked]);
 
   // 成员被移出群后抽屉自动收起。
   useEffect(() => {
@@ -524,6 +637,7 @@ export default function GroupMemberDrawer({
     setLockPull(0);
     setLockDragging(false);
     setLocked(false);
+    rememberPhoneUnlocked(noteGroupId, noteMemberId, true);
   }
 
   function lockPhone() {
@@ -531,6 +645,95 @@ export default function GroupMemberDrawer({
     setLockPull(0);
     setLockDragging(false);
     setLocked(true);
+    rememberPhoneUnlocked(noteGroupId, noteMemberId, false);
+  }
+
+  /** 点击锁屏通知：解锁并直达私聊 / 密语 App（密语优先打开有未读的线程）。 */
+  function handleNotificationOpen(tab) {
+    if (tab === 'private') {
+      if (privateEnabled === false) {
+        unlockPhone();
+        notify('群主已关闭私聊。', 'info');
+        return;
+      }
+      setActiveTab('private');
+      unlockPhone();
+      return;
+    }
+    if (tab === 'whisper') {
+      if (!whisperEnabled) {
+        unlockPhone();
+        notify('群主已关闭密语。', 'info');
+        return;
+      }
+      const target = whisperThreads.find((item) => (Number(item?.unread) || 0) > 0) || whisperThreads[0];
+      if (target?.id) setWhisperId(target.id);
+      setActiveTab('whisper');
+      unlockPhone();
+    }
+  }
+
+  /* ---------- 便签（state.groupMemberNotes，失败可见） ---------- */
+
+  function persistNoteValue(value, options = {}) {
+    const silent = options?.silent === true;
+    const clean = String(value ?? '').slice(0, NOTE_MAX_CHARS);
+    const applyStatus = (status, error = '') => {
+      if (silent) return;
+      setNoteStatus(status);
+      setNoteError(error);
+    };
+    const hasStateMap = Boolean(
+      state?.groupMemberNotes
+      && typeof state.groupMemberNotes === 'object'
+      && !Array.isArray(state.groupMemberNotes),
+    );
+    if (!hasStateMap) {
+      const ok = saveMemberNote(noteStorageKey(noteGroupId, noteMemberId), clean);
+      if (ok) applyStatus('local');
+      else applyStatus('error', '本机缓存不可用，备注没有保存。');
+      return;
+    }
+    if (typeof onSaveMemberNoteRef.current !== 'function') {
+      const ok = saveMemberNote(noteStorageKey(noteGroupId, noteMemberId), clean);
+      if (ok) applyStatus('local', '当前未接入数据保存，备注仅保存在本机缓存，不在备份/迁移中。');
+      else applyStatus('error', '当前无法保存备注：未接入保存回调，本机缓存也不可用。');
+      return;
+    }
+    try {
+      const result = onSaveMemberNoteRef.current(noteGroupId, noteMemberId, clean);
+      if (result && typeof result.then === 'function') {
+        applyStatus('saving');
+        result.then(
+          () => applyStatus('saved'),
+          (error) => applyStatus('error', String(error?.message || '备注保存失败，请稍后重试。')),
+        );
+        return;
+      }
+      applyStatus('saved');
+    } catch (error) {
+      applyStatus('error', String(error?.message || '备注保存失败，请稍后重试。'));
+    }
+  }
+  persistNoteRef.current = persistNoteValue;
+
+  function handleNoteChange(event) {
+    const value = String(event.target.value ?? '').slice(0, NOTE_MAX_CHARS);
+    setNoteText(value);
+    setNoteStatus('saving');
+    setNoteError('');
+    if (noteSaveTimerRef.current) window.clearTimeout(noteSaveTimerRef.current);
+    noteSaveTimerRef.current = window.setTimeout(() => {
+      noteSaveTimerRef.current = null;
+      persistNoteRef.current?.(noteTextRef.current);
+    }, NOTE_SAVE_DEBOUNCE_MS);
+  }
+
+  function flushNoteSave() {
+    if (!noteSaveTimerRef.current) return;
+    window.clearTimeout(noteSaveTimerRef.current);
+    noteSaveTimerRef.current = null;
+    persistNoteRef.current?.(noteTextRef.current);
   }
 
   function handleLockPointerDown(event) {
@@ -1193,7 +1396,7 @@ export default function GroupMemberDrawer({
           </div>
         ) : (
           <>
-            <div className="gmd-private-list" ref={privateListRef}>
+            <div className="gmd-private-list">
               {messages.length > 0 ? messages.map((message) => renderPrivateMessage(message)) : (
                 <div className="gmd-empty">
                   <span className="gmd-empty-icon"><MessageCircle size={22} aria-hidden="true" /></span>
@@ -1268,7 +1471,7 @@ export default function GroupMemberDrawer({
         <div className="gmd-private-note">
           <Lock size={12} aria-hidden="true" />
           <span>AI 成员之间的悄悄话；群主可查看/公开</span>
-          {totalUnread > 0 ? <em className="gmd-note-unread">{totalUnread} 条未读</em> : null}
+          {whisperUnread > 0 ? <em className="gmd-note-unread">{whisperUnread} 条未读</em> : null}
         </div>
         {whisperThreads.length === 0 ? (
           <div className="gmd-empty">
@@ -1298,7 +1501,7 @@ export default function GroupMemberDrawer({
                 );
               })}
             </div>
-            <div className="gmd-private-list" ref={whisperListRef}>
+            <div className="gmd-private-list">
               {activeMessages.length > 0
                 ? activeMessages.map((message) => renderPrivateMessage(message, { whisper: true }))
                 : (
@@ -1410,15 +1613,23 @@ export default function GroupMemberDrawer({
             {notifications.length > 0 ? notifications.map((item) => {
               const NotifIcon = item.icon;
               return (
-                <div className="gmd-lock-notif" key={item.key}>
+                <button
+                  type="button"
+                  className="gmd-lock-notif is-action"
+                  key={item.key}
+                  title={`点击查看${item.tab === 'whisper' ? '密语' : '私聊'}`}
+                  onClick={(event) => { event.stopPropagation(); handleNotificationOpen(item.tab); }}
+                  onPointerDown={(event) => event.stopPropagation()}
+                >
                   <span className="gmd-lock-notif-icon" aria-hidden="true"><NotifIcon size={13} /></span>
                   <span className="gmd-lock-notif-text">{item.text}</span>
-                </div>
+                  <ChevronRight size={15} aria-hidden="true" />
+                </button>
               );
             }) : (
               <div className="gmd-lock-notif is-empty">
                 <span className="gmd-lock-notif-icon" aria-hidden="true"><Bell size={13} /></span>
-                <span className="gmd-lock-notif-text">暂时没有新消息</span>
+                <span className="gmd-lock-notif-text">暂时没有未读私聊或密语</span>
               </div>
             )}
           </div>
@@ -1427,7 +1638,7 @@ export default function GroupMemberDrawer({
           <button
             type="button"
             className="gmd-lock-unlock"
-            title="点击或按 Enter 解锁"
+            title="点击或按 Enter 解锁（仅外观效果，不是加密锁）"
             aria-label="上滑解锁"
             onClick={handleUnlockButtonClick}
             onKeyDown={handleUnlockKeyDown}
@@ -1435,7 +1646,7 @@ export default function GroupMemberDrawer({
             <ChevronUp className="gmd-lock-chevron" size={18} aria-hidden="true" />
             <span>上滑解锁</span>
           </button>
-          <span className="gmd-lock-hint">向上滑动，或点击 / 按 Enter 解锁</span>
+          <span className="gmd-lock-hint">上滑或点击解锁 · 仅外观效果，不是加密锁</span>
         </div>
       </div>
     );
@@ -1546,6 +1757,18 @@ export default function GroupMemberDrawer({
   /* ---------- 便签 / 日历 / 设置 ---------- */
 
   function renderNotesTab() {
+    const hasStateNotesMap = Boolean(
+      state?.groupMemberNotes
+      && typeof state.groupMemberNotes === 'object'
+      && !Array.isArray(state.groupMemberNotes),
+    );
+    let noteHint = hasStateNotesMap
+      ? '自动保存到本地数据，会随备份导出；不会发送给模型'
+      : '仅保存在本机缓存，不在备份/迁移中，不会发送给模型';
+    if (noteStatus === 'saving') noteHint = '保存中…';
+    else if (noteStatus === 'saved') noteHint = '已保存到本地数据，会随备份导出；不会发送给模型';
+    else if (noteStatus === 'local') noteHint = '仅保存在本机缓存，不在备份/迁移中，不会发送给模型';
+    else if (noteStatus === 'error') noteHint = '保存失败，请检查下面的错误提示';
     return (
       <div className="gmd-notes">
         <section className="gmd-notes-card">
@@ -1570,12 +1793,19 @@ export default function GroupMemberDrawer({
             maxLength={NOTE_MAX_CHARS}
             placeholder="写下只有自己看的备注…"
             aria-label={`${displayName} 的便签备注`}
-            onChange={(event) => setNoteText(event.target.value)}
+            onChange={handleNoteChange}
+            onBlur={flushNoteSave}
           />
           <div className="gmd-notes-foot">
-            <span>自动保存在本机，不会发送给模型</span>
+            <span className={`gmd-note-status${noteStatus === 'error' ? ' is-error' : ''}`} role="status" aria-live="polite">{noteHint}</span>
             <span>{noteText.length}/{NOTE_MAX_CHARS}</span>
           </div>
+          {noteError ? (
+            <p className="gmd-note-error" role="alert">
+              <CircleAlert size={12} aria-hidden="true" />
+              <span>{noteError}</span>
+            </p>
+          ) : null}
         </section>
       </div>
     );
@@ -1708,6 +1938,7 @@ export default function GroupMemberDrawer({
         </header>
         <div
           className="gmd-body"
+          ref={bodyRef}
           role="tabpanel"
           id={`gmd-panel-${activeTab}`}
           aria-label={`${appMeta.label}应用`}

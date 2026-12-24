@@ -18,6 +18,13 @@ import {
   resolveChatProvider,
   resolveImageProvider,
   resolvePersona,
+  MEMBER_NOTE_STORAGE_PREFIX,
+  collectLegacyMemberNotes,
+  clearLegacyMemberNotes,
+  normalizeGroupMemberNotes,
+  updateGroupMemberNote,
+  mergeGroupMemberNotes,
+  MAX_MEMBER_NOTE_CHARS,
   stamp,
   timeLabel,
   worldbookOptionsOf,
@@ -329,6 +336,7 @@ test('appCore: defaults 与 DEFAULT_QUICK_PROMPTS 默认状态', () => {
   assert.deepEqual(defaults.groupChats, []);
   // 群聊小手机：私聊/密语线程默认空数组
   assert.deepEqual(defaults.groupPrivateChats, []);
+  assert.deepEqual(defaults.groupMemberNotes, {});
   assert.equal(defaults.lastSessionId, '');
 
   assert.equal(defaults.settings.activeProviderId, '');
@@ -516,6 +524,53 @@ test('T37 首启三步向导接入与 ComfyUI/数据目录移出首屏（源码�
   // 起始页提供本地示例角色，跳过向导后不卡在空白
   assert.ok(start.includes('SAMPLE_CHARACTERS'));
   assert.ok(start.includes('先用示例角色开始'));
+});
+
+test('T41 appCore: 成员便签归一化/更新/合并再导出 + 旧 localStorage 一次性迁移', () => {
+  assert.equal(MAX_MEMBER_NOTE_CHARS, 2000);
+  assert.deepEqual(normalizeGroupMemberNotes({ 'g1': { 'm1': '备注' } }), { g1: { m1: '备注' } });
+  assert.deepEqual(updateGroupMemberNote({}, 'g1', 'm1', '备注'), { g1: { m1: '备注' } });
+  assert.deepEqual(mergeGroupMemberNotes({ g1: { m1: 'state' } }, { g1: { m1: 'old', m2: 'legacy' } }), { g1: { m1: 'state', m2: 'legacy' } });
+
+  const store = new Map([
+    [`${MEMBER_NOTE_STORAGE_PREFIX}:g1:m1`, '旧备注一'],
+    [`${MEMBER_NOTE_STORAGE_PREFIX}:${encodeURIComponent('群 2')}:${encodeURIComponent('成员/2')}`, '旧备注二'],
+    [`${MEMBER_NOTE_STORAGE_PREFIX}:g1:m2`, '   '],
+    [`${MEMBER_NOTE_STORAGE_PREFIX}:g1:bad`, ''],
+    [`${MEMBER_NOTE_STORAGE_PREFIX}:broken`, 'x'],
+    ['mingle:other:key', 'keep'],
+  ]);
+  const storage = {
+    get length() { return store.size; },
+    key(index) { return [...store.keys()][index] ?? null; },
+    getItem(key) { return store.has(key) ? store.get(key) : null; },
+    removeItem(key) { store.delete(key); },
+  };
+  const collected = collectLegacyMemberNotes(storage);
+  assert.deepEqual(collected.notes, {
+    g1: { m1: '旧备注一' },
+    '群 2': { '成员/2': '旧备注二' },
+  });
+  assert.equal(collected.keys.length, 2);
+  assert.equal(collectLegacyMemberNotes(null).keys.length, 0);
+  assert.equal(collectLegacyMemberNotes({ length: 0, key: () => null, getItem: () => null }).keys.length, 0);
+  assert.equal(clearLegacyMemberNotes(storage, [...collected.keys, 'mingle:other:key']), 2);
+  assert.equal(store.has('mingle:other:key'), true, '非便签 key 不被删除');
+  assert.equal(store.size, 4, '旧便签 key 已清除，空白备注/非法 key 保留未动');
+  // 迁移写入 state 后不会再从旧缓存回填；源检查 App 接入。
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const app = fs.readFileSync(path.join(repoRoot, 'src/App.jsx'), 'utf8');
+  const groupChat = fs.readFileSync(path.join(repoRoot, 'src/GroupChat.jsx'), 'utf8');
+  const drawer = fs.readFileSync(path.join(repoRoot, 'src/GroupMemberDrawer.jsx'), 'utf8');
+  assert.ok(app.includes('next.groupMemberNotes = normalizeGroupMemberNotes(saved.groupMemberNotes)'));
+  assert.ok(app.includes('collectLegacyMemberNotes(window.localStorage)'));
+  assert.ok(app.includes('clearLegacyMemberNotes(window.localStorage, pendingLegacyNoteKeysRef.current)'));
+  assert.ok(app.includes('handleSaveGroupMemberNote'));
+  assert.ok(app.includes('onSaveMemberNote={handleSaveGroupMemberNote}'));
+  assert.ok(groupChat.includes('onSaveMemberNote'));
+  assert.ok(drawer.includes('onSaveMemberNote'));
+  assert.ok(drawer.includes('gmd-note-error'));
+  assert.ok(drawer.includes('不在备份/迁移中'));
 });
 
 console.log(`\n${passed} app-core tests passed.`);

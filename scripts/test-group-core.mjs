@@ -3,6 +3,7 @@ import { defaults, normalizeGroupChats as appCoreNormalizeGroupChats } from '../
 import {
   GROUP_LIMITS,
   MAX_GROUP_CHATS,
+  MAX_MEMBER_NOTE_CHARS,
   MAX_GROUP_MEMBERS,
   MAX_GROUP_MESSAGES,
   MAX_PINNED_MESSAGES,
@@ -26,10 +27,12 @@ import {
   markMessageError,
   markMessageStreaming,
   markMessageStopped,
+  mergeGroupMemberNotes,
   nextTurnBudget,
   normalizeGroupChat,
   normalizeGroupChats,
   normalizeGroupMember,
+  normalizeGroupMemberNotes,
   normalizeGroupMessage,
   normalizeGroupProfile,
   normalizeGroupSettings,
@@ -46,6 +49,7 @@ import {
   summarizeGroupDraft,
   trimGroupMessages,
   updateGroup,
+  updateGroupMemberNote,
   updateMember,
   updateMessage,
 } from '../src/groupChatCore.js';
@@ -1578,6 +1582,50 @@ test('T38: summarizeGroupDraft 生成保存前摘要（成员数 / 每轮最多 
   assert.equal(disabledOnly.text, '将创建 1 位成员，每轮最多 4 条 AI 发言，所有成员均已停用');
   assert.equal(JSON.stringify({ members, providers }), snapshot);
   assert.ok(!/sk-|apiKey|secret/i.test(JSON.stringify([summary, edit, manySummary, unbound, empty, disabledOnly])));
+});
+
+test('T41 成员便签：normalizeGroupMemberNotes / updateGroupMemberNote / mergeGroupMemberNotes', () => {
+  assert.equal(MAX_MEMBER_NOTE_CHARS, 2000);
+  assert.equal(GROUP_LIMITS.memberNoteChars, 2000);
+  const raw = {
+    ' group-1 ': {
+      ' gm-1 ': '  第一行\n第二行  ',
+      'gm-2': '   ',
+      'gm-3': 123,
+      'gm-4': 'x'.repeat(MAX_MEMBER_NOTE_CHARS + 50),
+    },
+    'group-2': { 'gm-1': '' },
+    '__proto__': { polluted: 'x' },
+    'constructor': { polluted: 'x' },
+  };
+  const normalized = normalizeGroupMemberNotes(raw);
+  assert.deepEqual(Object.keys(normalized).sort(), ['group-1']);
+  assert.deepEqual(Object.keys(normalized['group-1']).sort(), ['gm-1', 'gm-4']);
+  assert.equal(normalized['group-1']['gm-1'], '  第一行\n第二行  ');
+  assert.equal(normalized['group-1']['gm-4'].length, MAX_MEMBER_NOTE_CHARS);
+  assert.equal(Object.prototype.polluted, undefined);
+  assert.deepEqual(normalizeGroupMemberNotes(null), {});
+  assert.deepEqual(normalizeGroupMemberNotes('bad'), {});
+
+  const base = freeze({ 'group-1': { 'gm-1': '旧备注' } });
+  const added = updateGroupMemberNote(base, 'group-1', 'gm-2', '新备注');
+  assert.deepEqual(added, { 'group-1': { 'gm-1': '旧备注', 'gm-2': '新备注' } });
+  assert.deepEqual(base, { 'group-1': { 'gm-1': '旧备注' } }, '不修改入参');
+  assert.deepEqual(updateGroupMemberNote(added, 'group-1', 'gm-2', '新备注'), { 'group-1': { 'gm-1': '旧备注', 'gm-2': '新备注' } });
+  const cleared = updateGroupMemberNote(added, 'group-1', 'gm-1', '   ');
+  assert.deepEqual(cleared, { 'group-1': { 'gm-2': '新备注' } });
+  assert.deepEqual(updateGroupMemberNote(cleared, 'group-1', 'gm-2', ''), {});
+  assert.deepEqual(updateGroupMemberNote(added, '', 'gm-2', 'x'), { 'group-1': { 'gm-1': '旧备注', 'gm-2': '新备注' } });
+
+  const merged = mergeGroupMemberNotes(
+    { 'group-1': { 'gm-1': 'state 新值' } },
+    { 'group-1': { 'gm-1': '旧缓存', 'gm-2': '仅旧缓存' }, 'group-2': { 'gm-9': '旧群便签' } },
+  );
+  assert.deepEqual(merged, {
+    'group-1': { 'gm-1': 'state 新值', 'gm-2': '仅旧缓存' },
+    'group-2': { 'gm-9': '旧群便签' },
+  });
+  assert.deepEqual(mergeGroupMemberNotes(null, null), {});
 });
 
 console.log(`\n${passed} group-core tests passed.`);

@@ -9,6 +9,7 @@ import {
   buildPrivateMessages,
   clearPrivateMessages,
   countMemberUnread,
+  countMemberWhisperUnread,
   deletePrivateMessage,
   ensureDirectThread,
   ensureWhisperThread,
@@ -715,6 +716,24 @@ await test('像真人私聊：私聊提示词包含短口语/反总结/反客服
   assert.ok(system.includes('像客服、心理医生或标准 AI 助手'));
   assert.ok(system.includes('禁止套话'));
   assert.ok(system.includes('不是每条都要长篇回应'));
+});
+
+await test('T41 countMemberWhisperUnread：密语未读只算 whisper，不混入 direct 私聊；findWhisperThread 可定位线程', () => {
+  const threads = [
+    makeDirectThread([], { id: 'd1', memberId: 'm1', unread: 5 }),
+    normalizePrivateThread({ id: 'w1', groupId: 'group-1', kind: 'whisper', participantIds: ['m1', 'm2'], unread: 3 }),
+    normalizePrivateThread({ id: 'w2', groupId: 'group-1', kind: 'whisper', participantIds: ['m1', 'm3'], unread: 2 }),
+    normalizePrivateThread({ id: 'w3', groupId: 'group-2', kind: 'whisper', participantIds: ['m1', 'm2'], unread: 9 }),
+  ];
+  const frozen = deepFreeze(threads);
+  assert.equal(countMemberUnread(frozen, 'group-1', 'm1'), 10);
+  assert.equal(countMemberWhisperUnread(frozen, 'group-1', 'm1'), 5);
+  assert.equal(countMemberWhisperUnread(frozen, 'group-1', 'm2'), 3);
+  assert.equal(countMemberWhisperUnread(frozen, 'group-1', 'm3'), 2);
+  assert.equal(countMemberWhisperUnread(frozen, 'group-1', 'm9'), 0);
+  assert.equal(countMemberWhisperUnread(frozen, 'group-2', 'm1'), 9);
+  assert.equal(countMemberWhisperUnread(frozen, 'group-1', ''), 0);
+  assert.equal(findWhisperThread(frozen, 'group-1', 'm2', 'm1').id, 'w1');
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

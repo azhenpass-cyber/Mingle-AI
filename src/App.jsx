@@ -99,6 +99,8 @@ import {
   DEFAULT_QUICK_PROMPTS, SESSION_DRAFTS_KEY, buildSession, chatErrorText, chatImagePolicyOption, defaults,
   id, loadStoredDrafts, memoryMessagesOf, memoryStatsOf, normalizeAppearanceArchives, normalizeImageRuleSource, resolveChatProvider, resolveImageProvider,
   resolvePersona, stamp, timeLabel, worldbookOptionsOf,
+  MAX_MEMBER_NOTE_CHARS, normalizeGroupMemberNotes, mergeGroupMemberNotes, updateGroupMemberNote,
+  collectLegacyMemberNotes, clearLegacyMemberNotes,
 } from './appCore.js';
 
 const DEFAULT_MESSAGE_WINDOW = 120;
@@ -379,6 +381,8 @@ export default function App() {
 
   const groupReadMapRef = useRef(groupReadMap);
   groupReadMapRef.current = groupReadMap;
+  // T41：旧版成员便签 localStorage key 一次性迁移；等首次保存成功后清除旧 key，避免迁移中断丢数据。
+  const pendingLegacyNoteKeysRef = useRef([]);
   // 群聊小手机：当前正在私聊/密语生成中的线程 id 与中止控制器；群图片/头像任务去重与等待。
   const [groupPrivateBusyThreadId, setGroupPrivateBusyThreadId] = useState('');
   const groupPrivateBusyRef = useRef('');
@@ -635,6 +639,24 @@ export default function App() {
       if (!Array.isArray(resolved) || resolved === currentGroups) return old;
       return { ...old, groupChats: resolved };
     });
+  }
+
+  /** T41：保存成员小手机便签到 state.groupMemberNotes（不可变更新；空便签删除对应记录）。 */
+  function handleSaveGroupMemberNote(groupId, memberId, note) {
+    const gid = String(groupId || '').trim();
+    const mid = String(memberId || '').trim();
+    if (!gid || !mid) throw new Error('群聊或成员信息无效，无法保存便签。');
+    const clean = String(note ?? '').slice(0, MAX_MEMBER_NOTE_CHARS);
+    setState((old) => {
+      const base = old.groupMemberNotes && typeof old.groupMemberNotes === 'object' && !Array.isArray(old.groupMemberNotes)
+        ? old.groupMemberNotes
+        : {};
+      const groupMap = base[gid] && typeof base[gid] === 'object' ? base[gid] : null;
+      const current = groupMap && Object.prototype.hasOwnProperty.call(groupMap, mid) ? groupMap[mid] : '';
+      if (current === clean) return old;
+      return { ...old, groupMemberNotes: updateGroupMemberNote(base, gid, mid, clean) };
+    });
+    return true;
   }
 
   /* ---------- 群聊小手机：私聊/密语线程（App 接线） ---------- */
@@ -1540,6 +1562,15 @@ export default function App() {
         if (!Array.isArray(thread.messages) || !thread.messages.some((message) => message?.status === 'streaming')) return thread;
         return { ...thread, messages: thread.messages.map((message) => (message?.status === 'streaming' ? { ...message, status: 'stopped', error: '' } : message)) };
       });
+      // T41：成员便签（我的备注）存入 state.groupMemberNotes，随保存/备份/旧数据迁移；旧 localStorage 一次性迁入。
+      next.groupMemberNotes = normalizeGroupMemberNotes(saved.groupMemberNotes);
+      try {
+        const legacyNotes = collectLegacyMemberNotes(window.localStorage);
+        if (legacyNotes.keys.length) {
+          next.groupMemberNotes = mergeGroupMemberNotes(next.groupMemberNotes, legacyNotes.notes);
+          pendingLegacyNoteKeysRef.current = legacyNotes.keys;
+        }
+      } catch { /* localStorage 不可用时跳过旧便签迁移 */ }
       // 默认 9:16 画布切换为 768×1360；旧版默认 1024×1792 自动迁移一次
       if (!String(next.settings.defaultImageSize || '').trim() || String(next.settings.defaultImageSize) === '1024x1792') {
         next.settings.defaultImageSize = '768x1360';
@@ -1885,6 +1916,10 @@ export default function App() {
       }
       : snapshot;
     return window.mingle.saveState(payload).then((res) => {
+      if (pendingLegacyNoteKeysRef.current.length) {
+        try { clearLegacyMemberNotes(window.localStorage, pendingLegacyNoteKeysRef.current); } catch { /* ignore */ }
+        pendingLegacyNoteKeysRef.current = [];
+      }
       const files = res?.files;
       const avatarFiles = res?.avatarFiles;
       const groupAvatarFiles = res?.groupAvatarFiles;
@@ -6705,6 +6740,7 @@ export default function App() {
           onGenerateAvatars={generateGroupAvatars}
           onOpenImage={openGroupImage}
           onRetryGroupImage={retryGroupImage}
+          onSaveMemberNote={handleSaveGroupMemberNote}
         />
       ) : <>
       <main className="main-panel chat-panel tavo-chat" onDragOver={(event) => { if (event.dataTransfer?.types?.includes('Files')) event.preventDefault(); }} onDrop={handleDrop}>

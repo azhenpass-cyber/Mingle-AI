@@ -559,7 +559,8 @@ test('小手机·真实手机 UI：锁屏上滑解锁 + 主屏 App 网格 + 保�
   assert.ok(drawer.includes('collectMemberMoments'));
   assert.ok(drawer.includes('findDirectThread'));
   assert.ok(drawer.includes('findWhisperThreadsForMember'));
-  assert.ok(drawer.includes('countMemberUnread'));
+  assert.ok(drawer.includes('countMemberWhisperUnread'));
+  assert.equal(drawer.includes('countMemberUnread'), false);
   assert.ok(drawer.includes('export function GroupImageLightbox'));
   assert.ok(drawer.includes('export default function GroupMemberDrawer'));
   for (const tab of ["label: '资料'", "label: '相册'", "label: '动态'", "label: '私聊'", "label: '密语'", "label: '便签'", "label: '日历'", "label: '设置'"]) {
@@ -582,7 +583,10 @@ test('小手机·真实手机 UI：锁屏上滑解锁 + 主屏 App 网格 + 保�
   assert.ok(drawer.includes('GroupImageLightbox'));
 
   // 锁屏：默认显示、实时时钟（30s 定时器清理）、日期/星期、成员信息、未读通知摘要
-  assert.ok(drawer.includes('const [locked, setLocked] = useState(true)'));
+  assert.ok(drawer.includes('useState(() => !isPhoneUnlocked(noteGroupId, noteMemberId))'));
+  assert.ok(drawer.includes('isPhoneUnlocked'));
+  assert.ok(drawer.includes('rememberPhoneUnlocked'));
+  assert.ok(drawer.includes('PHONE_UNLOCK_STORAGE_KEY = \'mingle:group-member-unlocked:v1\''));
   assert.ok(drawer.includes('function renderLockScreen'));
   assert.ok(drawer.includes('setInterval(() => setNow(new Date()), 30000)'));
   assert.ok(drawer.includes('clearInterval(timer)'));
@@ -607,7 +611,8 @@ test('小手机·真实手机 UI：锁屏上滑解锁 + 主屏 App 网格 + 保�
   assert.ok(drawer.includes('ChevronUp'));
   assert.ok(drawer.includes("event.key !== 'Enter' && event.key !== ' '"));
   assert.ok(drawer.includes('resolveInitialApp'));
-  assert.ok(drawer.includes("wanted === 'profile' || wanted === 'home'"));
+  assert.ok(drawer.includes("if (!wanted || wanted === 'home') return 'home';"));
+  assert.equal(drawer.includes("wanted === 'profile' || wanted === 'home'"), false);
   // 锁屏按钮 / 返回主屏 / Home 指示条
   assert.ok(drawer.includes('function lockPhone'));
   assert.ok(drawer.includes('function handleHomeBar'));
@@ -697,10 +702,16 @@ test('小手机·真实手机 UI：锁屏上滑解锁 + 主屏 App 网格 + 保�
   assert.ok(drawer.includes('gmd-notes-card'));
   assert.ok(drawer.includes('gmd-note-input'));
   assert.ok(drawer.includes('我的备注'));
-  assert.ok(drawer.includes('自动保存在本机，不会发送给模型'));
+  assert.ok(drawer.includes('自动保存到本地数据'));
+  assert.ok(drawer.includes('不会发送给模型'));
   assert.ok(drawer.includes('NOTE_STORAGE_PREFIX'));
   assert.ok(drawer.includes('localStorage'));
   assert.ok(drawer.includes('encodeURIComponent'));
+  assert.ok(drawer.includes('onSaveMemberNote'));
+  assert.ok(drawer.includes('groupMemberNotes'));
+  assert.ok(drawer.includes('gmd-note-error'));
+  assert.ok(drawer.includes('不在备份/迁移中'));
+  assert.ok(drawer.includes('保存失败'));
 
   // 日历：真实当月网格、今天高亮、年月切换
   assert.ok(drawer.includes('function renderCalendarTab'));
@@ -858,6 +869,78 @@ test('T39 App 发送前预检：固定块/历史/预算 + 阻止发送动作 + �
   assert.ok(librarySource.includes('lib-size-summary'));
   assert.ok(librarySource.includes('lib-size-line'));
   assert.ok(librarySource.includes('估算，不是账单') || librarySource.includes('formatWorldBookSizeText'));
+});
+
+test('T41 小手机：解锁直达/记住解锁、通知与密语未读、滚动容器、便签入 state、触摸目标与安全区', () => {
+  // 1. 解锁策略：profile/private/whisper 解锁后直达；同一成员已解锁保持解锁；一键锁屏重锁；无假 PIN 文案误导
+  assert.ok(drawer.includes('resolveInitialApp(initialTab'));
+  assert.equal(drawer.includes("wanted === 'profile' || wanted === 'home'"), false);
+  assert.ok(drawer.includes('isPhoneUnlocked(noteGroupId, noteMemberId)'));
+  assert.ok(drawer.includes('rememberPhoneUnlocked(noteGroupId, noteMemberId, true)'));
+  assert.ok(drawer.includes('rememberPhoneUnlocked(noteGroupId, noteMemberId, false)'));
+  assert.ok(drawer.includes('function lockPhone'));
+  assert.ok(drawer.includes('仅外观效果，不是加密锁'));
+  assert.ok(drawer.includes('openSeq'));
+  assert.ok(ui.includes('key={`${group.id}:${drawerMember.id}`}'));
+  assert.ok(ui.includes('openSeq={drawer?.seq || 0}'));
+  assert.ok(ui.includes('initialWhisperId={drawer?.whisperId || \'\'}'));
+  assert.ok(ui.includes("function openMemberDrawer(memberOrId, tab = 'profile', options = {})"));
+  assert.ok(ui.includes('whisperId: threadId'));
+  assert.ok(ui.includes('findWhisperThread(privateThreads'));
+
+  // 2. 通知/未读：锁屏只显示私聊/密语未读，可点击跳转；密语角标只用 whisperUnread
+  assert.ok(drawer.includes("notifications.push({ key: 'private'"));
+  assert.ok(drawer.includes("notifications.push({ key: 'whisper'"));
+  assert.equal(drawer.includes("notifications.push({ key: 'moments'"), false);
+  assert.equal(drawer.includes("notifications.push({ key: 'album'"), false);
+  assert.ok(drawer.includes('gmd-lock-notif is-action'));
+  assert.ok(drawer.includes('function handleNotificationOpen'));
+  assert.ok(drawer.includes('handleNotificationOpen(item.tab)'));
+  assert.ok(drawer.includes('event.stopPropagation()'));
+  assert.ok(drawer.includes('countMemberWhisperUnread'));
+  assert.ok(drawer.includes('{whisperUnread} 条未读'));
+  assert.equal(drawer.includes('totalUnread'), false);
+  // 主屏相册/动态保留中性数量角标（unread:false）
+  assert.ok(drawer.includes('appBadges.album'));
+  assert.ok(drawer.includes('appBadges.moments'));
+
+  // 3. 滚动修复：.gmd-body 是真实滚动容器，私聊/密语与流式更新滚到底
+  assert.ok(drawer.includes('const bodyRef = useRef(null)'));
+  assert.ok(drawer.includes('ref={bodyRef}'));
+  assert.ok(drawer.includes('el.scrollTop = el.scrollHeight'));
+  assert.ok(drawer.includes('directTailKey'));
+  assert.ok(drawer.includes('whisperTailKey'));
+  assert.equal(drawer.includes('privateListRef'), false);
+  assert.equal(drawer.includes('whisperListRef'), false);
+  assert.match(drawerCss, /\.gmd-body\s*\{[^}]*overflow:\s*auto/s);
+
+  // 4. 便签入 state + 旧 localStorage 一次性迁移 + 失败可见
+  assert.ok(app.includes('groupMemberNotes'));
+  assert.ok(app.includes('normalizeGroupMemberNotes(saved.groupMemberNotes)'));
+  assert.ok(app.includes('collectLegacyMemberNotes(window.localStorage)'));
+  assert.ok(app.includes('clearLegacyMemberNotes(window.localStorage, pendingLegacyNoteKeysRef.current)'));
+  assert.ok(app.includes('function handleSaveGroupMemberNote'));
+  assert.ok(app.includes('onSaveMemberNote={handleSaveGroupMemberNote}'));
+  assert.ok(ui.includes('onSaveMemberNote={onSaveMemberNote}'));
+  assert.ok(core.includes('export function normalizeGroupMemberNotes'));
+  assert.ok(core.includes('export function updateGroupMemberNote'));
+  assert.ok(core.includes('export function mergeGroupMemberNotes'));
+  assert.ok(drawer.includes('handleNoteChange'));
+  assert.ok(drawer.includes('flushNoteSave'));
+  assert.ok(drawer.includes('gmd-note-error'));
+  assert.ok(drawer.includes('保存失败，请检查下面的错误提示'));
+
+  // 5. 触摸目标 >=44px 与底部安全区
+  assert.ok(drawerCss.includes('.gmd-icon-btn::after'));
+  assert.ok(drawerCss.includes('.gmd-close::after'));
+  assert.ok(drawerCss.includes('.gmd-lock-unlock::after'));
+  assert.ok(drawerCss.includes('.gmd-lock-notif.is-action'));
+  assert.ok(drawerCss.includes('min-height: 44px'));
+  assert.ok(drawerCss.includes('env(safe-area-inset-bottom'));
+  assert.match(drawerCss, /\.gmd-composer\s*\{[^}]*env\(safe-area-inset-bottom/s);
+  assert.match(drawerCss, /\.gmd-close::after\s*\{[^}]*inset:\s*-7px/s);
+  assert.match(drawerCss, /\.gmd-app-tile\s*\{[^}]*min-height:\s*44px/s);
+  assert.match(drawerCss, /\.gmd-dock-item\s*\{[^}]*min-height:\s*44px/s);
 });
 
 console.log(`\n${passed} group-ui source checks passed.`);

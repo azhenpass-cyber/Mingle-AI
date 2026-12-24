@@ -10,7 +10,7 @@ import GroupChatModesPanel from './GroupChatModesPanel.jsx';
 import GroupCostPanel from './GroupCostPanel.jsx';
 import GroupMemberDrawer, { GroupImageLightbox } from './GroupMemberDrawer.jsx';
 import { imageSrc } from './imageModel.js';
-import { countMemberUnread } from './groupPrivate.js';
+import { countMemberUnread, findWhisperThread } from './groupPrivate.js';
 import {
   GroupAnnouncementPanel,
   GroupMemberActions,
@@ -1501,7 +1501,7 @@ export default function GroupChat({
   runBurst, cancelBurst, onCreateSignalHandled,
   privateThreads = [], privateBusyThreadId = '',
   onSendPrivateMessage, onStopPrivateMessage, onMarkPrivateRead, onClearPrivateMessage, onPublishPrivateMessage,
-  onGenerateAvatar, onGenerateAvatars, onOpenImage, onRetryGroupImage,
+  onGenerateAvatar, onGenerateAvatars, onOpenImage, onRetryGroupImage, onSaveMemberNote,
 }) {
   const personas = Array.isArray(state?.personas) ? state.personas : [];
   const providers = Array.isArray(state?.providers) ? state.providers : [];
@@ -2324,11 +2324,18 @@ export default function GroupChat({
 
   /* ---------- 成员小手机 / 群图片 ---------- */
 
-  function openMemberDrawer(memberOrId, tab = 'profile') {
+  function openMemberDrawer(memberOrId, tab = 'profile', options = {}) {
     const id = typeof memberOrId === 'string' ? memberOrId : memberOrId?.id;
     if (!id || !group) return;
+    const whisperId = String(options?.whisperId || '').trim();
     setMembersOpen(false);
-    setDrawer({ memberId: id, tab });
+    // seq 让同一成员重新被打开时也能重置到指定 app/密语线程（key 不再因 tab 变化重挂载）。
+    setDrawer((previous) => ({
+      memberId: id,
+      tab,
+      whisperId,
+      seq: (Number(previous?.seq) || 0) + 1,
+    }));
   }
 
   function handleOpenMemberProfile(memberId) {
@@ -2347,10 +2354,10 @@ export default function GroupChat({
     insertMemberMention(member);
   }
 
-  function openWhisperForMember(targetId, fallbackMember) {
+  function openWhisperForMember(targetId, fallbackMember, threadId = '') {
     const target = targetId ? membersById.get(targetId) : null;
     const openTarget = target || fallbackMember;
-    if (openTarget) openMemberDrawer(openTarget, 'whisper');
+    if (openTarget) openMemberDrawer(openTarget, 'whisper', { whisperId: threadId });
   }
 
   function handleSaveMemberProfile(memberId, patch) {
@@ -2498,18 +2505,21 @@ export default function GroupChat({
   function renderMessageWhispers(message, fallbackMember) {
     const list = Array.isArray(message?.meta?.whispers) ? message.meta.whispers.filter(Boolean) : [];
     if (!list.length) return null;
+    const sourceId = String(fallbackMember?.id || message?.senderId || '');
     return (
       <div className="group-msg-whispers">
         {list.map((item, index) => {
           const targetId = String(item?.toMemberId || '');
           const targetName = item?.toName || (targetId ? (membersById.get(targetId)?.name || '对方') : '对方');
+          const threadId = String(item?.threadId || item?.fromThreadId || '').trim()
+            || (sourceId && targetId ? (findWhisperThread(privateThreads, group?.id || '', sourceId, targetId)?.id || '') : '');
           return (
             <button
               type="button"
               className="group-whisper-chip"
               key={`${message.id}-whisper-${targetId || index}`}
               title="点击查看密语"
-              onClick={() => openWhisperForMember(targetId, fallbackMember)}
+              onClick={() => openWhisperForMember(targetId, fallbackMember, threadId)}
             >
               <Lock size={11} aria-hidden="true" />
               <span>对 {targetName} 说了悄悄话</span>
@@ -3097,7 +3107,7 @@ export default function GroupChat({
       )}
       {drawerMember ? (
         <GroupMemberDrawer
-          key={`${group.id}:${drawerMember.id}:${drawer?.tab || 'profile'}`}
+          key={`${group.id}:${drawerMember.id}`}
           group={group}
           member={drawerMember}
           members={members}
@@ -3107,6 +3117,9 @@ export default function GroupChat({
           privateThreads={privateThreads}
           privateBusyThreadId={privateBusyThreadId}
           initialTab={drawer?.tab || 'profile'}
+          initialWhisperId={drawer?.whisperId || ''}
+          openSeq={drawer?.seq || 0}
+          onSaveMemberNote={onSaveMemberNote}
           onClose={() => setDrawer(null)}
           onMention={handleDrawerMention}
           onGenerateAvatar={typeof onGenerateAvatar === 'function' ? () => onGenerateAvatar(group.id, drawerMember.id) : undefined}

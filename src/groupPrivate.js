@@ -353,6 +353,20 @@ export function countMemberUnread(threads, groupId, memberId) {
   return total;
 }
 
+/** 仅统计某成员参与的 whisper 线程未读（不含 direct 私聊）；用于密语 tab/角标，避免与私聊未读混算。 */
+export function countMemberWhisperUnread(threads, groupId, memberId) {
+  const gid = clip(groupId, 120);
+  const mid = clip(memberId, 160);
+  if (!gid || !mid) return 0;
+  let total = 0;
+  for (const thread of Array.isArray(threads) ? threads : []) {
+    if (!isObject(thread) || thread.kind !== 'whisper' || thread.groupId !== gid) continue;
+    const ids = Array.isArray(thread.participantIds) ? thread.participantIds : [];
+    if (ids.includes(mid)) total += nonNegInt(thread.unread);
+  }
+  return total;
+}
+
 /** 某成员参与的 whisper 线程，按更新时间倒序（最新在前）。 */
 export function findWhisperThreadsForMember(threads, groupId, memberId) {
   const gid = clip(groupId, 120);

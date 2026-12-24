@@ -45,6 +45,8 @@ export const MAX_PROFILE_TAGS = 20;
 export const MAX_PROFILE_TAG_CHARS = 40;
 export const MAX_AVATAR_PROMPT_CHARS = 2000;
 export const MAX_AVATAR_FILE_CHARS = 2000;
+/** 成员小手机便签（我的备注）上限；按群/成员保存在 state.groupMemberNotes。 */
+export const MAX_MEMBER_NOTE_CHARS = 2000;
 
 export const GROUP_LIMITS = Object.freeze({
   groups: MAX_GROUP_CHATS,
@@ -64,6 +66,7 @@ export const GROUP_LIMITS = Object.freeze({
   profileTagChars: MAX_PROFILE_TAG_CHARS,
   avatarPromptChars: MAX_AVATAR_PROMPT_CHARS,
   avatarFileChars: MAX_AVATAR_FILE_CHARS,
+  memberNoteChars: MAX_MEMBER_NOTE_CHARS,
 });
 
 export const GROUP_REPLY_MODES = Object.freeze(['mention', 'smart', 'all', 'free']);
@@ -249,6 +252,73 @@ export function normalizeGroupProfile(raw) {
     coverImageId: clip(src.coverImageId ?? src.coverImage, 160),
     updatedAt: timeOrNow(src.updatedAt, ''),
   };
+}
+
+function isDangerousObjectKey(key) {
+  return key === '__proto__' || key === 'constructor' || key === 'prototype';
+}
+
+/**
+ * 归一化成员小手机便签：{ [groupId]: { [memberId]: noteText } }。
+ * - 只保留字符串内容，截断到 MAX_MEMBER_NOTE_CHARS；空/纯空白便签丢弃，不保留空群；
+ * - 丢弃危险键与非法结构，不修改入参；旧 state 缺字段时返回 {}。
+ */
+export function normalizeGroupMemberNotes(raw) {
+  const out = {};
+  if (!isObject(raw)) return out;
+  for (const [rawGroupId, memberMap] of Object.entries(raw)) {
+    if (isDangerousObjectKey(rawGroupId)) continue;
+    const groupId = clip(rawGroupId, 120);
+    if (!groupId || !isObject(memberMap)) continue;
+    const notes = {};
+    for (const [rawMemberId, value] of Object.entries(memberMap)) {
+      if (isDangerousObjectKey(rawMemberId)) continue;
+      const memberId = clip(rawMemberId, 160);
+      if (!memberId) continue;
+      const text = asText(value).slice(0, MAX_MEMBER_NOTE_CHARS);
+      if (!text.trim()) continue;
+      notes[memberId] = text;
+    }
+    if (Object.keys(notes).length) out[groupId] = notes;
+  }
+  return out;
+}
+
+/**
+ * 不可变更新某群某成员的便签；空/纯空白等同于删除该便签。
+ * 返回归一化后的新对象；入参不修改。
+ */
+export function updateGroupMemberNote(notes, groupId, memberId, text) {
+  const base = normalizeGroupMemberNotes(notes);
+  const gid = clip(groupId, 120);
+  const mid = clip(memberId, 160);
+  if (!gid || !mid || isDangerousObjectKey(gid) || isDangerousObjectKey(mid)) return base;
+  const clean = asText(text).slice(0, MAX_MEMBER_NOTE_CHARS);
+  const hasCurrent = Boolean(base[gid] && Object.prototype.hasOwnProperty.call(base[gid], mid));
+  const current = hasCurrent ? base[gid][mid] : '';
+  const wantPresent = Boolean(clean.trim());
+  if ((wantPresent && current === clean) || (!wantPresent && !hasCurrent)) return base;
+  const groupMap = { ...(base[gid] || {}) };
+  if (wantPresent) groupMap[mid] = clean;
+  else delete groupMap[mid];
+  const out = { ...base };
+  if (Object.keys(groupMap).length) out[gid] = groupMap;
+  else delete out[gid];
+  return out;
+}
+
+/**
+ * 合并两份便签表：primary（state 已有数据）优先，fallback（旧 localStorage 一次性迁移）补齐缺失项。
+ * 返回归一化后的新对象；不修改入参。
+ */
+export function mergeGroupMemberNotes(primary, fallback) {
+  const first = normalizeGroupMemberNotes(primary);
+  const second = normalizeGroupMemberNotes(fallback);
+  const out = {};
+  for (const groupId of new Set([...Object.keys(second), ...Object.keys(first)])) {
+    out[groupId] = { ...(second[groupId] || {}), ...(first[groupId] || {}) };
+  }
+  return normalizeGroupMemberNotes(out);
 }
 
 function floatInRange(value, fallback, min, max) {

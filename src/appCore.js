@@ -4,9 +4,13 @@ import { personaAuthorFields } from './sessionModel.js';
 import { stripImageBlocks } from './chatImages.js';
 import { DEFAULT_IMAGE_RULE } from './imageRule.js';
 import { normalizeAppearanceArchive } from './appearanceArchive.js';
+import { MAX_MEMBER_NOTE_CHARS, normalizeGroupMemberNotes } from './groupChatCore.js';
 
 // G01：群聊数据归一化（复用 groupChatCore，不产生循环依赖）。App 既可从本文件也可从群聊核心导入。
-export { normalizeGroupChat, normalizeGroupChats } from './groupChatCore.js';
+export {
+  normalizeGroupChat, normalizeGroupChats, normalizeGroupMemberNotes, updateGroupMemberNote,
+  mergeGroupMemberNotes, MAX_MEMBER_NOTE_CHARS,
+} from './groupChatCore.js';
 
 /** 从 App.jsx 顶部迁出的纯函数与常量；不依赖 React / DOM（loadStoredDrafts 仅在调用时读取 localStorage）。 */
 
@@ -35,6 +39,8 @@ export const defaults = {
   groupChats: [],
   // 群聊小手机：私聊/密语线程独立存储，旧 state 缺该字段时由 normalizePrivateThreads 返回 []。
   groupPrivateChats: [],
+  // 群聊小手机：成员便签（我的备注）按群/成员存入 state，随保存/备份/旧数据迁移；旧数据缺字段时为空对象。
+  groupMemberNotes: {},
   lastSessionId: '',
   images: [],
   workflows: [],
@@ -91,6 +97,68 @@ export function loadStoredDrafts() {
     return map;
   } catch { return new Map(); }
 }
+/** 旧版成员便签 localStorage key 前缀；一次性迁移到 state.groupMemberNotes 后清除这些旧 key。 */
+export const MEMBER_NOTE_STORAGE_PREFIX = 'mingle:group-member-note:v1';
+
+function decodeLegacyNotePart(value) {
+  try { return decodeURIComponent(value); } catch { return String(value || ''); }
+}
+
+/**
+ * 扫描旧版成员便签（localStorage key 形如 mingle:group-member-note:v1:<groupId>:<memberId>）。
+ * 返回 { notes, keys }：notes 为归一化后的 { [groupId]: { [memberId]: text } }；keys 为发现的旧 key 列表。
+ * 容错：storage 不可用、JSON/编码异常、空值都会忽略；只读取，不删除（删除交给迁移保存成功后的 clearLegacyMemberNotes）。
+ */
+export function collectLegacyMemberNotes(storage = (typeof localStorage !== 'undefined' ? localStorage : null)) {
+  const keys = [];
+  const notes = {};
+  if (!storage || typeof storage !== 'object') return { notes: {}, keys };
+  const allKeys = [];
+  if (typeof storage.key === 'function') {
+    let length = 0;
+    try { length = Number(storage.length) || 0; } catch { length = 0; }
+    for (let index = 0; index < length; index += 1) {
+      try {
+        const key = storage.key(index);
+        if (typeof key === 'string' && key) allKeys.push(key);
+      } catch { /* ignore */ }
+    }
+  } else {
+    allKeys.push(...Object.keys(storage));
+  }
+  const prefix = `${MEMBER_NOTE_STORAGE_PREFIX}:`;
+  for (const key of allKeys) {
+    if (!key.startsWith(prefix)) continue;
+    const rest = key.slice(prefix.length);
+    const match = rest.match(/^([^:]+):([^:]+)$/);
+    if (!match) continue;
+    let raw = '';
+    try { raw = storage.getItem(key); } catch { raw = ''; }
+    if (typeof raw !== 'string') continue;
+    const text = raw.slice(0, MAX_MEMBER_NOTE_CHARS);
+    if (!text.trim()) continue;
+    const groupId = String(decodeLegacyNotePart(match[1])).trim();
+    const memberId = String(decodeLegacyNotePart(match[2])).trim();
+    if (!groupId || !memberId) continue;
+    if (!notes[groupId] || typeof notes[groupId] !== 'object') notes[groupId] = {};
+    notes[groupId][memberId] = text;
+    keys.push(key);
+  }
+  return { notes: normalizeGroupMemberNotes(notes), keys };
+}
+
+/** 清除已迁移的旧版成员便签 key；只删除带成员便签前缀的 key，返回成功删除数量。 */
+export function clearLegacyMemberNotes(storage = (typeof localStorage !== 'undefined' ? localStorage : null), keys = []) {
+  if (!storage || typeof storage.removeItem !== 'function' || !Array.isArray(keys)) return 0;
+  const prefix = `${MEMBER_NOTE_STORAGE_PREFIX}:`;
+  let cleared = 0;
+  for (const key of keys) {
+    if (typeof key !== 'string' || !key.startsWith(prefix)) continue;
+    try { storage.removeItem(key); cleared += 1; } catch { /* ignore */ }
+  }
+  return cleared;
+}
+
 export const chatErrorText = (message) => {
   const raw = String(message || '');
   if (!raw || raw.includes('请求过于频繁')) return raw;
