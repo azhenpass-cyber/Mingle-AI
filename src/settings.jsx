@@ -305,7 +305,7 @@ export function SettingsPage({ state, initialSection = 'models', initialPanel = 
     />;
     if (section === 'models') return panel ? renderPanel() : renderModelsHome();
     if (EMBED_SECTIONS.includes(section)) return embedded[section] || null;
-    if (section === 'regex') return <RegexSection rules={state.regexRules || []} onChange={onSetRegexRules} onToast={onToast} />;
+    if (section === 'regex') return <RegexSection rules={state.regexRules || []} settings={state.settings || {}} onUpdateSettings={onUpdateSettings} onChange={onSetRegexRules} onToast={onToast} />;
     if (section === 'memory') return <MemorySection memories={state.memories || []} settings={state.settings || {}} providers={state.providers || []} onChange={onSetMemories} onUpdateSettings={onUpdateSettings} onToast={onToast} onDirtyChange={reportDirty} />;
     if (section === 'plugins') return <PluginsPanel plugins={plugins} onPluginsChange={onPluginsChange} onToast={onToast} onDirtyChange={reportDirty} />;
     if (section === 'general') return <GeneralSection state={state} onToast={onToast} onOpenFeedback={onOpenFeedback} onSaveProvider={onSaveProvider} onOpenImageSettings={() => { void goSection({ key: 'image' }); }} onUpdateSettings={onUpdateSettings} onDirtyChange={reportDirty} />;
@@ -1365,7 +1365,7 @@ function ThemeSection({ settings, onUpdateSettings }) {
 
 /* ---------------- 正则 ---------------- */
 
-function RegexSection({ rules, onChange, onToast }) {
+function RegexSection({ rules, settings = {}, onUpdateSettings, onChange, onToast }) {
   const [sample, setSample] = useState('林深推了推眼镜，说道：“晚上好，旅行者。图书馆的灯一直为你留着。”');
   const list = Array.isArray(rules) ? rules : [];
   const preview = useMemo(() => applyRegexRules(sample, list), [sample, list]);
@@ -1416,6 +1416,15 @@ function RegexSection({ rules, onChange, onToast }) {
 
   return <>
     <p className="st-panel-desc">正则规则只作用于聊天中 AI 回复的显示效果，不修改保存的原文，也不会发送给模型。只有打勾的规则才会生效；规则的添加、删除和修改会立即自动保存。</p>
+    <label className="st-check" style={{ marginBottom: 10 }}>
+      <input
+        type="checkbox"
+        checked={settings.renderHtmlBlocks !== false}
+        onChange={(event) => onUpdateSettings?.({ renderHtmlBlocks: event.target.checked })}
+      />
+      渲染 html 代码块（默认开启）
+    </label>
+    <p className="st-panel-desc" style={{ marginTop: -6 }}>开启后，正则替换出的 ```html 状态栏/小卡片会直接渲染显示（在隔离沙箱内运行，脚本无法访问聊天数据）；关闭后按普通代码高亮显示。</p>
     <div className="st-rule-list">
       {list.map((rule) => {
         const err = regexRuleError(rule);

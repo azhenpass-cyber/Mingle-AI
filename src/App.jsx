@@ -1376,6 +1376,7 @@ export default function App() {
       next.settings.worldbookScanDepth = Math.min(50, Math.max(1, Math.round(Number(next.settings.worldbookScanDepth) || 6)));
       next.settings.worldbookRecursive = next.settings.worldbookRecursive === true;
       next.settings.worldbookTokenBudget = Math.max(0, Math.round(Number(next.settings.worldbookTokenBudget) || 0));
+      next.settings.renderHtmlBlocks = next.settings.renderHtmlBlocks !== false;
       next.settings.contextTokenBudget = Math.min(2000000, Math.max(0, Math.round(Number(next.settings.contextTokenBudget) || 0)));
       next.settings.memoryTokenBudget = Math.min(2000000, Math.max(0, Math.round(Number(next.settings.memoryTokenBudget) || 0)));
       next.imagePresets = mergeImagePresets(saved.imagePresets);
@@ -6057,7 +6058,7 @@ export default function App() {
       {segments.map((segment, i) => {
         if (segment.type === 'text') {
           if (!segment.text.trim()) return null;
-          return <Markdown key={`${message.id}-t-${i}`} content={applyRegexRules(segment.text, state.regexRules)} />;
+          return <Markdown key={`${message.id}-t-${i}`} content={applyRegexRules(segment.text, state.regexRules)} renderHtml={state.settings.renderHtmlBlocks !== false && !message.streaming} />;
         }
         return renderChatImageBlock(message, i, segment.block, blocks[segment.index]);
       })}

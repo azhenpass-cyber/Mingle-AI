@@ -54,7 +54,7 @@ export const defaults = {
     quickPrompts: DEFAULT_QUICK_PROMPTS, disclaimerAccepted: false, imagePromptConfirm: false, imagePromptMode: 'tags', imageRule: { ...DEFAULT_IMAGE_RULE }, imageRuleSource: 'worldbook', imageUpscaleEnabled: true,
     worldbookScanDepth: 6, worldbookRecursive: false, worldbookTokenBudget: 0,
     contextTokenBudget: 0,
-    imageStudioSize: '768x1360', imageStudioKeepSize: false, workflowLastUsed: {},
+    imageStudioSize: '768x1360', imageStudioKeepSize: false, workflowLastUsed: {}, renderHtmlBlocks: true,
     recentImagePresets: [], recentPrompts: [], promptSnippets: [], lastImageSeed: 0,
   },
 };

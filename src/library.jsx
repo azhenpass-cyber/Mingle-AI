@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { BookOpen, ChevronDown, ChevronLeft, ChevronUp, Code, Copy, Download, MoreHorizontal, Pencil, Plus, Save, Search, Sparkles, Trash2, Upload } from 'lucide-react';
+import { BookOpen, Check, ChevronDown, ChevronLeft, ChevronUp, Code, Copy, Download, MoreHorizontal, Pencil, Plus, Save, Search, Sparkles, Trash2, Upload } from 'lucide-react';
 import { normalizePreset, normalizeWorldBook, normalizeSelectiveLogic, presetPromptOf, buildWorldInfoDetailed, DEFAULT_PRESET_ID, DEFAULT_PRESET_NAME } from './library.js';
 import { TickCheck } from './TickCheck.jsx';
 import { confirmDialog } from './confirm.js';
@@ -454,6 +454,13 @@ export function LibraryCenter({ presets, worldBooks, sessions = [], activePreset
   const menuItem = menu ? items.find((entry) => entry.id === menu.id) : null;
   const moreMenu = menu && menuItem ? (
     <div className="lib-row-menu" role="menu" style={{ top: menu.top, left: menu.left }} onContextMenu={(event) => event.preventDefault()}>
+      {isPresets && <button
+        type="button"
+        role="menuitem"
+        disabled={activePresetId === menuItem.id}
+        title={activePresetId === menuItem.id ? '当前默认预设' : '设为默认预设（当前对话与新对话都会使用）'}
+        onClick={() => { setMenu(null); if (activePresetId !== menuItem.id) onSetActivePreset?.(menuItem.id); }}
+      ><Check size={14} />{activePresetId === menuItem.id ? '当前默认' : '设为默认'}</button>}
       <button type="button" role="menuitem" onClick={() => openEditor(menuItem.id)}><Pencil size={14} />编辑</button>
       <button type="button" role="menuitem" onClick={() => exportListItem(menuItem)}><Download size={14} />导出</button>
       {!menuItem.builtin && <button type="button" role="menuitem" className="danger" onClick={() => removeItem(menuItem)}><Trash2 size={14} />删除</button>}

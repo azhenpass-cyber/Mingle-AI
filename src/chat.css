@@ -57,6 +57,8 @@
 .md th{background:#f3f6f4}
 .md hr{border:0;border-top:1px solid #e3e9e6;margin:12px 0}
 .md-code{margin:10px 0;border:1px solid #e3e9e6;border-radius:8px;overflow:hidden;background:#fbfcfc}
+.md-html{margin:10px 0;width:100%}
+.md-html-frame{display:block;width:100%;min-height:36px;border:0;background:transparent;overflow:hidden}
 .md-code-head{display:flex;align-items:center;justify-content:space-between;padding:5px 10px;background:#eef3f1;color:#5f6e69;font-size:11px}
 .md-code-head button{border:0;background:transparent;color:#3f6f66;font-size:12px;cursor:pointer;padding:2px 6px;border-radius:4px}
 .md-code-head button:hover{background:#dcebe5}

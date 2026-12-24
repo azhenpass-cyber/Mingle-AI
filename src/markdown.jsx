@@ -52,9 +52,40 @@ function safeParse(content) {
   }
 }
 
-export function Markdown({ content }) {
+let htmlFrameSeq = 0;
+
+/** 给 html 代码块注入高度上报脚本，父页面据此自动调整 iframe 高度（沙箱内无法直接读取高度）。 */
+function withHeightBridge(source, frameId) {
+  const bridge = `<script>(function(){var id=${JSON.stringify(frameId)};function send(){try{var doc=document;var h=Math.max(doc.documentElement?doc.documentElement.scrollHeight:0,doc.body?doc.body.scrollHeight:0);parent.postMessage({type:'mingle-html-block-height',id:id,height:h},'*');}catch(e){}}window.addEventListener('load',function(){setTimeout(send,60);});document.addEventListener('DOMContentLoaded',function(){setTimeout(send,80);});setTimeout(send,350);setTimeout(send,900);if(window.ResizeObserver&&document.body){try{new ResizeObserver(send).observe(document.body);}catch(e){}}})();<\/script>`;
+  if (/<\/body\s*>/i.test(source)) return source.replace(/<\/body\s*>/i, `${bridge}</body>`);
+  if (/<\/html\s*>/i.test(source)) return source.replace(/<\/html\s*>/i, `${bridge}</html>`);
+  return `${source}
+${bridge}`;
+}
+
+export function Markdown({ content, renderHtml = true }) {
   const ref = useRef(null);
   const html = useMemo(() => safeParse(content), [content]);
+
+  useEffect(() => {
+    function onMessage(event) {
+      const data = event.data;
+      if (!data || typeof data !== 'object' || data.type !== 'mingle-html-block-height') return;
+      const root = ref.current;
+      if (!root) return;
+      for (const frame of root.querySelectorAll('iframe[data-frame-id]')) {
+        if (frame.contentWindow === event.source && frame.dataset.frameId === data.id) {
+          const height = Number(data.height);
+          if (Number.isFinite(height) && height > 0) {
+            frame.style.height = `${Math.min(1200, Math.max(36, Math.ceil(height)))}px`;
+          }
+          break;
+        }
+      }
+    }
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, []);
 
   useEffect(() => {
     const root = ref.current;
@@ -63,6 +94,25 @@ export function Markdown({ content }) {
       if (pre.parentElement?.classList.contains('md-code')) return;
       const code = pre.querySelector('code');
       const lang = (code?.className.match(/language-([\w+-]+)/) || [])[1] || 'code';
+      // 正则/状态栏常输出 ```html 代码块：按 html 渲染到隔离沙箱 iframe，而不是当纯代码显示。
+      if (renderHtml && /^(html|htm)$/i.test(lang)) {
+        const source = (code ? code.textContent : pre.textContent) || '';
+        const frameId = `md-html-${++htmlFrameSeq}`;
+        const wrap = document.createElement('div');
+        wrap.className = 'md-html';
+        const iframe = document.createElement('iframe');
+        iframe.className = 'md-html-frame';
+        iframe.setAttribute('sandbox', 'allow-scripts');
+        iframe.setAttribute('title', 'HTML 渲染');
+        iframe.setAttribute('loading', 'lazy');
+        iframe.setAttribute('referrerpolicy', 'no-referrer');
+        iframe.dataset.frameId = frameId;
+        iframe.srcdoc = withHeightBridge(source, frameId);
+        wrap.appendChild(iframe);
+        pre.parentNode.insertBefore(wrap, pre);
+        pre.remove();
+        return;
+      }
       const wrap = document.createElement('div');
       wrap.className = 'md-code';
       const head = document.createElement('div');
@@ -85,7 +135,7 @@ export function Markdown({ content }) {
       wrap.appendChild(pre);
       if (code) { try { hljs.highlightElement(code); } catch { /* 高亮失败时保留纯文本 */ } }
     });
-  }, [html]);
+  }, [html, renderHtml]);
 
   function handleClick(event) {
     const anchor = event.target.closest?.('a');
