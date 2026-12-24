@@ -667,6 +667,15 @@ async function backupExport(stateValue) {
       } catch { /* ignore */ }
     }
   }
+  // 群成员头像同样内嵌到备份，避免恢复后头像丢失
+  for (const { member } of groupAvatarMembers(state)) {
+    if (member.avatar || !member.avatarFile) continue;
+    try {
+      const name = path.basename(String(member.avatarFile));
+      const bytes = await fs.readFile(path.join(avatarsDir(), name));
+      member.avatar = dataUrlOfFile(name, bytes);
+    } catch { /* ignore */ }
+  }
   const exportedAt = new Date().toISOString();
   const backup = { format: 'mingle-backup', version: 2, exportedAt, state };
   const saved = await dialog.showSaveDialog(mainWindow || undefined, {
@@ -783,6 +792,14 @@ async function backupImport() {
         persona.avatarFile = name;
       }
     }
+  }
+  for (const { group, member } of groupAvatarMembers(state)) {
+    if (typeof member.avatar !== 'string' || !member.avatar.startsWith('data:image/')) continue;
+    const parsed = parseDataUrl(member.avatar);
+    if (!parsed) continue;
+    const name = groupAvatarFileName(group.id, member.id, parsed.ext);
+    await writeFileAtomic(path.join(avatarsDir(), name), parsed.bytes);
+    member.avatarFile = name;
   }
   // 写入 state.json（密钥重新加密、头像/图片外置），随后渲染层刷新即可
   await fs.mkdir(path.dirname(stateFile()), { recursive: true });
@@ -1025,7 +1042,10 @@ async function createAutoBackup(reason = 'auto') {
       const stateText = JSON.stringify(backupState, null, 2);
       const stateBytes = Buffer.byteLength(stateText, 'utf8');
       const imageNames = (Array.isArray(backupState.images) ? backupState.images : []).map((image) => (image && typeof image === 'object' ? image.file : ''));
-      const avatarNames = (Array.isArray(backupState.personas) ? backupState.personas : []).map((persona) => (persona && typeof persona === 'object' ? persona.avatarFile : ''));
+      const avatarNames = [
+        ...(Array.isArray(backupState.personas) ? backupState.personas : []).map((persona) => (persona && typeof persona === 'object' ? persona.avatarFile : '')),
+        ...Array.from(groupAvatarMembers(backupState)).map(({ member }) => member.avatarFile),
+      ];
       const [imageInfo, avatarInfo] = await Promise.all([
         collectAutoBackupMediaFiles(imagesDir(), imageNames),
         collectAutoBackupMediaFiles(avatarsDir(), avatarNames),
@@ -1305,37 +1325,76 @@ async function initAutoBackupScheduler() {
   }
 }
 
-/** 保存时把角色头像 base64 落到 userData/avatars 文件里，state.json 只留文件名。 */
+/** 群成员头像文件名：group-<群id>-<成员id>.<ext>，只保留安全字符，避免路径穿越。 */
+function groupAvatarFileName(groupId, memberId, ext) {
+  const g = String(groupId || 'group').replace(/[^a-zA-Z0-9_-]/g, '') || 'group';
+  const m = String(memberId || 'member').replace(/[^a-zA-Z0-9_-]/g, '') || 'member';
+  return `group-${g}-${m}.${ext || 'png'}`;
+}
+
+/** 遍历所有群成员头像（群聊小手机：小手机里每个成员可以有自己的头像）。 */
+function* groupAvatarMembers(state) {
+  const groups = Array.isArray(state?.groupChats) ? state.groupChats : [];
+  for (const group of groups) {
+    if (!group || typeof group !== 'object') continue;
+    const members = Array.isArray(group.members) ? group.members : [];
+    for (const member of members) {
+      if (!member || typeof member !== 'object') continue;
+      yield { group, member };
+    }
+  }
+}
+
+/** 保存时把角色/群成员头像 base64 落到 userData/avatars 文件里，state.json 只留文件名。 */
 async function externalizeAvatars(state) {
   const personas = Array.isArray(state.personas) ? state.personas : [];
-  if (!personas.length) return;
+  const hasGroupMembers = Array.from(groupAvatarMembers(state)).length > 0;
+  if (!personas.length && !hasGroupMembers) return;
   let ensured = false;
+  const ensureDir = async () => {
+    if (ensured) return;
+    await fs.mkdir(avatarsDir(), { recursive: true });
+    ensured = true;
+  };
   for (const persona of personas) {
     if (!persona || typeof persona !== 'object') continue;
     if (persona.avatarFile) { delete persona.avatar; continue; }
     const match = typeof persona.avatar === 'string' ? persona.avatar.match(/^data:image\/([a-zA-Z0-9.+-]+);base64,(.+)$/) : null;
     if (!match) continue;
-    if (!ensured) { await fs.mkdir(avatarsDir(), { recursive: true }); ensured = true; }
+    await ensureDir();
     const ext = match[1] === 'jpeg' ? 'jpg' : (match[1].replace(/[^a-z0-9]/gi, '') || 'png');
     const name = `${String(persona.id || crypto.randomUUID()).replace(/[^a-zA-Z0-9_-]/g, '')}.${ext}`;
     await writeFileAtomic(path.join(avatarsDir(), name), Buffer.from(match[2], 'base64'));
     persona.avatarFile = name;
     delete persona.avatar;
   }
+  for (const { group, member } of groupAvatarMembers(state)) {
+    if (member.avatarFile) { delete member.avatar; continue; }
+    const match = typeof member.avatar === 'string' ? member.avatar.match(/^data:image\/([a-zA-Z0-9.+-]+);base64,(.+)$/) : null;
+    if (!match) continue;
+    await ensureDir();
+    const ext = match[1] === 'jpeg' ? 'jpg' : (match[1].replace(/[^a-z0-9]/gi, '') || 'png');
+    const name = groupAvatarFileName(group.id, member.id, ext);
+    await writeFileAtomic(path.join(avatarsDir(), name), Buffer.from(match[2], 'base64'));
+    member.avatarFile = name;
+    delete member.avatar;
+  }
 }
 
-/** 读取时把头像文件还原成 dataUrl，界面与角色卡导出照常使用 persona.avatar。 */
+/** 读取时把头像文件还原成 dataUrl，界面与角色卡导出照常使用 persona.avatar / member.avatar。 */
 async function hydrateAvatars(state) {
-  for (const persona of state.personas || []) {
-    if (!persona || typeof persona !== 'object' || !persona.avatarFile || persona.avatar) continue;
+  const hydrate = async (owner) => {
+    if (!owner || typeof owner !== 'object' || !owner.avatarFile || owner.avatar) return;
     try {
-      const name = path.basename(persona.avatarFile);
+      const name = path.basename(owner.avatarFile);
       const ext = path.extname(name).toLowerCase();
       const mime = ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : ext === '.webp' ? 'image/webp' : 'image/png';
       const bytes = await fs.readFile(path.join(avatarsDir(), name));
-      persona.avatar = `data:${mime};base64,${bytes.toString('base64')}`;
-    } catch { persona.avatar = ''; }
-  }
+      owner.avatar = `data:${mime};base64,${bytes.toString('base64')}`;
+    } catch { owner.avatar = ''; }
+  };
+  for (const persona of state.personas || []) await hydrate(persona);
+  for (const { member } of groupAvatarMembers(state)) await hydrate(member);
 }
 
 /** 原子写文件：先写同目录临时文件再替换，避免界面通过协议读取到写了一半的图片（表现为只显示图片上半截）。 */
@@ -2977,7 +3036,12 @@ app.whenReady().then(async () => {
       for (const persona of prepared.personas || []) {
         if (persona && persona.id && persona.avatarFile) avatarFiles[persona.id] = persona.avatarFile;
       }
-      const result = { ok: true, files, avatarFiles };
+      // 群成员头像：key 为 `${groupId}:${memberId}`，渲染进程据此回填 member.avatarFile。
+      const groupAvatarFiles = {};
+      for (const { group, member } of groupAvatarMembers(prepared)) {
+        if (group && group.id && member && member.id && member.avatarFile) groupAvatarFiles[`${group.id}:${member.id}`] = member.avatarFile;
+      }
+      const result = { ok: true, files, avatarFiles, groupAvatarFiles };
       // 自动备份在后台队列中执行，不阻塞本次保存 IPC 返回
       noteStateSavedForAutoBackup();
       return result;
@@ -3263,6 +3327,11 @@ app.whenReady().then(async () => {
     if (!win) return false;
     try { win.setFullScreen(Boolean(flag)); return win.isFullScreen(); }
     catch { return false; }
+  });
+  trustedHandle('window:minimize', (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender) || mainWindow;
+    if (!win) return false;
+    try { win.minimize(); return true; } catch { return false; }
   });
   trustedHandle('clipboard:write', (_event, text) => { clipboard.writeText(String(text ?? '')); return true; });
 

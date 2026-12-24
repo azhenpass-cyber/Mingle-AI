@@ -559,3 +559,37 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* ---------- 私聊用量小行 ---------- */
+.gcp-private {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 8px 10px;
+  border: 1px dashed var(--t-line-strong, #c8d0cd);
+  border-radius: 8px;
+  background: var(--t-surface-2, #fafbfa);
+  color: var(--t-muted, #6f7d78);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.gcp-private-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  color: var(--t-ink-2, #3b4a46);
+  font-weight: 600;
+}
+
+.gcp-private-title > svg {
+  flex: 0 0 auto;
+  color: var(--t-accent, #337f74);
+}
+
+.gcp-private b {
+  color: var(--t-ink, #27343a);
+  font-weight: 650;
+}

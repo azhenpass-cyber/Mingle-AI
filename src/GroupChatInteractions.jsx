@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AtSign, Bell, CircleAlert, Hand, Info, Megaphone, Mic, MicOff, MoreHorizontal, Pencil, Pin, PinOff, Reply, Save,
-  Trash2, Undo2, UserMinus, Users, X,
+  AtSign, Bell, CircleAlert, Hand, Info, Megaphone, MessageCircle, Mic, MicOff, MoreHorizontal, Pencil, Pin, PinOff, Reply, Save,
+  Smartphone, Trash2, Undo2, UserMinus, Users, X,
 } from 'lucide-react';
 import { confirmDialog } from './confirm.js';
 import {
@@ -31,7 +31,7 @@ import './groupChatInteractions.css';
  *   GroupPinnedPanel        置顶消息列表与取消置顶
  *   GroupReplyBar           输入框上方的引用提示条
  *   GroupReplyQuote         消息气泡上方的引用摘要
- *   GroupMemberActions      单个成员的禁言/解除、拍一拍、移除（移除前确认；menu 模式收进“…”菜单）
+ *   GroupMemberActions      单个成员的查看资料/小手机、私聊、禁言/解除、拍一拍、移除（移除前确认；menu 模式收进“…”菜单）
  *   GroupMessageActions     单条消息的回复/撤回/删除/置顶按钮（menu 模式收进“…”菜单，悬停/聚焦时出现）
  *   GroupSystemNotice       单条系统消息样式
  *   GroupSystemNoticeList   最近系统消息列表
@@ -476,6 +476,8 @@ export function GroupMemberActions({
   onToggleMute,
   onKick,
   onPat,
+  onOpenProfile,
+  onPrivateChat,
   menu = false,
   className = '',
 }) {
@@ -487,7 +489,9 @@ export function GroupMemberActions({
   const hasMute = typeof onToggleMute === 'function';
   const hasKick = typeof onKick === 'function';
   const hasPat = showPat && typeof onPat === 'function';
-  if (!hasMute && !hasKick && !hasPat) return null;
+  const hasProfile = typeof onOpenProfile === 'function';
+  const hasPrivate = typeof onPrivateChat === 'function';
+  if (!hasMute && !hasKick && !hasPat && !hasProfile && !hasPrivate) return null;
 
   const muted = member.muted === true;
   const name = memberDisplayName(member);
@@ -510,6 +514,24 @@ export function GroupMemberActions({
   }
 
   const actions = [
+    hasProfile ? {
+      key: 'profile',
+      label: '查看资料',
+      title: `查看 ${name} 的资料 / 小手机`,
+      icon: <Smartphone size={13} aria-hidden="true" />,
+      danger: false,
+      disabled: false,
+      run: () => { closeMenu(); onOpenProfile(member.id, member); },
+    } : null,
+    hasPrivate ? {
+      key: 'private',
+      label: '私聊',
+      title: `与 ${name} 私聊`,
+      icon: <MessageCircle size={13} aria-hidden="true" />,
+      danger: false,
+      disabled: false,
+      run: () => { closeMenu(); onPrivateChat(member.id, member); },
+    } : null,
     hasMute ? {
       key: 'mute',
       label: muted ? '解除禁言' : '禁言',

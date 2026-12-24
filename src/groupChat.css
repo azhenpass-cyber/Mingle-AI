@@ -811,3 +811,207 @@
   .group-composer-actions .group-send-btn span{display:none}
   .group-send-btn{width:34px;padding:0}
 }
+
+/* ---------- 群聊图片消息 / 头像入口 / 悄悄话提示（小手机功能） ---------- */
+.group-msg-images{
+  display:grid;
+  gap:6px;
+  margin-top:5px;
+  width:min(260px,100%);
+  max-width:100%;
+}
+.group-msg-images.is-single{grid-template-columns:minmax(0,1fr);width:min(268px,100%)}
+.group-msg-images.is-grid{grid-template-columns:repeat(2,minmax(0,1fr));width:min(286px,100%)}
+.group-msg-images.is-many{grid-template-columns:repeat(3,minmax(0,1fr));width:min(324px,100%)}
+.group-msg-image{
+  position:relative;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:center;
+  gap:5px;
+  width:100%;
+  min-height:92px;
+  aspect-ratio:1/1;
+  margin:0;
+  padding:6px;
+  border:1px solid var(--t-line-strong,#c8c8c5);
+  border-radius:5px;
+  background:var(--t-surface-2,#f6f2e9);
+  color:var(--t-muted-strong,#57514a);
+  font:inherit;
+  font-size:11.5px;
+  line-height:1.4;
+  text-align:center;
+  overflow:hidden;
+  box-shadow:3px 3px 0 var(--p-hard,rgba(29,27,24,.12));
+  cursor:pointer;
+}
+.group-msg-images.is-single .group-msg-image{aspect-ratio:4/3;min-height:168px}
+.group-msg-image.is-done{
+  display:block;
+  padding:0;
+  background:var(--t-surface-3,#ebe5d8);
+}
+.group-msg-image.is-done img{
+  width:100%;
+  height:100%;
+  display:block;
+  object-fit:cover;
+}
+.group-msg-image.is-done:hover{
+  transform:translate(-1px,-1px);
+  box-shadow:4px 4px 0 var(--p-hard,rgba(29,27,24,.12));
+}
+.group-msg-image.is-done:focus-visible{outline:2px solid var(--p-seal,var(--t-accent,#337f74));outline-offset:2px}
+.group-msg-image.is-loading{
+  background:repeating-linear-gradient(135deg,var(--t-surface-3,#ebe5d8) 0 7px,var(--t-surface-2,#f6f2e9) 7px 14px);
+  color:var(--t-muted-strong,#57514a);
+  cursor:default;
+}
+.group-msg-image.is-loading > span{font-size:11.5px}
+.group-msg-image.is-loading em,
+.group-msg-image.is-error em{
+  max-width:100%;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+  font-style:normal;
+  font-size:10.5px;
+  color:var(--t-muted,#6f685e);
+}
+.group-msg-image.is-error{
+  border-color:color-mix(in srgb,var(--t-danger,#b5483f) 34%,var(--t-line,#e6e6e4));
+  background:var(--t-danger-soft,rgba(181,72,63,.09));
+  color:var(--t-danger,#b5483f);
+  cursor:default;
+}
+.group-msg-image.is-missing{
+  color:var(--t-muted,#6f685e);
+  cursor:default;
+}
+.group-msg-image-retry{
+  display:inline-flex;
+  align-items:center;
+  gap:3px;
+  height:24px;
+  padding:0 7px;
+  border:1px solid color-mix(in srgb,var(--t-danger,#b5483f) 36%,var(--t-line,#e6e6e4));
+  border-radius:4px;
+  background:var(--t-surface,#fff);
+  color:var(--t-danger,#b5483f);
+  font:inherit;
+  font-size:11px;
+  cursor:pointer;
+}
+.group-msg-image-retry:hover:not(:disabled){background:var(--t-surface-2,#fafafa)}
+.group-msg-image-retry:disabled{opacity:.5;cursor:not-allowed}
+.group-msg-image-cap{
+  position:absolute;
+  left:0;
+  right:0;
+  bottom:0;
+  padding:12px 7px 5px;
+  background:linear-gradient(transparent,rgba(12,10,8,.66));
+  color:#fff;
+  font-size:11px;
+  line-height:1.4;
+  text-align:left;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+
+/* 消息头像/发送者名字：点击打开成员小手机；未读红点 */
+.group-msg-avatar-btn{
+  position:relative;
+  flex:0 0 auto;
+  display:inline-grid;
+  place-items:center;
+  padding:0;
+  border:0;
+  border-radius:50%;
+  background:transparent;
+  cursor:pointer;
+}
+.group-msg-avatar-btn.is-static{cursor:default}
+.group-msg-avatar-btn:hover .group-avatar{box-shadow:0 0 0 2px var(--t-accent-soft,#ececeb)}
+.group-msg-sender{
+  display:inline-flex;
+  align-items:center;
+  max-width:100%;
+  padding:0;
+  border:0;
+  border-radius:3px;
+  background:transparent;
+  color:inherit;
+  font:inherit;
+  cursor:pointer;
+}
+.group-msg-sender:hover b{color:var(--t-accent,#337f74);text-decoration:underline}
+.group-avatar-unread{
+  position:absolute;
+  top:-3px;
+  right:-5px;
+  z-index:1;
+  min-width:16px;
+  height:16px;
+  padding:0 4px;
+  display:inline-grid;
+  place-items:center;
+  border-radius:999px;
+  background:var(--p-seal,var(--t-badge,#b23a26));
+  color:var(--p-seal-ink,#fff);
+  font-size:10px;
+  font-weight:700;
+  line-height:1;
+  box-shadow:0 0 0 1.5px var(--t-surface,#fff);
+  pointer-events:none;
+}
+
+/* 消息里的悄悄话提示 */
+.group-msg-whispers{display:flex;flex-wrap:wrap;gap:5px;margin-top:3px}
+.group-whisper-chip{
+  display:inline-flex;
+  align-items:center;
+  gap:4px;
+  height:24px;
+  padding:0 8px;
+  border:1px dashed var(--t-line-strong,#c8c8c5);
+  border-radius:999px;
+  background:var(--t-surface-2,#f6f2e9);
+  color:var(--t-muted-strong,#57514a);
+  font:inherit;
+  font-size:11px;
+  line-height:1;
+  cursor:pointer;
+}
+.group-whisper-chip:hover{
+  border-style:solid;
+  background:var(--t-surface-3,#ebe5d8);
+  color:var(--t-ink,#141414);
+}
+.group-whisper-chip > svg{flex:0 0 auto;color:var(--p-seal,var(--t-accent,#337f74))}
+
+/* 成员栏：头像单独作为“打开小手机”的入口 */
+.group-member-row{gap:1px}
+.group-member-avatar-btn{
+  position:relative;
+  flex:0 0 auto;
+  display:inline-grid;
+  place-items:center;
+  padding:3px 1px 3px 6px;
+  border:0;
+  border-radius:9px;
+  background:transparent;
+  cursor:pointer;
+}
+.group-member-avatar-btn:hover .group-avatar{box-shadow:0 0 0 2px var(--t-accent-soft,#ececeb)}
+.group-member-row .group-member-main{padding:7px 4px 7px 4px}
+.group-member-row .group-member-avatar-btn .group-avatar-unread{top:0;right:-3px}
+
+@media (max-width:560px){
+  .group-msg-images.is-single{width:min(230px,100%)}
+  .group-msg-images.is-grid,.group-msg-images.is-many{width:min(240px,100%)}
+  .group-msg-images.is-many{grid-template-columns:repeat(2,minmax(0,1fr))}
+}

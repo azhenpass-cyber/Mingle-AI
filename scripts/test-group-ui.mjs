@@ -17,6 +17,10 @@ const interactionCss = read('src/groupChatInteractions.css');
 const core = read('src/groupChatCore.js');
 const app = read('src/App.jsx');
 const main = read('src/main.jsx');
+const drawer = read('src/GroupMemberDrawer.jsx');
+const drawerCss = read('src/groupMemberDrawer.css');
+const costPanel = read('src/GroupCostPanel.jsx');
+const costCss = read('src/groupCost.css');
 
 let passed = 0;
 function test(name, fn) {
@@ -255,7 +259,7 @@ test('App：群聊状态归一、侧边栏入口、群聊页面与 G04 接线', 
   assert.match(app, /normalizeGroupChats\(saved\.groupChats\)/);
   assert.match(app, /<GroupSidebarSection/);
   assert.match(app, /<GroupChat/);
-  assert.match(app, /runBurst=\{runGroupBurst\}/);
+  assert.match(app, /runBurst=\{runGroupBurst(?:WithMedia)?\}/);
   assert.match(app, /cancelBurst=\{cancelGroupBurst\}/);
   assert.match(app, /groupChats: resolved/);
   assert.match(app, /setGroupView\(false\)/);
@@ -382,6 +386,185 @@ test('main.jsx 引入群聊样式；CSS 使用主题变量并适配窄屏', () =
   assert.match(css, /\.group-members-scrim/);
   assert.match(css, /\.group-announcement-bar/);
   assert.match(modesCss, /@media \(max-width: 640px\)/);
+});
+
+
+test('小手机·图片消息：单图大卡片/网格、排队/生成中/失败重试、点击打开大图', () => {
+  assert.ok(ui.includes("from './imageModel.js'"));
+  assert.ok(ui.includes('imageSrc'));
+  assert.ok(ui.includes('renderMessageImages(message)'));
+  assert.ok(ui.includes('renderMessageImage(imageInput, message, index)'));
+  assert.ok(ui.includes('message.images') || ui.includes('message?.images'));
+  assert.ok(ui.includes('group-msg-images'));
+  assert.ok(ui.includes('group-msg-image'));
+  assert.ok(ui.includes('排队中'));
+  assert.ok(ui.includes('生成中'));
+  assert.ok(ui.includes('生成失败'));
+  assert.ok(ui.includes('group-msg-image-retry'));
+  assert.ok(ui.includes('onRetryGroupImage'));
+  assert.ok(ui.includes('onOpenImage'));
+  assert.ok(ui.includes('is-single'));
+  assert.ok(ui.includes('is-grid'));
+  // 消息里对 meta.whispers 的悄悄话提示
+  assert.ok(ui.includes('renderMessageWhispers'));
+  assert.ok(ui.includes('meta?.whispers'));
+  assert.ok(ui.includes('group-whisper-chip'));
+  assert.ok(ui.includes('说了悄悄话'));
+  // 图片/悄悄话样式使用主题变量
+  assert.match(css, /\.group-msg-images/);
+  assert.match(css, /\.group-msg-image/);
+  assert.match(css, /\.group-msg-image\.is-loading/);
+  assert.match(css, /\.group-msg-image\.is-error/);
+  assert.match(css, /\.group-msg-image-retry/);
+  assert.match(css, /\.group-msg-whispers/);
+  assert.match(css, /\.group-whisper-chip/);
+  assert.match(css, /\.group-msg-avatar-btn/);
+  assert.match(css, /\.group-avatar-unread/);
+  assert.match(css, /var\(--t-/);
+});
+
+test('小手机：GroupChat 接入抽屉/头像入口/未读红点与全部新 props', () => {
+  assert.ok(ui.includes("from './GroupMemberDrawer.jsx'"));
+  assert.ok(ui.includes('GroupImageLightbox'));
+  assert.ok(ui.includes('<GroupMemberDrawer'));
+  assert.ok(ui.includes("from './groupPrivate.js'"));
+  assert.ok(ui.includes('countMemberUnread'));
+  assert.ok(ui.includes('UnreadDot'));
+  assert.ok(ui.includes('openMemberDrawer'));
+  assert.ok(ui.includes("openMemberDrawer(target, 'private')"));
+  assert.ok(ui.includes('onOpenProfile={handleOpenMemberProfile}'));
+  assert.ok(ui.includes('onPrivateChat={handleOpenMemberPrivate}'));
+  assert.ok(ui.includes('privateThreads = []'));
+  assert.ok(ui.includes('privateBusyThreadId ='));
+  assert.ok(ui.includes('onSendPrivateMessage'));
+  assert.ok(ui.includes('onStopPrivateMessage'));
+  assert.ok(ui.includes('onMarkPrivateRead'));
+  assert.ok(ui.includes('onClearPrivateMessage'));
+  assert.ok(ui.includes('onPublishPrivateMessage'));
+  assert.ok(ui.includes('onGenerateAvatar'));
+  assert.ok(ui.includes('onGenerateAvatars'));
+  assert.ok(ui.includes('onOpenImage'));
+  assert.ok(ui.includes('initialTab={drawer?.tab || \'profile\'}'));
+  assert.ok(ui.includes('handleSaveMemberProfile'));
+  assert.ok(ui.includes('profile: { ...currentProfile, ...clean }'));
+  assert.ok(ui.includes('成员资料已保存'));
+  // 成员头像/发送者名字/成员条都可打开小手机
+  assert.ok(ui.includes('group-msg-avatar-btn'));
+  assert.ok(ui.includes('group-msg-sender'));
+  assert.ok(ui.includes('group-member-avatar-btn'));
+  // App 已把新 props 接到 GroupChat
+  for (const prop of ['privateThreads=', 'onSendPrivateMessage=', 'onGenerateAvatar=', 'onGenerateAvatars=', 'onOpenImage=']) {
+    assert.ok(app.includes(prop), `App 尚未传入：${prop}`);
+  }
+});
+
+test('小手机·抽屉：资料/相册/动态/私聊/密语页签与交互', () => {
+  assert.ok(drawer.includes("from './groupMedia.js'"));
+  assert.ok(drawer.includes("from './groupPrivate.js'"));
+  assert.ok(drawer.includes('deriveMemberProfile'));
+  assert.ok(drawer.includes('collectMemberImages'));
+  assert.ok(drawer.includes('collectMemberMoments'));
+  assert.ok(drawer.includes('findDirectThread'));
+  assert.ok(drawer.includes('findWhisperThreadsForMember'));
+  assert.ok(drawer.includes('countMemberUnread'));
+  assert.ok(drawer.includes('export function GroupImageLightbox'));
+  assert.ok(drawer.includes('export default function GroupMemberDrawer'));
+  for (const tab of ["label: '资料'", "label: '相册'", "label: '动态'", "label: '私聊'", "label: '密语'"]) {
+    assert.ok(drawer.includes(tab), `缺少页签：${tab}`);
+  }
+  assert.ok(drawer.includes('whisperEnabled !== false'));
+  assert.ok(drawer.includes('privateChatEnabled !== false'));
+  assert.ok(drawer.includes('momentsEnabled !== false'));
+  // 头部：群名片/角色卡名/身份标签/签名/头像预览
+  assert.ok(drawer.includes('title="群名片"'));
+  assert.ok(drawer.includes('角色卡：'));
+  assert.ok(drawer.includes('gmd-role-tag'));
+  assert.ok(drawer.includes('gmd-signature'));
+  assert.ok(drawer.includes('openAvatarPreview'));
+  // 资料页：外观/简介/标签/统计/模型/操作
+  assert.ok(drawer.includes('appearance'));
+  for (const label of ['外观', '简介', '标签', '群内发言', '加入时间', '模型', '编辑资料', '@TA', '重新生成头像', '生成头像', '生成中…']) {
+    assert.ok(drawer.includes(label), `抽屉缺少文案：${label}`);
+  }
+  assert.ok(drawer.includes('onSaveProfile'));
+  assert.ok(drawer.includes('onGenerateAvatar'));
+  assert.ok(drawer.includes('onMention'));
+  assert.ok(drawer.includes('avatarStatus'));
+  // 相册/动态空态
+  assert.ok(drawer.includes('TA 还没发过图片'));
+  assert.ok(drawer.includes('TA 还没有动态'));
+  assert.ok(drawer.includes('成员动态已关闭'));
+  // 私聊：仅你与 TA 可见、Enter 发送、停止、清空、公开
+  assert.ok(drawer.includes('仅你与'));
+  assert.ok(drawer.includes('Enter 发送 · Shift+Enter 换行'));
+  assert.ok(drawer.includes('onSendPrivateMessage'));
+  assert.ok(drawer.includes('onStopPrivateMessage'));
+  assert.ok(drawer.includes('onMarkPrivateRead'));
+  assert.ok(drawer.includes('onClearPrivateMessage'));
+  assert.ok(drawer.includes('清空聊天'));
+  assert.ok(drawer.includes('onPublishPrivateMessage'));
+  assert.ok(drawer.includes('公开到群里'));
+  assert.ok(drawer.includes('threadId: directThread?.id || \'\''));
+  assert.ok(drawer.includes('handleStopPrivate'));
+  assert.ok(drawer.includes('handleClearPrivate'));
+  assert.ok(drawer.includes('handlePublish'));
+  assert.ok(drawer.includes('isMessagePublished'));
+  assert.ok(drawer.includes('已公开'));
+  // 密语
+  assert.ok(drawer.includes('AI 成员之间的悄悄话；群主可查看/公开'));
+  assert.ok(drawer.includes('whisperTitle'));
+  assert.ok(drawer.includes('whisperThreads.map'));
+  assert.ok(drawer.includes('GroupImageLightbox'));
+  // 抽屉样式
+  for (const sel of ['.gmd-drawer', '.gmd-scrim', '.gmd-tabs', '.gmd-album-grid', '.gmd-moments', '.gmd-private', '.gmd-whisper', '.gmd-lightbox', '.gmd-avatar-btn', '.gmd-send-btn']) {
+    assert.ok(drawerCss.includes(sel), `抽屉缺少样式：${sel}`);
+  }
+  assert.match(drawerCss, /@media \(max-width: 720px\)/);
+  assert.match(drawerCss, /var\(--t-/);
+});
+
+test('小手机·群设置：角色发图模式/张数/冷却、私聊/密语/动态/头像开关与批量生成头像', () => {
+  for (const key of ['memberImageMode', 'memberImageMaxPerTurn', 'memberImageCooldownTurns', 'privateChatEnabled', 'whisperEnabled', 'momentsEnabled', 'memberAvatarAuto']) {
+    assert.ok(modesPanel.includes(key), `设置面板缺少字段：${key}`);
+  }
+  for (const label of ['角色发图模式', '每次最多张数', '主动发图冷却轮数', '角色发图与私聊', '批量生成头像', '正在生成头像…', '仅被要求', '允许主动', '成员私聊', '悄悄话', '成员动态', '自动生成头像']) {
+    assert.ok(modesPanel.includes(label), `设置面板缺少文案：${label}`);
+  }
+  assert.ok(modesPanel.includes('onGenerateAvatars'));
+  assert.ok(modesPanel.includes('missingAvatarIds'));
+  assert.ok(modesPanel.includes('avatarStatus'));
+  assert.ok(modesPanel.includes("onGenerateAvatars(group.id, missingAvatarIds)"));
+  assert.ok(modesPanel.includes('group?.members'));
+  // GroupChat 把 group/members/回调传给设置面板
+  assert.ok(ui.includes('members={groupMembers}'));
+  assert.ok(ui.includes('onGenerateAvatars={onGenerateAvatars}'));
+  assert.ok(ui.includes('onToast={notify}'));
+  // 设置面板样式
+  assert.match(modesCss, /\.gcm-media/);
+  assert.match(modesCss, /\.gcm-select/);
+  assert.match(modesCss, /\.gcm-switch-list/);
+  assert.match(modesCss, /\.gcm-batch/);
+  assert.match(modesCss, /\.gcm-batch-btn/);
+});
+
+test('小手机·成员操作菜单：查看资料与小手机 / 私聊入口', () => {
+  assert.ok(interactions.includes('onOpenProfile'));
+  assert.ok(interactions.includes('onPrivateChat'));
+  assert.ok(interactions.includes("label: '查看资料'"));
+  assert.ok(interactions.includes("label: '私聊'"));
+  assert.ok(interactions.includes('Smartphone'));
+  assert.ok(interactions.includes('MessageCircle'));
+});
+
+test('小手机·成本面板：有私聊用量时展示“私聊用量”小行', () => {
+  assert.ok(costPanel.includes('privateTurns'));
+  assert.ok(costPanel.includes('privatePromptTokens'));
+  assert.ok(costPanel.includes('privateCompletionTokens'));
+  assert.ok(costPanel.includes('privateEstimatedCost'));
+  assert.ok(costPanel.includes('私聊用量'));
+  assert.ok(costPanel.includes('gcp-private'));
+  assert.match(costCss, /\.gcp-private/);
+  assert.match(costCss, /var\(--t-/);
 });
 
 console.log(`\n${passed} group-ui source checks passed.`);

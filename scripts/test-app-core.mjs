@@ -318,12 +318,14 @@ test('appCore: defaults 与 DEFAULT_QUICK_PROMPTS 默认状态', () => {
   assert.equal(defaults.presets.length, BUILTIN_PRESETS.length);
   assert.equal(defaults.presets[0].id, DEFAULT_PRESET_ID);
 
-  for (const key of ['providers', 'personas', 'sessions', 'images', 'workflows', 'imageTasks', 'imagePresets', 'worldBooks', 'memories', 'regexRules']) {
+  for (const key of ['providers', 'personas', 'sessions', 'groupChats', 'groupPrivateChats', 'images', 'workflows', 'imageTasks', 'imagePresets', 'worldBooks', 'memories', 'regexRules']) {
     assert.deepEqual(defaults[key], [], `${key} 默认为空数组`);
   }
   // T34：角色外观档案按 personaId 保存，默认空对象
   assert.deepEqual(defaults.appearanceArchives, {});
   assert.deepEqual(defaults.groupChats, []);
+  // 群聊小手机：私聊/密语线程默认空数组
+  assert.deepEqual(defaults.groupPrivateChats, []);
   assert.equal(defaults.lastSessionId, '');
 
   assert.equal(defaults.settings.activeProviderId, '');

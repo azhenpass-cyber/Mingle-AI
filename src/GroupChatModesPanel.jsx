@@ -1,7 +1,8 @@
-import React, { useEffect, useId, useState } from 'react';
+import React, { useEffect, useId, useMemo, useState } from 'react';
 import {
   DEFAULT_MODE_SETTINGS,
   MODE_LIMITS,
+  MODE_SETTING_KEYS,
   REPLY_MODE_OPTIONS,
   effectiveBotTurnLimit,
   getBurstStatusText,
@@ -33,7 +34,10 @@ import './groupChatModes.css';
  * - disabled：整体禁用；
  * - className：附加类名；
  * - title：标题；默认按 part 显示“回复模式与 AI 互聊”或“高级设置”；
- * - part：'all' | 'interaction' | 'advanced'，默认 'all'。
+ * - part：'all' | 'interaction' | 'advanced'，默认 'all'；
+ * - group / members：群与成员列表，用于「角色发图与私聊」设置和批量生成头像；
+ * - onGenerateAvatars(groupId, memberIds)：点击“批量生成头像”时调用；
+ * - onToast({ message, type, duration })：面板内提示（无生图回调/没有缺头像成员等）。
  */
 export default function GroupChatModesPanel({
   settings = {},
@@ -47,10 +51,51 @@ export default function GroupChatModesPanel({
   className = '',
   title = '',
   part = 'all',
+  group = null,
+  members = [],
+  onGenerateAvatars,
+  onToast,
 } = {}) {
   const uid = useId().replace(/[^0-9A-Za-z_-]/g, '');
   const normalized = normalizeModeSettings(settings);
   const editable = disabled !== true && typeof onChange === 'function';
+  const sourceSettings = settings && typeof settings === 'object' ? settings : {};
+  const mediaSettings = {
+    memberImageMode: ['auto', 'asked', 'off'].includes(sourceSettings.memberImageMode) ? sourceSettings.memberImageMode : 'auto',
+    memberImageMaxPerTurn: clampSettingInt(sourceSettings.memberImageMaxPerTurn, 1, 1, 4),
+    memberImageCooldownTurns: clampSettingInt(sourceSettings.memberImageCooldownTurns, 3, 0, 20),
+    privateChatEnabled: sourceSettings.privateChatEnabled !== false,
+    whisperEnabled: sourceSettings.whisperEnabled !== false,
+    momentsEnabled: sourceSettings.momentsEnabled !== false,
+    memberAvatarAuto: sourceSettings.memberAvatarAuto === true,
+  };
+  const memberList = useMemo(() => {
+    if (Array.isArray(members) && members.length) return members;
+    return Array.isArray(group?.members) ? group.members : [];
+  }, [members, group?.members]);
+  const missingAvatarIds = useMemo(
+    () => memberList
+      .filter((member) => member && member.enabled !== false && !member.avatar)
+      .map((member) => member.id)
+      .filter(Boolean),
+    [memberList],
+  );
+  const anyAvatarGenerating = useMemo(
+    () => memberList.some((member) => member && member.avatarStatus === 'generating'),
+    [memberList],
+  );
+  const [avatarBatchBusy, setAvatarBatchBusy] = useState(false);
+  const [batchNote, setBatchNote] = useState('');
+  const avatarBatchDisabled = disabled === true || avatarBatchBusy || anyAvatarGenerating;
+
+  const panelNotify = (message, type = 'info') => {
+    setBatchNote(String(message || ''));
+    if (typeof onToast === 'function') {
+      try {
+        onToast({ message: String(message || ''), type, duration: 3500 });
+      } catch { /* 提示回调失败不影响设置面板 */ }
+    }
+  };
   const summary = getModeSummaryText(normalized);
   const effectiveLimit = effectiveBotTurnLimit(normalized);
   const statusText = getBurstStatusText({ running, stopping, activeSpeakerName, remainingTurns });
@@ -64,9 +109,48 @@ export default function GroupChatModesPanel({
 
   const emit = (patch) => {
     if (!editable) return;
-    const next = updateModeSettings(settings, patch);
-    onChange(next, patch);
+    const changes = patch && typeof patch === 'object' ? patch : {};
+    const modePatch = {};
+    const extraPatch = {};
+    for (const [key, value] of Object.entries(changes)) {
+      if (MODE_SETTING_KEYS.includes(key)) modePatch[key] = value;
+      else extraPatch[key] = value;
+    }
+    let next = { ...sourceSettings };
+    if (Object.keys(modePatch).length) {
+      next = { ...next, ...updateModeSettings(next, modePatch) };
+    }
+    if (Object.keys(extraPatch).length) {
+      next = { ...next, ...extraPatch };
+    }
+    onChange(next, changes);
   };
+
+  async function handleBatchAvatars() {
+    if (avatarBatchDisabled) return;
+    if (!group?.id) {
+      panelNotify('保存群聊后，才能为成员批量生成头像。', 'info');
+      return;
+    }
+    if (typeof onGenerateAvatars !== 'function') {
+      panelNotify('当前没有接入头像生成，请先确认已配置生图接口。', 'info');
+      return;
+    }
+    if (!missingAvatarIds.length) {
+      panelNotify(memberList.length ? '所有已启用的成员都已经有头像了。' : '群里还没有可生成头像的成员。', 'info');
+      return;
+    }
+    setAvatarBatchBusy(true);
+    setBatchNote(`正在为 ${missingAvatarIds.length} 位成员生成头像…`);
+    try {
+      await onGenerateAvatars(group.id, missingAvatarIds);
+      setBatchNote(`已提交 ${missingAvatarIds.length} 位成员的头像生成任务。`);
+    } catch (error) {
+      panelNotify(`批量生成头像失败：${error?.message || '未知错误'}`, 'error');
+    } finally {
+      setAvatarBatchBusy(false);
+    }
+  }
 
   const handleReset = () => {
     if (!editable) return;
@@ -205,6 +289,137 @@ export default function GroupChatModesPanel({
             实际每轮最多 <b>{effectiveLimit}</b> 条 AI 发言（取“最大连续 AI 发言”和“单轮发言总上限”的较小值）。
           </p>
 
+          <fieldset className="gcm-fieldset gcm-media">
+            <legend className="gcm-legend">角色发图与私聊</legend>
+            <div className="gcm-grid">
+              <div className="gcm-field">
+                <label className="gcm-label" htmlFor={`gcm-image-mode-${uid}`}>角色发图模式</label>
+                <select
+                  id={`gcm-image-mode-${uid}`}
+                  className="gcm-input gcm-select"
+                  value={mediaSettings.memberImageMode}
+                  disabled={!editable}
+                  onChange={(event) => emit({ memberImageMode: event.target.value })}
+                >
+                  <option value="off">关闭</option>
+                  <option value="asked">仅被要求</option>
+                  <option value="auto">允许主动</option>
+                </select>
+                <span className="gcm-hint">默认“允许主动”；关闭后成员不会在聊天里发图。</span>
+              </div>
+              <NumberField
+                id={`gcm-image-max-${uid}`}
+                label="每次最多张数"
+                hint="默认 1，范围 1~4；单次回图最多生成这么多张。"
+                value={mediaSettings.memberImageMaxPerTurn}
+                min={1}
+                max={4}
+                disabled={!editable}
+                onCommit={(value) => emit({ memberImageMaxPerTurn: value })}
+              />
+              <NumberField
+                id={`gcm-image-cooldown-${uid}`}
+                label="主动发图冷却轮数"
+                hint="默认 3，范围 0~20；两次主动发图之间至少间隔的群聊轮数。"
+                value={mediaSettings.memberImageCooldownTurns}
+                min={0}
+                max={20}
+                disabled={!editable}
+                onCommit={(value) => emit({ memberImageCooldownTurns: value })}
+              />
+            </div>
+
+            <div className="gcm-switch-list">
+              <label className={`gcm-switch${mediaSettings.privateChatEnabled ? ' is-on' : ''}`}>
+                <input
+                  type="checkbox"
+                  checked={mediaSettings.privateChatEnabled}
+                  disabled={!editable}
+                  onChange={(event) => emit({ privateChatEnabled: event.target.checked })}
+                />
+                <span className="gcm-switch-copy">
+                  <span className="gcm-switch-title">
+                    成员私聊（小手机）
+                    <em className="gcm-badge" aria-hidden="true">{mediaSettings.privateChatEnabled ? '已开启' : '已关闭'}</em>
+                  </span>
+                  <span className="gcm-hint">开启后可在成员小手机里和 TA 单独聊天；仅你与 TA 可见，不会进入群聊上下文。</span>
+                </span>
+              </label>
+              <label className={`gcm-switch${mediaSettings.whisperEnabled ? ' is-on' : ''}`}>
+                <input
+                  type="checkbox"
+                  checked={mediaSettings.whisperEnabled}
+                  disabled={!editable}
+                  onChange={(event) => emit({ whisperEnabled: event.target.checked })}
+                />
+                <span className="gcm-switch-copy">
+                  <span className="gcm-switch-title">
+                    AI 成员悄悄话（密语）
+                    <em className="gcm-badge" aria-hidden="true">{mediaSettings.whisperEnabled ? '已开启' : '已关闭'}</em>
+                  </span>
+                  <span className="gcm-hint">允许 AI 成员之间说悄悄话；群主可在成员小手机的密语页查看，并决定是否公开到群里。</span>
+                </span>
+              </label>
+              <label className={`gcm-switch${mediaSettings.momentsEnabled ? ' is-on' : ''}`}>
+                <input
+                  type="checkbox"
+                  checked={mediaSettings.momentsEnabled}
+                  disabled={!editable}
+                  onChange={(event) => emit({ momentsEnabled: event.target.checked })}
+                />
+                <span className="gcm-switch-copy">
+                  <span className="gcm-switch-title">
+                    成员动态 / 朋友圈
+                    <em className="gcm-badge" aria-hidden="true">{mediaSettings.momentsEnabled ? '已开启' : '已关闭'}</em>
+                  </span>
+                  <span className="gcm-hint">把成员在群里发过的图文整理成动态时间线，显示在小手机「动态」页。</span>
+                </span>
+              </label>
+              <label className={`gcm-switch${mediaSettings.memberAvatarAuto ? ' is-on' : ''}`}>
+                <input
+                  type="checkbox"
+                  checked={mediaSettings.memberAvatarAuto}
+                  disabled={!editable}
+                  onChange={(event) => emit({ memberAvatarAuto: event.target.checked })}
+                />
+                <span className="gcm-switch-copy">
+                  <span className="gcm-switch-title">
+                    新成员自动生成头像
+                    <em className="gcm-badge" aria-hidden="true">{mediaSettings.memberAvatarAuto ? '已开启' : '已关闭'}</em>
+                  </span>
+                  <span className="gcm-hint">仅记录偏好：开启后新成员加入时可自动生成头像，仍需要可用的生图接口。</span>
+                </span>
+              </label>
+            </div>
+
+            {group ? (
+              <div className="gcm-batch">
+                <button
+                  type="button"
+                  className="gcm-batch-btn"
+                  disabled={avatarBatchDisabled}
+                  title={typeof onGenerateAvatars !== 'function' ? '当前未接入头像生成' : '为缺少头像的已启用成员批量生成头像'}
+                  onClick={handleBatchAvatars}
+                >
+                  {avatarBatchBusy || anyAvatarGenerating
+                    ? <span className="gcm-spinner" aria-hidden="true" />
+                    : <span className="gcm-batch-icon" aria-hidden="true">✦</span>}
+                  <span>{avatarBatchBusy || anyAvatarGenerating ? '正在生成头像…' : '批量生成头像'}</span>
+                </button>
+                <span className="gcm-batch-hint">
+                  {anyAvatarGenerating
+                    ? '有成员的头像正在生成中，请稍候…'
+                    : (!memberList.length
+                      ? '群里还没有成员。'
+                      : (missingAvatarIds.length
+                        ? `将为缺少头像的 ${missingAvatarIds.length} 位已启用成员生成头像。`
+                        : '所有已启用的成员都有头像了。'))}
+                </span>
+                {batchNote ? <span className="gcm-batch-note" role="status">{batchNote}</span> : null}
+              </div>
+            ) : null}
+          </fieldset>
+
           <footer className="gcm-footer">
             <button
               type="button"
@@ -278,4 +493,13 @@ function NumberField({ id, label, hint, value, min, max, disabled, onCommit }) {
       <span className="gcm-hint" id={hintId}>{hint}</span>
     </div>
   );
+}
+
+function clampSettingInt(value, fallback, min, max) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return fallback;
+  const rounded = Math.round(parsed);
+  if (rounded < min) return min;
+  if (rounded > max) return max;
+  return rounded;
 }

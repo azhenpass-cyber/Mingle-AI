@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useMemo, useState } from 'react';
-import { CircleAlert, Info, Trash2 } from 'lucide-react';
+import { CircleAlert, Info, MessageCircle, Trash2 } from 'lucide-react';
 import {
   USAGE_CHARS_PER_TOKEN,
   formatTokenCount,
@@ -65,6 +65,22 @@ export default function GroupCostPanel({
     () => summarizeUsage(group || {}, { usage, costSettings: normalizedCost, charsPerToken }),
     [group, usage, normalizedCost, charsPerToken],
   );
+  const privateUsage = useMemo(() => {
+    const rawSource = usage && typeof usage === 'object' ? usage : (group?.usage && typeof group.usage === 'object' ? group.usage : {});
+    const readInt = (key) => Math.max(0, Math.floor(Number(summary[key] ?? rawSource[key]) || 0));
+    const readCost = () => Math.max(0, Number(summary.privateEstimatedCost ?? rawSource.privateEstimatedCost ?? rawSource.privateCost) || 0);
+    const turns = readInt('privateTurns');
+    const promptTokens = readInt('privatePromptTokens');
+    const completionTokens = readInt('privateCompletionTokens');
+    const estimatedCost = readCost();
+    return {
+      turns,
+      promptTokens,
+      completionTokens,
+      estimatedCost,
+      hasData: turns > 0 || promptTokens > 0 || completionTokens > 0 || estimatedCost > 0,
+    };
+  }, [summary, usage, group?.usage]);
   const failureSource = failureStats !== undefined ? failureStats : group?.failureStats;
   const failureSummary = useMemo(
     () => summarizeFailureStats(failureSource || {}, { members: group?.members || [] }),
@@ -284,6 +300,18 @@ export default function GroupCostPanel({
           <span>备用接口 {formatTokenCount(failureSummary.fallbacks)} 次</span>
           <span>失败 {formatTokenCount(failureSummary.errors)} 次</span>
           <span>重试 {formatTokenCount(failureSummary.retries)} 次</span>
+        </div>
+      ) : null}
+
+      {privateUsage.hasData ? (
+        <div className="gcp-private" role="group" aria-label="私聊用量">
+          <span className="gcp-private-title">
+            <MessageCircle size={12} aria-hidden="true" />
+            私聊用量
+          </span>
+          <span>轮次 {formatTokenCount(privateUsage.turns)}</span>
+          <span>输入 {formatTokenCount(privateUsage.promptTokens)} / 输出 {formatTokenCount(privateUsage.completionTokens)} token</span>
+          <span>预计成本 <b>{formatUsageCost(privateUsage.estimatedCost)}</b></span>
         </div>
       ) : null}
 

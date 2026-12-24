@@ -75,6 +75,10 @@ const MEMBER_ROW_DEFAULT = Object.freeze({
   cost: 0,
   estimatedPromptChars: 0,
   estimatedCompletionChars: 0,
+  privateTurns: 0,
+  privatePromptTokens: 0,
+  privateCompletionTokens: 0,
+  privateCost: 0,
 });
 const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -275,6 +279,11 @@ export function createEmptyUsage() {
     estimatedCost: 0,
     estimatedPromptChars: 0,
     estimatedCompletionChars: 0,
+    // 私聊/密语用量单列（同时已计入上面的合计，便于成本面板单独展示）。
+    privateTurns: 0,
+    privatePromptTokens: 0,
+    privateCompletionTokens: 0,
+    privateEstimatedCost: 0,
     byMember: {},
   };
 }
@@ -288,6 +297,10 @@ function normalizeMemberUsageRow(raw) {
     cost: nonNegNumber(readNumber(src, ['cost', 'estimatedCost', 'totalCost', 'total_cost'])),
     estimatedPromptChars: nonNegNumber(readNumber(src, ['estimatedPromptChars', 'promptChars', 'inputChars'])),
     estimatedCompletionChars: nonNegNumber(readNumber(src, ['estimatedCompletionChars', 'completionChars', 'outputChars'])),
+    privateTurns: nonNegInt(readNumber(src, ['privateTurns', 'private_turns'])),
+    privatePromptTokens: nonNegInt(readNumber(src, ['privatePromptTokens', 'private_prompt_tokens'])),
+    privateCompletionTokens: nonNegInt(readNumber(src, ['privateCompletionTokens', 'private_completion_tokens'])),
+    privateCost: nonNegNumber(readNumber(src, ['privateCost', 'privateEstimatedCost', 'private_cost'])),
   };
 }
 
@@ -298,6 +311,10 @@ function addMemberUsageRow(target, row) {
   target.cost = roundCost(target.cost + row.cost);
   target.estimatedPromptChars += row.estimatedPromptChars;
   target.estimatedCompletionChars += row.estimatedCompletionChars;
+  target.privateTurns += row.privateTurns;
+  target.privatePromptTokens += row.privatePromptTokens;
+  target.privateCompletionTokens += row.privateCompletionTokens;
+  target.privateCost = roundCost(target.privateCost + row.privateCost);
 }
 
 /**
@@ -315,6 +332,10 @@ export function normalizeUsage(raw) {
     estimatedCost: nonNegNumber(readNumber(src, ['estimatedCost', 'totalCost', 'total_cost', 'cost'])),
     estimatedPromptChars: nonNegNumber(readNumber(src, ['estimatedPromptChars', 'promptChars', 'inputChars'])),
     estimatedCompletionChars: nonNegNumber(readNumber(src, ['estimatedCompletionChars', 'completionChars', 'outputChars'])),
+    privateTurns: nonNegInt(readNumber(src, ['privateTurns', 'private_turns'])),
+    privatePromptTokens: nonNegInt(readNumber(src, ['privatePromptTokens', 'private_prompt_tokens'])),
+    privateCompletionTokens: nonNegInt(readNumber(src, ['privateCompletionTokens', 'private_completion_tokens'])),
+    privateEstimatedCost: nonNegNumber(readNumber(src, ['privateEstimatedCost', 'privateCost', 'private_cost'])),
     byMember: {},
   };
   if (isObject(src.byMember)) {
@@ -342,6 +363,10 @@ function mergeUsageInto(out, usage) {
   out.estimatedCost = roundCost(out.estimatedCost + usage.estimatedCost);
   out.estimatedPromptChars += usage.estimatedPromptChars;
   out.estimatedCompletionChars += usage.estimatedCompletionChars;
+  out.privateTurns += usage.privateTurns;
+  out.privatePromptTokens += usage.privatePromptTokens;
+  out.privateCompletionTokens += usage.privateCompletionTokens;
+  out.privateEstimatedCost = roundCost(out.privateEstimatedCost + usage.privateEstimatedCost);
   for (const [memberId, row] of Object.entries(usage.byMember)) {
     const target = out.byMember[memberId];
     if (target) addMemberUsageRow(target, row);
@@ -401,6 +426,51 @@ export function recordMemberUsage(usage, memberId, delta = {}) {
       cost: change.estimatedCost,
       estimatedPromptChars: change.estimatedPromptChars,
       estimatedCompletionChars: change.estimatedCompletionChars,
+    };
+  }
+  return mergeUsage(current, addition);
+}
+
+/**
+ * 记录一次私聊/密语用量：同时累加 private* 单列字段与总计（群成本/用量包含私聊消耗）。
+ * - turns 缺省 1；
+ * - 顶层：privateTurns/privatePromptTokens/privateCompletionTokens/privateEstimatedCost
+ *   与 turns/promptTokens/completionTokens/estimatedCost 同步累加；
+ * - byMember[id]：privateTurns/privatePromptTokens/privateCompletionTokens/privateCost
+ *   与 turns/promptTokens/completionTokens/cost 同步累加；
+ * - memberId 非法时只累加顶层合计；不修改入参。
+ */
+export function recordPrivateUsage(usage, memberId, delta = {}) {
+  const current = normalizeUsage(usage);
+  const id = cleanMemberId(memberId);
+  const src = isObject(delta) ? delta : {};
+  const turnsRaw = src.turns;
+  const turns = turnsRaw === undefined || turnsRaw === null || turnsRaw === '' ? 1 : nonNegInt(turnsRaw);
+  const promptTokens = nonNegInt(firstDefined(src.promptTokens, src.prompt_tokens, src.inputTokens, src.input_tokens));
+  const completionTokens = nonNegInt(firstDefined(src.completionTokens, src.completion_tokens, src.outputTokens, src.output_tokens));
+  const cost = roundCost(firstDefined(src.cost, src.estimatedCost, src.totalCost, src.total_cost));
+  const addition = normalizeUsage({
+    turns,
+    promptTokens,
+    completionTokens,
+    estimatedCost: cost,
+    privateTurns: turns,
+    privatePromptTokens: promptTokens,
+    privateCompletionTokens: completionTokens,
+    privateEstimatedCost: cost,
+  });
+  if (id) {
+    addition.byMember[id] = {
+      turns,
+      promptTokens,
+      completionTokens,
+      cost,
+      estimatedPromptChars: 0,
+      estimatedCompletionChars: 0,
+      privateTurns: turns,
+      privatePromptTokens: promptTokens,
+      privateCompletionTokens: completionTokens,
+      privateCost: cost,
     };
   }
   return mergeUsage(current, addition);
@@ -693,6 +763,10 @@ function emptySummaryRow(memberId, member) {
     priceBasedCost: 0,
     cost: 0,
     costSource: 'none',
+    privateTurns: 0,
+    privatePromptTokens: 0,
+    privateCompletionTokens: 0,
+    privateCost: 0,
     hasUsage: false,
   };
 }
@@ -716,6 +790,10 @@ function buildSummaryRow(memberId, member, usageRow, costRow) {
     priceBasedCost: nonNegNumber(cost.priceBasedCost),
     cost: nonNegNumber(cost.cost !== undefined ? cost.cost : cost.estimatedCost),
     costSource: typeof cost.costSource === 'string' ? cost.costSource : 'none',
+    privateTurns: usageRow ? nonNegInt(usageRow.privateTurns) : 0,
+    privatePromptTokens: usageRow ? nonNegInt(usageRow.privatePromptTokens) : 0,
+    privateCompletionTokens: usageRow ? nonNegInt(usageRow.privateCompletionTokens) : 0,
+    privateCost: usageRow ? nonNegNumber(usageRow.privateCost) : 0,
   };
   row.hasUsage = row.turns > 0 || row.totalTokens > 0 || row.recordedCost > 0;
   return row;
@@ -777,6 +855,10 @@ export function summarizeUsage(input, options = {}) {
     costSource: cost.costSource,
     estimatedPromptChars: usage.estimatedPromptChars,
     estimatedCompletionChars: usage.estimatedCompletionChars,
+    privateTurns: usage.privateTurns,
+    privatePromptTokens: usage.privatePromptTokens,
+    privateCompletionTokens: usage.privateCompletionTokens,
+    privateEstimatedCost: usage.privateEstimatedCost,
   };
   const hasUsage = totals.turns > 0
     || totals.totalTokens > 0

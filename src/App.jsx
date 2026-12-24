@@ -85,7 +85,13 @@ import { CharacterStartScreen } from './CharacterStartScreen.jsx';
 import { CharacterPickerDialog, ExportDialog, FeedbackDialog, GreetingDialog, RewriteDialog, SelectionToolbar } from './AppDialogs.jsx';
 import GroupChat, { GroupSidebarSection, loadGroupReadMap, saveGroupReadMap } from './GroupChat.jsx';
 import { normalizeGroupChats } from './groupChatCore.js';
-import { runGroupBurst, cancelGroupBurst } from './groupRunner.js';
+import { runGroupBurst, cancelGroupBurst, runPrivateMessage } from './groupRunner.js';
+import {
+  normalizePrivateThreads, ensureDirectThread, ensureWhisperThread, appendPrivateMessage, updatePrivateMessage,
+  deletePrivateMessage, clearPrivateMessages, markThreadRead, findDirectThread, findWhisperThread, publishPrivateToGroup,
+} from './groupPrivate.js';
+import { buildAvatarPromptMessages, normalizeAvatarPromptResult, fallbackAvatarPrompt } from './groupMedia.js';
+import { recordPrivateUsage } from './groupUsage.js';
 import {
   DEFAULT_QUICK_PROMPTS, SESSION_DRAFTS_KEY, buildSession, chatErrorText, chatImagePolicyOption, defaults,
   id, loadStoredDrafts, memoryMessagesOf, memoryStatsOf, normalizeAppearanceArchives, normalizeImageRuleSource, resolveChatProvider, resolveImageProvider,
@@ -108,9 +114,39 @@ function measureImageDataUrl(dataUrl) {
   });
 }
 
+/** 从聊天/私聊返回的 usage 对象提取 token 数（兼容 OpenAI/Anthropic/Gemini 常见字段）。 */
+function chatTokensFromUsage(usage) {
+  if (!usage || typeof usage !== 'object') return null;
+  const pick = (...keys) => {
+    for (const key of keys) {
+      const value = Number(usage[key]);
+      if (Number.isFinite(value) && value > 0) return value;
+    }
+    return null;
+  };
+  const prompt = pick('promptTokens', 'prompt_tokens', 'inputTokens', 'input_tokens');
+  const completion = pick('completionTokens', 'completion_tokens', 'outputTokens', 'output_tokens');
+  if (prompt !== null || completion !== null) return { promptTokens: prompt || 0, completionTokens: completion || 0 };
+  const total = pick('totalTokens', 'total_tokens');
+  if (total !== null) return { promptTokens: 0, completionTokens: total };
+  return null;
+}
+
 export default function App() {
   const [state, setState] = useState(defaults);
   const [ready, setReady] = useState(false);
+  // 设置页未保存修改守卫：顶部全局标签栏切走前先调用 SettingsPage 注册的确认函数。
+  const settingsLeaveGuardRef = useRef(null);
+  // 左侧栏宽度：可拖动分隔条调整并持久化（默认 200px，范围 196–420px）。
+  const [sidebarWidth, setSidebarWidth] = useState(() => {
+    try {
+      const saved = Number(localStorage.getItem('mingle:sidebar-width'));
+      return Number.isFinite(saved) && saved >= 196 && saved <= 420 ? Math.round(saved) : 200;
+    } catch { return 200; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem('mingle:sidebar-width', String(sidebarWidth)); } catch { /* ignore */ }
+  }, [sidebarWidth]);
   // G05：群聊视图、当前群、新建群请求与本地未读游标（未读游标只存 localStorage，不写入 state.groupChats）
   const [groupView, setGroupView] = useState(false);
   const [activeGroupId, setActiveGroupId] = useState('');
@@ -185,6 +221,9 @@ export default function App() {
   const [imageFillBusyId, setImageFillBusyId] = useState('');
   // T34：聊天底部“角色外观”小条，默认折叠；每轮 AI 回复完成 / 切换角色或会话时自动折叠。
   const [appearanceBarOpen, setAppearanceBarOpen] = useState(false);
+  // 输入区辅助面板：'' | 'appearance' | 'quick'（默认收起，从输入框底栏图标点开，给聊天区腾出高度）。
+  const [composerPanel, setComposerPanel] = useState('');
+  const composerTextareaRef = useRef(null);
   const autoImageFillRef = useRef(new Set());
   const [requestPreview, setRequestPreview] = useState(null);
   const [selectionTool, setSelectionTool] = useState(null);
@@ -263,8 +302,18 @@ export default function App() {
 
   const groupReadMapRef = useRef(groupReadMap);
   groupReadMapRef.current = groupReadMap;
+  // 群聊小手机：当前正在私聊/密语生成中的线程 id 与中止控制器；群图片/头像任务去重与等待。
+  const [groupPrivateBusyThreadId, setGroupPrivateBusyThreadId] = useState('');
+  const groupPrivateBusyRef = useRef('');
+  groupPrivateBusyRef.current = groupPrivateBusyThreadId;
+  const privateAbortRef = useRef(new Map());
+  const groupImageEnqueuedRef = useRef(new Set());
+  const groupMessageImagesRef = useRef(new Map());
+  const groupAvatarWaitersRef = useRef(new Map());
+  const groupAvatarGeneratingRef = useRef(new Set());
   const groupChats = Array.isArray(state.groupChats) ? state.groupChats : [];
   const hasStreamingGroupChat = groupChats.some((group) => (group.messages || []).some((message) => message?.status === 'streaming'));
+  const hasStreamingPrivateChat = (Array.isArray(state.groupPrivateChats) ? state.groupPrivateChats : []).some((thread) => (thread.messages || []).some((message) => message?.status === 'streaming'));
   const current = state.sessions.find((item) => item.id === sessionId) || null;
   currentRef.current = current;
   const persona = state.personas.find((item) => item.id === (current?.personaId || personaId)) || state.personas[0] || null;
@@ -413,6 +462,39 @@ export default function App() {
     if (next === 'library') { setLibraryTab('presets'); openSettings('presets'); return; }
     openSettings('models');
   }
+  /** 拖动左侧栏右侧分隔条调整宽度；双击分隔条恢复默认 200px。 */
+  function startSidebarResize(event) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const startX = event.clientX;
+    const startWidth = sidebarWidth;
+    const maxWidth = Math.max(196, Math.min(420, window.innerWidth - 560));
+    const onMove = (moveEvent) => {
+      const next = Math.min(maxWidth, Math.max(196, Math.round(startWidth + (moveEvent.clientX - startX))));
+      setSidebarWidth(next);
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      document.body.classList.remove('sidebar-resizing');
+    };
+    document.body.classList.add('sidebar-resizing');
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  }
+  /** 顶部横向标签页：单聊 / 群聊 / 图片创作 / 角色中心 / 设置；离开设置页前先走未保存确认。 */
+  async function switchAppTab(tab) {
+    if (settingsTarget.open && settingsLeaveGuardRef.current) {
+      const allowed = await settingsLeaveGuardRef.current();
+      if (!allowed) return;
+      settingsLeaveGuardRef.current = null;
+    }
+    if (tab === 'chat') { closeSettings(); setGroupView(false); return; }
+    if (tab === 'group') { closeSettings(); openGroupView(activeGroupId); return; }
+    if (tab === 'images') { goView('images'); return; }
+    if (tab === 'characters') { goView('characters'); return; }
+    openSettings('general');
+  }
   /* ---------- G05 群聊入口与未读游标（不改单聊 sessions） ---------- */
   function markGroupRead(groupId) {
     if (!groupId) return;
@@ -452,10 +534,820 @@ export default function App() {
     });
   }
 
+  /* ---------- 群聊小手机：私聊/密语线程（App 接线） ---------- */
+  function upsertPrivateThread(threads, thread) {
+    const list = Array.isArray(threads) ? threads : [];
+    if (!thread?.id) return list;
+    const index = list.findIndex((item) => item?.id === thread.id);
+    if (index < 0) return [...list, thread];
+    if (list[index] === thread) return list;
+    const next = list.slice();
+    next[index] = thread;
+    return next;
+  }
+
+  function changeGroupPrivateThreads(next) {
+    setState((old) => {
+      const currentThreads = Array.isArray(old.groupPrivateChats) ? old.groupPrivateChats : [];
+      const resolved = typeof next === 'function' ? next(currentThreads) : next;
+      if (!Array.isArray(resolved) || resolved === currentThreads) return old;
+      return { ...old, groupPrivateChats: resolved };
+    });
+  }
+
+  function replaceGroupPrivateThread(thread) {
+    if (!thread?.id) return;
+    changeGroupPrivateThreads((threads) => upsertPrivateThread(threads, thread));
+  }
+
+  function markGroupPrivateRead(threadId) {
+    if (!threadId) return;
+    setState((old) => {
+      const threads = Array.isArray(old.groupPrivateChats) ? old.groupPrivateChats : [];
+      const index = threads.findIndex((item) => item?.id === threadId);
+      if (index < 0) return old;
+      const currentThread = threads[index];
+      const nextThread = markThreadRead(currentThread);
+      if (!nextThread || nextThread === currentThread) return old;
+      const next = threads.slice();
+      next[index] = nextThread;
+      return { ...old, groupPrivateChats: next };
+    });
+  }
+
+  /** 清空线程消息，或只删除指定私聊消息（GroupChat 传入 messageId 时按单条删除）。 */
+  function clearGroupPrivateMessages(threadId, messageId = '') {
+    if (!threadId) return;
+    setState((old) => {
+      const threads = Array.isArray(old.groupPrivateChats) ? old.groupPrivateChats : [];
+      const index = threads.findIndex((item) => item?.id === threadId);
+      if (index < 0) return old;
+      const currentThread = threads[index];
+      const nextThread = messageId ? deletePrivateMessage(currentThread, messageId) : clearPrivateMessages(currentThread);
+      if (!nextThread || nextThread === currentThread) return old;
+      const next = threads.slice();
+      next[index] = nextThread;
+      return { ...old, groupPrivateChats: next };
+    });
+  }
+
+  /** 把一条私聊/密语发布到群聊公开消息：更新 groups，并在私聊消息上标记已发布用于去重。 */
+  function publishGroupPrivateMessage(payloadOrGroup, maybeThread, maybeMessage) {
+    const payload = payloadOrGroup && typeof payloadOrGroup === 'object'
+      && (Object.prototype.hasOwnProperty.call(payloadOrGroup, 'thread') || Object.prototype.hasOwnProperty.call(payloadOrGroup, 'message') || Object.prototype.hasOwnProperty.call(payloadOrGroup, 'group'))
+      ? payloadOrGroup
+      : { group: payloadOrGroup, thread: maybeThread, message: maybeMessage };
+    const { group, thread, message, options } = payload || {};
+    const st = stateRef.current;
+    const groupId = String(group?.id || thread?.groupId || '').trim();
+    if (!groupId) return;
+    const sourceThread = (st.groupPrivateChats || []).find((item) => item?.id === thread?.id) || thread;
+    const messageId = String(message?.id || '').trim();
+    if (!sourceThread || !messageId) return;
+    const targetMessage = (sourceThread.messages || []).find((item) => item?.id === messageId) || message;
+    if (!targetMessage) return;
+    if (targetMessage.publishedToGroup || targetMessage.published || targetMessage.meta?.publishedToGroup || targetMessage.meta?.privatePublished || targetMessage.meta?.publishedMessageId) {
+      setToast('这条私聊消息已经发到群里了。', 'info');
+      return;
+    }
+    const latestGroup = (st.groupChats || []).find((item) => item?.id === groupId) || group;
+    if (!latestGroup) { setToast('群聊不存在，无法发布。', 'warning'); return; }
+    let nextGroup = null;
+    try {
+      const published = publishPrivateToGroup(latestGroup, sourceThread, targetMessage, options || {});
+      nextGroup = published?.group && published.group.id ? published.group : published;
+    } catch (error) {
+      setToast(`发到群里失败：${error?.message || error}`, 'error');
+      return;
+    }
+    const publishedMessageId = String(
+      ((nextGroup?.messages || []).filter((entry) => (
+        entry?.meta?.privatePublished === true
+        && entry?.meta?.fromThreadId === sourceThread.id
+        && entry?.meta?.originalMessageId === messageId
+      )).slice(-1)[0]?.id) || '',
+    );
+    if (nextGroup && nextGroup.id) {
+      setState((old) => ({
+        ...old,
+        groupChats: (old.groupChats || []).map((item) => (item?.id === groupId ? nextGroup : item)),
+      }));
+    }
+    setState((old) => ({
+      ...old,
+      groupPrivateChats: (old.groupPrivateChats || []).map((item) => {
+        if (item?.id !== sourceThread.id) return item;
+        return {
+          ...item,
+          updatedAt: item.updatedAt || stamp(),
+          messages: (item.messages || []).map((entry) => (
+            entry?.id !== messageId ? entry : {
+              ...entry,
+              published: true,
+              publishedToGroup: true,
+              publishedMessageId,
+              meta: {
+                ...(entry.meta || {}),
+                publishedToGroup: true,
+                privatePublished: true,
+                publishedMessageId,
+              },
+            }
+          )),
+        };
+      }),
+    }));
+    setToast('已把这条私聊发到群里。', 'success');
+  }
+
+  function stopGroupPrivateMessage(threadId) {
+    const key = String(threadId || groupPrivateBusyRef.current || '');
+    if (!key) return;
+    const controller = privateAbortRef.current.get(key);
+    if (controller) { try { controller.abort(); } catch { /* ignore */ } }
+  }
+
+  /** 发送群聊私聊消息：追加用户消息与 streaming 占位，调用 runPrivateMessage 并把线程更新写回 state。 */
+  async function sendGroupPrivateMessage({ group, member, threadId, text } = {}) {
+    const st = stateRef.current;
+    const groupId = String(group?.id || '').trim();
+    const memberId = String(member?.id || '').trim();
+    const content = String(text || '').trim();
+    if (!groupId || !memberId || !content) return;
+    if (groupPrivateBusyRef.current) {
+      setToast('当前有私聊消息正在生成，请稍候或先停止。', 'info');
+      return;
+    }
+    const latestGroup = (st.groupChats || []).find((item) => item?.id === groupId) || group;
+    const latestMember = (latestGroup?.members || []).find((item) => item?.id === memberId) || member;
+    if (!latestGroup || !latestMember) { setToast('群成员不存在。', 'warning'); return; }
+    const currentThreads = Array.isArray(st.groupPrivateChats) ? st.groupPrivateChats : [];
+    let workingThreads = currentThreads;
+    let thread = threadId ? currentThreads.find((item) => item?.id === threadId) : null;
+    if (!thread) {
+      const ensured = ensureDirectThread(workingThreads, latestGroup, latestMember);
+      workingThreads = Array.isArray(ensured?.threads) ? ensured.threads : workingThreads;
+      thread = ensured?.thread || null;
+    }
+    if (!thread?.id) { setToast('无法创建私聊线程。', 'error'); return; }
+    const userMessageId = id();
+    const assistantMessageId = id();
+    let nextThread = appendPrivateMessage(thread, {
+      id: userMessageId, messageId: userMessageId, senderType: 'user', senderId: 'user',
+      senderName: st.settings.userName || '用户', content, status: 'done', error: '', meta: {}, createdAt: stamp(),
+    });
+    nextThread = appendPrivateMessage(nextThread, {
+      id: assistantMessageId, messageId: assistantMessageId, senderType: 'bot', senderId: memberId,
+      senderName: latestMember.name || member?.name || '成员', content: '', status: 'streaming', error: '',
+      requestId: '', meta: {}, createdAt: stamp(),
+    });
+    workingThreads = upsertPrivateThread(workingThreads, nextThread);
+    setState((old) => ({
+      ...old,
+      groupPrivateChats: upsertPrivateThread(Array.isArray(old.groupPrivateChats) ? old.groupPrivateChats : [], nextThread),
+    }));
+    const controller = new AbortController();
+    privateAbortRef.current.set(thread.id, controller);
+    groupPrivateBusyRef.current = thread.id;
+    setGroupPrivateBusyThreadId(thread.id);
+    let doneUsage = null;
+    let doneContent = '';
+    const applyUpdatedThread = (updatedThread) => {
+      if (!updatedThread?.id) return;
+      setState((old) => ({
+        ...old,
+        groupPrivateChats: upsertPrivateThread(Array.isArray(old.groupPrivateChats) ? old.groupPrivateChats : [], updatedThread),
+      }));
+    };
+    let result = null;
+    let requestFailed = false;
+    try {
+      result = await runPrivateMessage({
+        group: latestGroup,
+        member: latestMember,
+        state: stateRef.current,
+        thread: nextThread,
+        assistantMessageId,
+        chatClient: window.mingle,
+        signal: controller.signal,
+        onUpdate: (updatedThread, event) => {
+          if (updatedThread?.id) applyUpdatedThread(updatedThread);
+          if (event?.type === 'private-done') {
+            if (event.usage) doneUsage = event.usage;
+            if (typeof event.content === 'string') doneContent = event.content;
+          }
+        },
+      });
+    } catch (error) {
+      requestFailed = true;
+      const message = String(error?.message || error || '私聊请求失败');
+      setState((old) => ({
+        ...old,
+        groupPrivateChats: (old.groupPrivateChats || []).map((item) => {
+          if (item?.id !== thread.id) return item;
+          const next = updatePrivateMessage(item, assistantMessageId, { status: 'error', error: message, requestId: '' });
+          return next || item;
+        }),
+      }));
+      setToast(`私聊请求失败：${message}`, 'error');
+    } finally {
+      privateAbortRef.current.delete(thread.id);
+      if (groupPrivateBusyRef.current === thread.id) {
+        groupPrivateBusyRef.current = '';
+        setGroupPrivateBusyThreadId('');
+      }
+    }
+    if (result?.thread?.id) applyUpdatedThread(result.thread);
+    const outcome = result?.outcome || (requestFailed || result?.error ? 'error' : 'done');
+    if (outcome === 'done') {
+      const replyContent = String(doneContent || result?.content || '');
+      const usageForRecord = doneUsage || result?.usage || null;
+      const tokens = chatTokensFromUsage(usageForRecord) || {
+        promptTokens: Math.ceil(content.length / 4),
+        completionTokens: Math.ceil(replyContent.length / 4),
+      };
+      const rawCost = usageForRecord && typeof usageForRecord === 'object'
+        ? Number(usageForRecord.cost ?? usageForRecord.estimatedCost ?? usageForRecord.total_cost)
+        : NaN;
+      const usagePatch = {
+        turns: 1,
+        promptTokens: tokens.promptTokens,
+        completionTokens: tokens.completionTokens,
+        ...(Number.isFinite(rawCost) && rawCost > 0 ? { cost: rawCost } : {}),
+      };
+      setState((old) => ({
+        ...old,
+        groupChats: (old.groupChats || []).map((item) => {
+          if (item?.id !== groupId) return item;
+          const nextUsage = recordPrivateUsage(item.usage, memberId, usagePatch);
+          return nextUsage ? { ...item, usage: nextUsage } : item;
+        }),
+      }));
+    }
+  }
+
   function navigateFromSettings(target, tab = '') {
     if (target === 'library') { const nextTab = tab === 'worldbooks' ? 'worldbooks' : 'presets'; setLibraryTab(nextTab); openSettings(nextTab); return; }
     if (target === 'settings') { openSettings('general'); return; }
     openSettings(target);
+  }
+
+  /* ---------- 群聊小手机：成员发图 / 密语 / 头像（App 接线） ---------- */
+  function groupImageEntryChanged(prev, next) {
+    if (!prev || !next) return true;
+    return ['id', 'taskId', 'imageId', 'file', 'status', 'error', 'width', 'height', 'prompt', 'title'].some((key) => prev[key] !== next[key]);
+  }
+
+  function mergeGroupMessageImageEntries(message, entries) {
+    const existing = Array.isArray(message.images) ? message.images : [];
+    const byId = new Map();
+    for (const item of existing) { if (item && item.id) byId.set(item.id, item); }
+    let changed = false;
+    for (const entry of entries) {
+      if (!entry?.id) continue;
+      const previous = byId.get(entry.id);
+      if (!previous) { byId.set(entry.id, entry); changed = true; continue; }
+      if (groupImageEntryChanged(previous, entry)) {
+        byId.set(entry.id, { ...previous, ...entry });
+        changed = true;
+      }
+    }
+    return changed ? { ...message, images: [...byId.values()] } : message;
+  }
+
+  function rememberGroupMessageImage(groupId, messageId, entry) {
+    if (!groupId || !messageId || !entry?.id) return;
+    const key = `${groupId}:${messageId}`;
+    const map = groupMessageImagesRef.current;
+    const list = Array.isArray(map.get(key)) ? map.get(key).slice() : [];
+    const index = list.findIndex((item) => item?.id === entry.id);
+    if (index >= 0) list[index] = { ...list[index], ...entry };
+    else list.push(entry);
+    map.set(key, list);
+  }
+
+  /** 把已记录的群消息图片（占位/完成/失败）合并回 state.groupChats 的对应 message.images。 */
+  function applyRememberedGroupImages(old, groupId) {
+    const map = groupMessageImagesRef.current;
+    if (!groupId) return old;
+    const prefix = `${groupId}:`;
+    let hasAny = false;
+    for (const key of map.keys()) { if (key.startsWith(prefix)) { hasAny = true; break; } }
+    if (!hasAny) return old;
+    let groupsChanged = false;
+    const nextGroups = (old.groupChats || []).map((group) => {
+      if (group?.id !== groupId) return group;
+      let messagesChanged = false;
+      const messages = (group.messages || []).map((message) => {
+        const entries = map.get(`${groupId}:${message?.id}`);
+        if (!entries?.length) return message;
+        const nextMessage = mergeGroupMessageImageEntries(message, entries);
+        if (nextMessage !== message) messagesChanged = true;
+        return nextMessage;
+      });
+      if (!messagesChanged) return group;
+      groupsChanged = true;
+      return { ...group, messages };
+    });
+    return groupsChanged ? { ...old, groupChats: nextGroups } : old;
+  }
+
+  function reapplyGroupMessageImages(groupId) {
+    if (!groupId) return;
+    setState((old) => applyRememberedGroupImages(old, groupId));
+  }
+
+  function patchGroupMessageEntry(task, patch) {
+    const groupImage = task?.groupImage;
+    if (!groupImage?.groupId || !groupImage?.messageId || !groupImage?.placeholderId) return;
+    const request = groupImage.request && typeof groupImage.request === 'object' ? groupImage.request : {};
+    rememberGroupMessageImage(groupImage.groupId, groupImage.messageId, {
+      id: groupImage.placeholderId,
+      taskId: task.id,
+      title: task.title || request.title || '',
+      prompt: task.prompt || request.prompt || '',
+      characters: Array.isArray(task.characters) && task.characters.length
+        ? task.characters
+        : (Array.isArray(request.characters) ? request.characters : []),
+      width: Number(task.width) || 0,
+      height: Number(task.height) || 0,
+      ...patch,
+    });
+    reapplyGroupMessageImages(groupImage.groupId);
+  }
+
+  function applyGroupImageTaskDone(task, image) {
+    if (!task?.groupImage) return;
+    const patch = {
+      imageId: image?.id || '',
+      file: image?.file || '',
+      status: 'done',
+      error: '',
+    };
+    if (image?.width) patch.width = Number(image.width);
+    if (image?.height) patch.height = Number(image.height);
+    if (image?.prompt) patch.prompt = image.prompt;
+    if (image?.title) patch.title = image.title;
+    patchGroupMessageEntry(task, patch);
+  }
+
+  function applyGroupImageTaskFailure(task, error) {
+    if (!task?.groupImage) return;
+    patchGroupMessageEntry(task, { status: 'error', error: String(error || '生成失败。') });
+  }
+
+  function createGroupImageTaskForRequest({ groupId, messageId, index = 0, memberId = '', memberName = '', request, entryId = '' }) {
+    if (!groupId || !messageId || !request || !String(request.prompt || '').trim()) return null;
+    const st = stateRef.current;
+    const provider = resolveImageProvider(st);
+    if (!provider) { setToast('还没有可用的生图接口，无法生成群成员图片。', 'warning'); return null; }
+    const workflow = provider.kind === 'comfyui'
+      ? (st.workflows.find((item) => item.id === st.settings.activeWorkflowId) || null)
+      : null;
+    if (provider.kind === 'comfyui' && !workflow && !provider.workflow) {
+      setToast('先在工作流中心选择 ComfyUI 工作流，再生成群成员图片。', 'warning');
+      return null;
+    }
+    const promptProblem = workflowPromptProblem(workflow);
+    if (promptProblem) { setToast(promptProblem, 'warning'); return null; }
+    const sizeText = request.width && request.height
+      ? `${request.width}x${request.height}`
+      : (st.settings.defaultImageSize || '1024x1024');
+    const [width, height] = normalizeImageSizeForProvider(provider, sizeText).split('x').map(Number);
+    const workflowNeg = String(workflow?.defaults?.negativePrompt || '').trim();
+    const negativePrompt = request.negativePrompt !== undefined
+      ? request.negativePrompt
+      : (workflowNeg ? '' : null);
+    const task = buildImageTaskRecord({
+      title: request.title || `${memberName || '成员'} 的图片`,
+      prompt: String(request.prompt || '').trim(),
+      negativePrompt,
+      width, height,
+      upscaleEnabled: st.settings.imageUpscaleEnabled !== false,
+      characters: Array.isArray(request.characters) ? request.characters : [],
+      promptMode: request.promptMode || 'tags',
+      provider, workflow, model: provider.model || '',
+      loras: request.loras !== undefined ? request.loras : (workflow ? defaultWorkflowLoras(workflow) : []),
+      steps: request.steps, cfg: request.cfg, sampler: request.sampler, scheduler: request.scheduler,
+      seed: request.seed, seedMode: request.seedMode || 'random', denoise: request.denoise,
+      force: Boolean(request.force),
+      progress: '排队中',
+    });
+    const placeholderId = entryId || request.id || `gimg-${task.id}`;
+    task.groupImage = {
+      groupId, messageId, requestIndex: index, memberId, memberName, placeholderId,
+      request: { ...request },
+    };
+    const entry = {
+      id: placeholderId, taskId: task.id, imageId: '', file: '',
+      title: task.title, prompt: task.prompt,
+      characters: Array.isArray(request.characters) ? request.characters : [],
+      width: task.width, height: task.height,
+      status: 'queued', error: '', createdAt: stamp(),
+    };
+    rememberGroupMessageImage(groupId, messageId, entry);
+    setState((old) => {
+      const freshTasks = old.imageTasks.some((item) => item?.id === task.id) ? [] : [task];
+      const base = freshTasks.length ? { ...old, imageTasks: trimImageTasks([...old.imageTasks, ...freshTasks]) } : old;
+      return applyRememberedGroupImages(base, groupId);
+    });
+    return task;
+  }
+
+  function applyGroupBurstWhispers(updatedGroup, event) {
+    const groupId = updatedGroup?.id || event?.groupId || '';
+    if (!groupId) return;
+    const sourceId = String(event.memberId || '');
+    const sourceName = String(event.memberName || '');
+    const publicMessageId = String(event.messageId || '');
+    setState((old) => {
+      const groupNow = (old.groupChats || []).find((item) => item?.id === groupId) || updatedGroup;
+      const members = Array.isArray(groupNow?.members)
+        ? groupNow.members
+        : (Array.isArray(updatedGroup?.members) ? updatedGroup.members : []);
+      const sourceMember = members.find((item) => item?.id === sourceId)
+        || (sourceId ? { id: sourceId, name: sourceName || sourceId } : null);
+      if (!sourceMember) return old;
+      let threads = Array.isArray(old.groupPrivateChats) ? old.groupPrivateChats : [];
+      let changed = false;
+      event.whispers.forEach((whisper, whisperIndex) => {
+        if (!whisper) return;
+        const content = String(whisper.content || '').trim();
+        if (!content) return;
+        const targetId = String(whisper.toMemberId || '');
+        const targetName = String(whisper.toName || '');
+        let targetMember = targetId ? members.find((item) => item?.id === targetId) : null;
+        if (!targetMember && targetName) targetMember = members.find((item) => item?.name === targetName) || null;
+        if (!targetMember && targetId) targetMember = { id: targetId, name: targetName || targetId };
+        if (!targetMember?.id) return;
+        const ensured = ensureWhisperThread(threads, groupNow, sourceMember, targetMember);
+        let thread = ensured?.thread || null;
+        if (!thread?.id) return;
+        const duplicate = (thread.messages || []).some((message) => (
+          message?.meta?.whisper === true
+          && message?.meta?.publicMessageId === publicMessageId
+          && message?.senderId === sourceMember.id
+          && message?.meta?.whisperIndex === whisperIndex
+        ));
+        if (duplicate) return;
+        const nextMessage = {
+          id: id(), senderType: 'bot', senderId: sourceMember.id, senderName: sourceMember.name || sourceName || '成员',
+          content, status: 'done', error: '', createdAt: stamp(),
+          meta: { whisper: true, publicMessageId, whisperIndex, toMemberId: targetMember.id, toName: targetMember.name || targetName },
+        };
+        thread = appendPrivateMessage(thread, nextMessage);
+        if (typeof thread.unread === 'number') thread = { ...thread, unread: thread.unread + 1 };
+        threads = upsertPrivateThread(Array.isArray(ensured?.threads) ? ensured.threads : threads, thread);
+        changed = true;
+      });
+      return changed ? { ...old, groupPrivateChats: threads } : old;
+    });
+  }
+
+  function handleGroupBurstMediaEvent(updatedGroup, event) {
+    const groupId = updatedGroup?.id || event?.groupId || '';
+    if (!groupId || !event) return;
+    if (event.type === 'member-done' && Array.isArray(event.imageRequests) && event.imageRequests.length) {
+      const messageId = String(event.messageId || '');
+      if (messageId) {
+        event.imageRequests.forEach((request, index) => {
+          if (!request || !String(request.prompt || '').trim()) return;
+          const key = `${groupId}:${messageId}:${index}`;
+          if (groupImageEnqueuedRef.current.has(key)) return;
+          groupImageEnqueuedRef.current.add(key);
+          const task = createGroupImageTaskForRequest({
+            groupId, messageId, index,
+            memberId: event.memberId || '', memberName: event.memberName || '', request,
+          });
+          if (!task) groupImageEnqueuedRef.current.delete(key);
+        });
+      }
+    }
+    if ((event.type === 'member-done' || event.type === 'member-whisper') && Array.isArray(event.whispers) && event.whispers.length) {
+      applyGroupBurstWhispers(updatedGroup, event);
+    }
+    // runner 后续 onUpdate 携带的 group.messages 可能不含 App 添加的图片占位，这里重新合并回来。
+    reapplyGroupMessageImages(groupId);
+  }
+
+  /** 包装 runGroupBurst：透传事件并处理成员发图请求、密语与占位图重放。 */
+  async function runGroupBurstWithMedia(options = {}) {
+    const originalOnUpdate = typeof options?.onUpdate === 'function' ? options.onUpdate : () => {};
+    const wrapped = {
+      ...options,
+      onUpdate: (updatedGroup, event) => {
+        try { originalOnUpdate(updatedGroup, event); } catch (error) { console.error('runBurst onUpdate 异常', error); }
+        try { handleGroupBurstMediaEvent(updatedGroup, event); } catch (error) { console.error('处理群聊媒体事件失败', error); }
+      },
+    };
+    const result = await runGroupBurst(wrapped);
+    const resultGroupId = result?.group?.id || options?.group?.id || '';
+    if (resultGroupId) {
+      // GroupChat 在 runBurst 返回后还会用 result.group 覆盖一次消息，延后一拍重放占位/完成图片。
+      setTimeout(() => { reapplyGroupMessageImages(resultGroupId); }, 0);
+    }
+    return result;
+  }
+
+  function retryGroupImage(groupId, messageId, imageId) {
+    if (!groupId || !messageId) return;
+    const st = stateRef.current;
+    const group = (st.groupChats || []).find((item) => item?.id === groupId);
+    const message = (group?.messages || []).find((item) => item?.id === messageId);
+    if (!group || !message) return;
+    const remembered = groupMessageImagesRef.current.get(`${groupId}:${messageId}`) || [];
+    const fromMessage = (Array.isArray(message.images) ? message.images : []).find((item) => item && (item.imageId === imageId || item.id === imageId || item.taskId === imageId));
+    const entry = fromMessage || remembered.find((item) => item && (item.imageId === imageId || item.id === imageId || item.taskId === imageId));
+    if (!entry) return;
+    const task = (st.imageTasks || []).find((item) => item?.id === entry.taskId)
+      || (st.imageTasks || []).find((item) => (
+        item?.groupImage?.groupId === groupId
+        && item?.groupImage?.messageId === messageId
+        && item?.groupImage?.placeholderId === entry.id
+      ));
+    if (task) {
+      if (task.status === 'queued' || task.status === 'running') return;
+      updateTask(task.id, {
+        status: 'queued', error: '', progress: '排队中（重试）', finishedAt: undefined,
+        startedAt: undefined, startedAtMs: undefined, durationMs: undefined, imageId: undefined,
+      });
+      rememberGroupMessageImage(groupId, messageId, { ...entry, taskId: task.id, status: 'queued', error: '', imageId: '', file: '' });
+      reapplyGroupMessageImages(groupId);
+      return;
+    }
+    if (!entry.prompt) return;
+    rememberGroupMessageImage(groupId, messageId, { ...entry, status: 'queued', error: '', imageId: '', file: '' });
+    createGroupImageTaskForRequest({
+      groupId, messageId, index: entry.index || 0, memberId: '', memberName: '',
+      request: {
+        title: entry.title || '', prompt: entry.prompt,
+        characters: Array.isArray(entry.characters) ? entry.characters : [],
+        width: entry.width, height: entry.height,
+      },
+      entryId: entry.id,
+    });
+    reapplyGroupMessageImages(groupId);
+  }
+
+  /* ---------- 群聊小手机：群成员头像生成 ---------- */
+  function avatarMemberUpdater(task, updater) {
+    const ref = task?.groupAvatar;
+    if (!ref?.groupId || !ref?.memberId) return;
+    setState((old) => {
+      let changed = false;
+      const nextGroups = (old.groupChats || []).map((group) => {
+        if (group?.id !== ref.groupId) return group;
+        const members = Array.isArray(group.members) ? group.members : [];
+        let membersChanged = false;
+        const nextMembers = members.map((member) => {
+          if (!member || member.id !== ref.memberId) return member;
+          const patch = typeof updater === 'function' ? updater(member) : updater;
+          if (!patch) return member;
+          membersChanged = true;
+          return { ...member, ...patch };
+        });
+        if (!membersChanged) return group;
+        changed = true;
+        return { ...group, members: nextMembers };
+      });
+      return changed ? { ...old, groupChats: nextGroups } : old;
+    });
+  }
+
+  function settleGroupAvatarWaiters(groupId, memberId, result) {
+    const key = `${groupId}:${memberId}`;
+    const list = groupAvatarWaitersRef.current.get(key);
+    if (!list?.length) return;
+    groupAvatarWaitersRef.current.delete(key);
+    for (const resolve of list) { try { resolve(result); } catch { /* ignore */ } }
+  }
+
+  function waitForGroupAvatar(groupId, memberId) {
+    const key = `${groupId}:${memberId}`;
+    return new Promise((resolve) => {
+      const list = groupAvatarWaitersRef.current.get(key) || [];
+      list.push(resolve);
+      groupAvatarWaitersRef.current.set(key, list);
+    });
+  }
+
+  async function applyGroupAvatarSuccess(task, image) {
+    const ref = task?.groupAvatar;
+    if (!ref?.groupId || !ref?.memberId) return;
+    let display = typeof image?.dataUrl === 'string' && image.dataUrl.startsWith('data:image/') ? image.dataUrl : '';
+    if (!display && image) {
+      try { display = await imageToDataUrl(image); } catch { display = imageSrc(image) || ''; }
+    }
+    if (!display && image) display = imageSrc(image) || '';
+    const meta = {
+      prompt: task.prompt || image?.prompt || '',
+      providerId: task.providerId || image?.providerId || '',
+      providerName: task.providerName || image?.providerName || '',
+      model: task.model || image?.model || '',
+      workflowId: image?.workflowId || task.workflowId || '',
+      workflowName: image?.workflowName || task.workflowName || '',
+      imageId: image?.id || '',
+      createdAt: image?.createdAt || stamp(),
+      size: `${image?.width || task.width || 0}x${image?.height || task.height || 0}`,
+      ...(task.avatarPromptMeta?.promptModel ? { promptModel: task.avatarPromptMeta.promptModel } : {}),
+    };
+    avatarMemberUpdater(task, () => ({
+      avatar: display,
+      // 新头像先以 dataUrl 展示；下次保存由主进程写入 avatars/group-*.png 并回填 avatarFile。
+      avatarFile: '',
+      avatarImageId: image?.id || '',
+      avatarStatus: 'ready',
+      avatarError: '',
+      avatarMeta: meta,
+      avatarPrompt: task.prompt || image?.prompt || '',
+    }));
+    settleGroupAvatarWaiters(ref.groupId, ref.memberId, { ok: true, imageId: image?.id || '', image });
+  }
+
+  function applyGroupAvatarFailure(task, error, options = {}) {
+    const ref = task?.groupAvatar;
+    if (!ref?.groupId || !ref?.memberId) return;
+    avatarMemberUpdater(task, (member) => ({
+      avatarStatus: options.cancelled
+        ? (task.avatarPreviousStatus || (member.avatar ? 'ready' : 'none'))
+        : 'error',
+      avatarError: String(error || ''),
+    }));
+    settleGroupAvatarWaiters(ref.groupId, ref.memberId, { ok: false, error: String(error || '生成失败。'), cancelled: Boolean(options.cancelled) });
+  }
+
+  function resolveAvatarChatProvider(member, st) {
+    const chatProviders = (st?.providers || []).filter((item) => item && item.type === 'chat');
+    if (!chatProviders.length) return null;
+    const memberProvider = member?.providerId ? chatProviders.find((item) => item.id === member.providerId) || null : null;
+    const provider = memberProvider
+      || chatProviders.find((item) => item.id === st?.settings?.activeProviderId)
+      || chatProviders[0];
+    if (!provider) return null;
+    return { provider, model: String(member?.model || provider.model || '').trim() };
+  }
+
+  async function generateGroupAvatarForMember(groupId, memberId) {
+    if (!groupId || !memberId) return { ok: false, error: '成员不存在。' };
+    const key = `${groupId}:${memberId}`;
+    if (groupAvatarGeneratingRef.current.has(key)) return { ok: false, skipped: true };
+    const st = stateRef.current;
+    const group = (st.groupChats || []).find((item) => item?.id === groupId);
+    const member = (group?.members || []).find((item) => item?.id === memberId);
+    if (!group || !member) { setToast('找不到群成员，无法生成头像。', 'warning'); return { ok: false, error: '成员不存在。', toasted: true }; }
+    if (member.avatarStatus === 'generating') return { ok: false, skipped: true };
+    const providerNow = resolveImageProvider(st);
+    if (!providerNow) { setToast('还没有可用的生图接口，请先在设置里添加生图接口。', 'warning'); return { ok: false, error: 'no-image-provider', toasted: true }; }
+    const workflowNow = providerNow.kind === 'comfyui' ? (st.workflows.find((item) => item.id === st.settings.activeWorkflowId) || null) : null;
+    if (providerNow.kind === 'comfyui' && !workflowNow && !providerNow.workflow) {
+      setToast('请先在「工作流中心」选择一个 ComfyUI 工作流，再生成头像。', 'warning');
+      return { ok: false, error: 'no-workflow', toasted: true };
+    }
+    const promptProblemNow = workflowPromptProblem(workflowNow);
+    if (promptProblemNow) { setToast(promptProblemNow, 'warning'); return { ok: false, error: promptProblemNow, toasted: true }; }
+    const previousStatus = member.avatarStatus && member.avatarStatus !== 'generating'
+      ? member.avatarStatus
+      : (member.avatar ? 'ready' : 'none');
+    groupAvatarGeneratingRef.current.add(key);
+    avatarMemberUpdater({ groupAvatar: { groupId, memberId } }, { avatarStatus: 'generating', avatarError: '' });
+    try {
+      let avatarPrompt = '';
+      let promptProviderId = '';
+      let promptModel = '';
+      const chatChoice = resolveAvatarChatProvider(member, st);
+      if (chatChoice) {
+        try {
+          const messages = buildAvatarPromptMessages({ group, member, state: st, styleHint: '' });
+          const res = await window.mingle.completeChat(chatChoice.provider, messages, {
+            model: chatChoice.model, temperature: 0.7, maxTokens: 400,
+          });
+          avatarPrompt = normalizeAvatarPromptResult(res?.content || '');
+          promptProviderId = chatChoice.provider.id || '';
+          promptModel = chatChoice.model || chatChoice.provider.model || '';
+        } catch { avatarPrompt = ''; }
+      }
+      if (!avatarPrompt) {
+        try { avatarPrompt = String(fallbackAvatarPrompt({ group, member, state: stateRef.current }) || '').trim(); } catch { avatarPrompt = ''; }
+      }
+      if (!avatarPrompt) avatarPrompt = `${member.name || 'character'}, portrait, soft lighting, anime style`;
+      const fresh = stateRef.current;
+      const freshGroup = (fresh.groupChats || []).find((item) => item?.id === groupId);
+      const freshMember = (freshGroup?.members || []).find((item) => item?.id === memberId);
+      if (!freshGroup || !freshMember) return { ok: false, error: '成员不存在。' };
+      const activeTask = (fresh.imageTasks || []).find((item) => (
+        item?.groupAvatar?.groupId === groupId
+        && item?.groupAvatar?.memberId === memberId
+        && (item.status === 'queued' || item.status === 'running')
+      ));
+      if (activeTask) return { ok: false, skipped: true };
+      const provider = resolveImageProvider(fresh);
+      if (!provider) {
+        avatarMemberUpdater({ groupAvatar: { groupId, memberId } }, { avatarStatus: previousStatus });
+        setToast('还没有可用的生图接口。', 'warning');
+        return { ok: false, error: 'no-image-provider', toasted: true };
+      }
+      const workflow = provider.kind === 'comfyui' ? (fresh.workflows.find((item) => item.id === fresh.settings.activeWorkflowId) || null) : null;
+      if (provider.kind === 'comfyui' && !workflow && !provider.workflow) {
+        avatarMemberUpdater({ groupAvatar: { groupId, memberId } }, { avatarStatus: previousStatus });
+        setToast('请先选择 ComfyUI 工作流。', 'warning');
+        return { ok: false, error: 'no-workflow', toasted: true };
+      }
+      const promptProblem = workflowPromptProblem(workflow);
+      if (promptProblem) {
+        avatarMemberUpdater({ groupAvatar: { groupId, memberId } }, { avatarStatus: previousStatus });
+        setToast(promptProblem, 'warning');
+        return { ok: false, error: promptProblem, toasted: true };
+      }
+      const [width, height] = normalizeImageSizeForProvider(provider, '1024x1024').split('x').map(Number);
+      const workflowNeg = String(workflow?.defaults?.negativePrompt || '').trim();
+      const task = buildImageTaskRecord({
+        title: `${freshMember.name || freshMember.id || '成员'} 头像`,
+        prompt: avatarPrompt,
+        negativePrompt: workflowNeg ? '' : null,
+        width, height,
+        upscaleEnabled: false,
+        provider, workflow, model: provider.model || '',
+        loras: workflow ? defaultWorkflowLoras(workflow) : [],
+        seed: seedForMode('random', null, fresh.settings.lastImageSeed),
+        seedMode: 'random',
+        force: false,
+        progress: '正在生成头像…',
+      });
+      task.groupAvatar = { groupId, memberId };
+      task.avatarPreviousStatus = previousStatus;
+      task.avatarPromptMeta = { promptModel, promptProviderId, requestedAt: stamp() };
+      const waitPromise = waitForGroupAvatar(groupId, memberId);
+      setState((old) => ({ ...old, imageTasks: trimImageTasks([...old.imageTasks, task]) }));
+      const result = await waitPromise;
+      return result || { ok: false, error: '生成结果丢失。' };
+    } catch (error) {
+      const message = String(error?.message || error || '生成头像失败');
+      avatarMemberUpdater({ groupAvatar: { groupId, memberId } }, { avatarStatus: previousStatus, avatarError: message });
+      settleGroupAvatarWaiters(groupId, memberId, { ok: false, error: message });
+      return { ok: false, error: message };
+    } finally {
+      groupAvatarGeneratingRef.current.delete(key);
+    }
+  }
+
+  async function generateGroupAvatar(groupId, memberId) {
+    const targetGroupId = groupId && typeof groupId === 'object' ? groupId.groupId : groupId;
+    const targetMemberId = groupId && typeof groupId === 'object' ? groupId.memberId : memberId;
+    if (!targetGroupId || !targetMemberId) { setToast('找不到群成员，无法生成头像。', 'warning'); return { ok: false, error: '成员不存在。' }; }
+    const result = await generateGroupAvatarForMember(targetGroupId, targetMemberId);
+    if (result?.ok) setToast('成员头像已生成。', 'success');
+    else if (result?.cancelled) setToast('已取消头像生成。', 'info');
+    else if (result?.error && !result.toasted && !result.skipped) setToast(`生成头像失败：${result.error}`, 'error');
+    return result;
+  }
+
+  async function generateGroupAvatars(groupId, memberIds) {
+    if (!groupId) { setToast('请先保存群聊，再批量生成成员头像。', 'info'); return; }
+    const st = stateRef.current;
+    const group = (st.groupChats || []).find((item) => item?.id === groupId);
+    if (!group) return;
+    const members = Array.isArray(group.members) ? group.members : [];
+    let ids = Array.isArray(memberIds) ? memberIds.map(String).filter(Boolean) : [];
+    if (!ids.length) ids = members.filter((member) => member && member.enabled !== false && !member.avatar && member.avatarStatus !== 'ready').map((member) => member.id);
+    ids = ids.filter((memberId) => members.some((member) => member?.id === memberId && member.avatarStatus !== 'generating'));
+    if (!ids.length) { setToast('没有需要生成头像的成员。', 'info'); return; }
+    setToast(`开始为 ${ids.length} 个成员生成头像…`, 'info');
+    const results = [];
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < ids.length) {
+        const memberId = ids[cursor];
+        cursor += 1;
+        try { results.push(await generateGroupAvatarForMember(groupId, memberId)); }
+        catch (error) { results.push({ ok: false, error: String(error?.message || error || '生成失败') }); }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(2, ids.length) }, () => worker()));
+    const okCount = results.filter((item) => item?.ok).length;
+    const cancelled = results.filter((item) => item?.cancelled).length;
+    const failed = results.filter((item) => item && item.ok === false && !item.skipped && !item.cancelled);
+    if (!okCount && !failed.length && cancelled) setToast('已取消头像生成。', 'info');
+    else if (!okCount && !failed.length) setToast('头像正在生成中，请稍候。', 'info');
+    else if (!okCount && failed.length) setToast(`头像生成失败：${failed[0].error || '未知错误'}`, 'error');
+    else if (failed.length) setToast(`头像生成完成：成功 ${okCount} 个，失败 ${failed.length} 个。`, 'warning');
+    else setToast(`已生成 ${okCount} 个成员头像。`, 'success');
+  }
+
+  /** 打开群聊图片大图：优先从 state.images 解析 imageId/file，找不到时用传入字段构造临时图片对象。 */
+  function openGroupImage(image) {
+    if (!image) return;
+    const st = stateRef.current;
+    let resolved = null;
+    if (typeof image === 'string') {
+      resolved = (st.images || []).find((item) => item?.id === image || item?.file === image) || null;
+    } else if (typeof image === 'object') {
+      const idValue = image.imageId || image.id || '';
+      resolved = (idValue && (st.images || []).find((item) => item?.id === idValue))
+        || (image.file && (st.images || []).find((item) => item?.file === image.file))
+        || null;
+      if (!resolved && (image.dataUrl || image.file)) resolved = image;
+    }
+    if (resolved) setImageDetail(resolved);
   }
 
   /* ---------- 初始化与持久化 ---------- */
@@ -492,6 +1384,41 @@ export default function App() {
         if (!Array.isArray(group.messages) || !group.messages.some((message) => message.status === 'streaming')) return group;
         // 上次退出时仍在流式的消息视为被中断：保留已生成内容并标记为已停止，避免重启后一直显示“输入中”。
         return { ...group, messages: group.messages.map((message) => (message.status === 'streaming' ? { ...message, status: 'stopped', error: '' } : message)) };
+      });
+      // 私聊用量字段（private*）不在 groupChatCore 的 usage 白名单里，加载时从原始 state 补回，避免重启后私聊用量细分丢失。
+      const rawGroupUsages = new Map((Array.isArray(saved.groupChats) ? saved.groupChats : [])
+        .filter((item) => item && typeof item === 'object' && item.id)
+        .map((item) => [String(item.id), item.usage]));
+      next.groupChats = next.groupChats.map((group) => {
+        const rawUsage = rawGroupUsages.get(group.id);
+        if (!rawUsage || typeof rawUsage !== 'object') return group;
+        const baseUsage = group.usage && typeof group.usage === 'object' ? group.usage : {};
+        const mergedUsage = { ...baseUsage };
+        let usageChanged = false;
+        for (const key of ['privateTurns', 'privatePromptTokens', 'privateCompletionTokens', 'privateEstimatedCost']) {
+          const value = Number(rawUsage[key]);
+          if (Number.isFinite(value) && value > 0 && mergedUsage[key] !== value) { mergedUsage[key] = value; usageChanged = true; }
+        }
+        if (rawUsage.byMember && typeof rawUsage.byMember === 'object') {
+          const byMember = { ...(baseUsage.byMember || {}) };
+          for (const [memberId, row] of Object.entries(rawUsage.byMember)) {
+            if (!row || typeof row !== 'object' || !byMember[memberId]) continue;
+            for (const key of ['privateTurns', 'privatePromptTokens', 'privateCompletionTokens', 'privateCost']) {
+              const value = Number(row[key]);
+              if (Number.isFinite(value) && value > 0 && byMember[memberId][key] !== value) {
+                byMember[memberId] = { ...byMember[memberId], [key]: value };
+                usageChanged = true;
+              }
+            }
+          }
+          if (usageChanged) mergedUsage.byMember = byMember;
+        }
+        return usageChanged ? { ...group, usage: mergedUsage } : group;
+      });
+      // 群聊小手机：私聊/密语线程随 state 持久化；上次退出时仍在流式的私聊消息同样标记为已停止。
+      next.groupPrivateChats = normalizePrivateThreads(saved.groupPrivateChats || []).map((thread) => {
+        if (!Array.isArray(thread.messages) || !thread.messages.some((message) => message?.status === 'streaming')) return thread;
+        return { ...thread, messages: thread.messages.map((message) => (message?.status === 'streaming' ? { ...message, status: 'stopped', error: '' } : message)) };
       });
       // 默认 9:16 画布切换为 768×1360；旧版默认 1024×1792 自动迁移一次
       if (!String(next.settings.defaultImageSize || '').trim() || String(next.settings.defaultImageSize) === '1024x1792') {
@@ -604,6 +1531,24 @@ export default function App() {
         if (resumedTaskIds.has(task.id)) return { ...task, status: 'queued', progress: task.progress || '排队中（已恢复）', error: '' };
         return { ...task, status: 'error', error: '上次退出时任务未完成，可点击重试。', progress: '' };
       });
+      // 群成员头像：上次退出时任务未恢复的 generating 状态复位，避免头像一直转圈。
+      const activeGroupAvatarKeys = new Set(
+        next.imageTasks
+          .filter((task) => task && (task.status === 'queued' || task.status === 'running') && task.groupAvatar?.groupId && task.groupAvatar?.memberId)
+          .map((task) => `${task.groupAvatar.groupId}:${task.groupAvatar.memberId}`),
+      );
+      next.groupChats = next.groupChats.map((group) => {
+        const members = Array.isArray(group.members) ? group.members : [];
+        if (!members.some((member) => member?.avatarStatus === 'generating' && !activeGroupAvatarKeys.has(`${group.id}:${member.id}`))) return group;
+        return {
+          ...group,
+          members: members.map((member) => (
+            member?.avatarStatus === 'generating' && !activeGroupAvatarKeys.has(`${group.id}:${member.id}`)
+              ? { ...member, avatarStatus: member.avatar ? 'ready' : 'none' }
+              : member
+          )),
+        };
+      });
       // 不再自动创建空白会话：有角色卡时恢复上一次会话，没有角色卡时等待角色选择/导入
       const lastSavedSession = next.sessions.find((item) => item.id === next.lastSessionId) || null;
       const newestSession = [...next.sessions].sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')))[0] || null;
@@ -713,8 +1658,16 @@ export default function App() {
     setState((old) => ({ ...old, appearanceArchives: { ...(old.appearanceArchives || {}), [persona.id]: seeded } }));
   }, [ready, persona?.id, state.worldBooks, state.settings.userName, state.settings.userAppearanceTags]);
 
-  // 切换角色 / 会话时收起外观小条。
-  useEffect(() => { setAppearanceBarOpen(false); }, [persona?.id, sessionId]);
+  // 切换角色 / 会话时收起外观小条与输入区辅助面板。
+  useEffect(() => { setAppearanceBarOpen(false); setComposerPanel(''); }, [persona?.id, sessionId]);
+
+  // 输入框高度自适应：默认 38px 单行，随内容增长最高 160px（避免 rows=2 常驻占高）。
+  useEffect(() => {
+    const el = composerTextareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(160, Math.max(38, el.scrollHeight))}px`;
+  }, [text, sessionId, composerPanel]);
 
   useEffect(() => { document.documentElement.dataset.theme = state.settings.theme || 'paper'; }, [state.settings.theme]);
 
@@ -783,17 +1736,26 @@ export default function App() {
     const snapshot = snapshotOverride || stateRef.current;
     const stripImages = snapshot.images.some((img) => img.file && img.dataUrl);
     const stripAvatars = snapshot.personas.some((p) => p.avatarFile && p.avatar);
-    const payload = stripImages || stripAvatars
+    // 群聊小手机：群成员头像外置为 avatars/group-*.png；已落盘的成员头像只传文件名。
+    const stripGroupAvatars = (snapshot.groupChats || []).some((group) => (group?.members || []).some((member) => member && member.avatarFile && member.avatar));
+    const payload = stripImages || stripAvatars || stripGroupAvatars
       ? {
         ...snapshot,
         ...(stripImages ? { images: snapshot.images.map((img) => (img.file ? { ...img, dataUrl: undefined } : img)) } : {}),
         ...(stripAvatars ? { personas: snapshot.personas.map((p) => (p.avatarFile && p.avatar ? { ...p, avatar: undefined } : p)) } : {}),
+        ...(stripGroupAvatars ? {
+          groupChats: (snapshot.groupChats || []).map((group) => ({
+            ...group,
+            members: (group?.members || []).map((member) => (member && member.avatarFile && member.avatar ? { ...member, avatar: undefined } : member)),
+          })),
+        } : {}),
       }
       : snapshot;
     return window.mingle.saveState(payload).then((res) => {
       const files = res?.files;
       const avatarFiles = res?.avatarFiles;
-      if (!files && !avatarFiles) return;
+      const groupAvatarFiles = res?.groupAvatarFiles;
+      if (!files && !avatarFiles && !groupAvatarFiles) return;
       setState((old) => {
         let changed = false;
         const images = files ? old.images.map((img) => {
@@ -807,7 +1769,26 @@ export default function App() {
           changed = true;
           return { ...p, avatarFile: avatarFiles[p.id] };
         }) : old.personas;
-        return changed ? { ...old, images, personas } : old;
+        let groupChats = old.groupChats;
+        if (groupAvatarFiles) {
+          let groupsChanged = false;
+          const mappedGroups = (old.groupChats || []).map((group) => {
+            const members = Array.isArray(group?.members) ? group.members : [];
+            let membersChanged = false;
+            const nextMembers = members.map((member) => {
+              if (!member || member.avatarFile) return member;
+              const file = groupAvatarFiles[`${group.id}:${member.id}`];
+              if (!file) return member;
+              membersChanged = true;
+              return { ...member, avatarFile: file };
+            });
+            if (!membersChanged) return group;
+            groupsChanged = true;
+            return { ...group, members: nextMembers };
+          });
+          if (groupsChanged) { groupChats = mappedGroups; changed = true; }
+        }
+        return changed ? { ...old, images, personas, ...(groupAvatarFiles ? { groupChats } : {}) } : old;
       });
     }).catch((error) => setToast(`保存失败：${error.message}`, 'error'));
   }
@@ -1064,12 +2045,12 @@ export default function App() {
     return () => clearInterval(interval);
   }, [ready, busy]);
 
-  // G05：群聊流式期间同样每 2 秒落盘一次（与单聊一致），避免中途关闭软件丢失本轮已生成内容。
+  // G05：群聊/私聊流式期间同样每 2 秒落盘一次（与单聊一致），避免中途关闭软件丢失本轮已生成内容。
   useEffect(() => {
-    if (!ready || !hasStreamingGroupChat) return undefined;
+    if (!ready || (!hasStreamingGroupChat && !hasStreamingPrivateChat)) return undefined;
     const interval = setInterval(() => { persistSnapshot(); }, 2000);
     return () => clearInterval(interval);
-  }, [ready, hasStreamingGroupChat]);
+  }, [ready, hasStreamingGroupChat, hasStreamingPrivateChat]);
 
   useEffect(() => {
     const onUnload = () => {
@@ -3713,14 +4694,19 @@ export default function App() {
     const provider = st.providers.find((item) => item.id === task.providerId && item.type === 'image');
     const workflow = provider?.kind === 'comfyui' ? st.workflows.find((item) => item.id === task.workflowId) : null;
     if (!provider) {
-      updateTask(task.id, { status: 'error', error: '生图接口已被删除，无法继续。', progress: '' });
-      patchChatBlock(task, { status: 'error', error: '生图接口已被删除，无法继续。' });
+      const reason = '生图接口已被删除，无法继续。';
+      updateTask(task.id, { status: 'error', error: reason, progress: '' });
+      patchChatBlock(task, { status: 'error', error: reason });
+      applyGroupImageTaskFailure(task, reason);
+      applyGroupAvatarFailure(task, reason);
       return;
     }
     const promptProblem = provider.kind === 'comfyui' ? workflowPromptProblem(workflow) : '';
     if (promptProblem) {
       updateTask(task.id, { status: 'error', error: promptProblem, progress: '' });
       patchChatBlock(task, { status: 'error', error: promptProblem });
+      applyGroupImageTaskFailure(task, promptProblem);
+      applyGroupAvatarFailure(task, promptProblem);
       setToast(promptProblem, 'warning');
       return;
     }
@@ -3777,6 +4763,9 @@ export default function App() {
           ...(Array.isArray(task.appearanceNames) && task.appearanceNames.length ? { appearanceNames: task.appearanceNames } : {}),
         });
         setState((old) => ({ ...old, settings: { ...old.settings, lastImageSeed: resolvedSeed } }));
+        // 群成员图片命中缓存；群成员头像用缓存图更新头像（缓存图可能只有文件，由 applyGroupAvatarSuccess 读回 dataUrl）
+        applyGroupImageTaskDone(task, cached);
+        if (task.groupAvatar) void applyGroupAvatarSuccess(task, cached);
         return;
       }
     }
@@ -3868,20 +4857,28 @@ export default function App() {
           ...(Array.isArray(task.appearanceNames) && task.appearanceNames.length ? { appearanceNames: task.appearanceNames } : {}),
           cacheScope: task.cacheScope || '',
         });
+        applyGroupImageTaskDone(task, image);
+        if (task.groupAvatar) void applyGroupAvatarSuccess(task, image);
         // 图片落盘后尽快保存状态，避免刚生成完就关闭软件导致记录丢失
         setTimeout(() => { persistSnapshot(); }, 120);
       } else if (res?.cancelled) {
         updateTask(task.id, { status: 'cancelled', progress: '已取消', finishedAt: stamp(), durationMs });
         patchChatBlock(task, { status: 'cancelled' });
+        applyGroupImageTaskFailure(task, '已取消生成');
+        applyGroupAvatarFailure(task, '已取消生成', { cancelled: true });
       } else {
         const reason = res?.error || '生成失败。';
         updateTask(task.id, { status: 'error', error: reason, progress: '', finishedAt: stamp(), durationMs });
         patchChatBlock(task, { status: 'error', error: reason });
+        applyGroupImageTaskFailure(task, reason);
+        applyGroupAvatarFailure(task, reason);
       }
     } catch (error) {
       const reason = error.message || String(error);
       updateTask(task.id, { status: 'error', error: reason, progress: '', finishedAt: stamp(), durationMs: Math.max(0, Date.now() - startedAtMs) });
       patchChatBlock(task, { status: 'error', error: reason });
+      applyGroupImageTaskFailure(task, reason);
+      applyGroupAvatarFailure(task, reason);
     } finally {
       runningImageRef.current.delete(task.id);
     }
@@ -4433,6 +5430,8 @@ export default function App() {
     if (task.status === 'queued') {
       updateTask(task.id, { status: 'cancelled', progress: '已取消' });
       patchChatBlock(task, { status: 'cancelled' });
+      applyGroupImageTaskFailure(task, '已取消生成');
+      applyGroupAvatarFailure(task, '已取消生成', { cancelled: true });
     } else if (task.status === 'running') window.mingle.cancelImage(task.id);
   }
   function retryTask(task) {
@@ -4441,6 +5440,10 @@ export default function App() {
       startedAtMs: undefined, durationMs: undefined,
     });
     if (task.chat) patchChatBlock(task, { status: 'queued', error: undefined, taskId: task.id });
+    if (task.groupImage) {
+      patchGroupMessageEntry(task, { status: 'queued', error: '', imageId: '', file: '' });
+    }
+    if (task.groupAvatar) avatarMemberUpdater(task, { avatarStatus: 'generating', avatarError: '' });
   }
   function clearFinishedTasks() { setState((old) => ({ ...old, imageTasks: old.imageTasks.filter((task) => task.status === 'queued' || task.status === 'running') })); }
   function pushRecentPrompt(text) {
@@ -5296,7 +6299,22 @@ export default function App() {
   // 时间顺序：最旧为第 1 张、最新为最后一张；← 上一张（更旧），→ 下一张（更新）
   const detailPositionText = detailImageIndex >= 0 ? `${state.images.length - detailImageIndex} / ${state.images.length}` : '';
 
-  return <div className={`app-shell tavo-shell ${settingsTarget.open ? 'settings-open' : ''}`}>
+  const activeAppTab = settingsTarget.open
+    ? (settingsTarget.section === 'images' ? 'images' : settingsTarget.section === 'characters' ? 'characters' : 'settings')
+    : (groupView ? 'group' : 'chat');
+  const appTabs = [
+    ['chat', '单聊'],
+    ['group', '群聊'],
+    ['images', '图片创作'],
+    ['characters', '角色中心'],
+    ['settings', '设置'],
+  ];
+
+  return <div className="app-frame">
+    <nav className="app-tabs" aria-label="主导航">
+      {appTabs.map(([key, label]) => <button key={key} type="button" className={`app-tab ${activeAppTab === key ? 'active' : ''}`} aria-current={activeAppTab === key ? 'page' : undefined} onClick={() => { void switchAppTab(key); }}>{label}</button>)}
+    </nav>
+    <div className={`app-shell tavo-shell ${settingsTarget.open ? 'settings-open' : ''}`}>
     {settingsTarget.open ? <div className="tavo-settings-page">
       <Suspense fallback={<div className="lazy-page-loading">正在加载设置…</div>}>
       <SettingsPage
@@ -5305,6 +6323,7 @@ export default function App() {
         initialSection={settingsTarget.section}
         initialPanel={settingsTarget.panel}
         onBack={closeSettings}
+        onRegisterLeaveGuard={(fn) => { settingsLeaveGuardRef.current = fn; }}
         onUpdateSettings={(change) => setState((old) => ({ ...old, settings: { ...old.settings, ...change } }))}
         onSaveProvider={addProvider}
         onRemoveProvider={removeProvider}
@@ -5325,7 +6344,7 @@ export default function App() {
       />
       </Suspense>
     </div> : <>
-    <aside className="sidebar tavo-sidebar">
+    <aside className="sidebar tavo-sidebar" style={{ width: sidebarWidth, flexBasis: sidebarWidth }}>
       <div className="tavo-side-head">
         <div className="tavo-brand">
           <span className="brand-mark" title="Mingle AI"><Sparkles size={18} /></span>
@@ -5391,7 +6410,7 @@ export default function App() {
             <button className="session-select" onClick={() => { if (batchMode) { toggleSelected(item.id); return; } setSessionId(item.id); setPersonaId(item.personaId); setGroupView(false); }}>
               {(() => { const itemPersona = resolvePersona(state, item); return itemPersona?.avatar ? <span className="tavo-session-avatar"><img src={itemPersona.avatar} alt="" /></span> : <span className="tavo-session-avatar" style={{ background: itemPersona?.color || '#337f74' }}>{String(itemPersona?.name || item.title || '?').trim().slice(0, 1) || '?'}</span>; })()}
               <span className="session-copy">
-                <b>{item.title}</b>
+                {(() => { const itemPersona = resolvePersona(state, item); const displayName = itemPersona?.name || item.title; return <b title={item.title && item.title !== displayName ? `会话标题：${item.title}` : undefined}>{displayName}</b>; })()}
                 <small>{(() => { const preview = sessionPreviewOf(item, query); return preview.hit ? <>{preview.before}<mark>{preview.match}</mark>{preview.after}</> : preview.text; })()}</small>
                 {(item.folder || item.tags?.length > 0) && <span className="session-badges">{item.folder && <em className="s-folder">{item.folder}</em>}{item.tags.map((tag) => <em key={tag} className="s-tag">{tag}</em>)}</span>}
               </span>
@@ -5418,15 +6437,11 @@ export default function App() {
         onSelectGroup={openGroupView}
         onNewGroup={openCreateGroup}
       />
-      <nav className="tavo-side-nav" aria-label="功能入口">
-        <button type="button" title="角色中心" onClick={() => openSettings('characters')}><Bot size={15} /><span>角色中心</span></button>
-        <button type="button" title="图片创作" onClick={() => goView('images')}><WandSparkles size={15} /><span>图片创作</span></button>
-        <button type="button" title="设置（接口、工作流、插件、主题与备份）" onClick={() => openSettings('general')}><Settings2 size={15} /><span>设置</span></button>
-      </nav>
       <div className="sidebar-bottom tavo-side-bottom">
         <div className="local-status"><span className="status-dot" />本地数据已启用</div>
         <button type="button" className="feedback-side-btn" title="遇到报错或使用不便时，一键导出 ZIP 反馈包" onClick={() => setFeedbackOpen(true)}><CircleHelp size={13} />反馈 / 报错导出</button>
       </div>
+      <div className="sidebar-resizer" role="separator" aria-orientation="vertical" aria-label="拖动调整侧边栏宽度" title="拖动调整侧边栏宽度，双击恢复默认" onPointerDown={startSidebarResize} onDoubleClick={() => setSidebarWidth(200)} />
     </aside>
       {groupView ? (
         <GroupChat
@@ -5441,8 +6456,20 @@ export default function App() {
           onOpenSettings={openSettings}
           onToast={setToast}
           onCreateSignalHandled={() => setGroupCreateSignal(0)}
-          runBurst={runGroupBurst}
+          runBurst={runGroupBurstWithMedia}
           cancelBurst={cancelGroupBurst}
+          privateThreads={Array.isArray(state.groupPrivateChats) ? state.groupPrivateChats : []}
+          privateBusyThreadId={groupPrivateBusyThreadId}
+          onSendPrivateMessage={sendGroupPrivateMessage}
+          onStopPrivateMessage={stopGroupPrivateMessage}
+          onMarkPrivateRead={markGroupPrivateRead}
+          onClearPrivateMessage={clearGroupPrivateMessages}
+          onPublishPrivateMessage={publishGroupPrivateMessage}
+          onChangePrivateThreads={changeGroupPrivateThreads}
+          onGenerateAvatar={generateGroupAvatar}
+          onGenerateAvatars={generateGroupAvatars}
+          onOpenImage={openGroupImage}
+          onRetryGroupImage={retryGroupImage}
         />
       ) : <>
       <main className="main-panel chat-panel tavo-chat" onDragOver={(event) => { if (event.dataTransfer?.types?.includes('Files')) event.preventDefault(); }} onDrop={handleDrop}>
@@ -5555,7 +6582,7 @@ export default function App() {
         {current && persona && <>
         {!atBottom && <button className="chat-jump" onClick={scrollChatToBottom} title="回到底部"><ChevronDown size={17} /></button>}
         <form className="composer-wrap" onSubmit={sendMessage}>
-          {appearanceEntries.length > 0 && <section className={`appearance-bar ${appearanceBarOpen ? 'open' : ''}`} aria-label="角色外观档案">
+          {composerPanel === 'appearance' && appearanceEntries.length > 0 && <section className={`appearance-bar composer-pop ${appearanceBarOpen ? 'open' : ''}`} aria-label="角色外观档案">
             <button
               type="button"
               className="appearance-bar-head"
@@ -5588,40 +6615,32 @@ export default function App() {
               </div>)}
             </div>}
           </section>}
+          {composerPanel === 'quick' && <div className="quick-prompt-bar composer-pop" aria-label="快捷指令">
+            {quickPrompts.map((item, index) => <button
+              key={`${item}-${index}`}
+              type="button"
+              className="quick-prompt-chip"
+              title="点击填入输入框，可修改后发送；按住 Alt 点击直接发送"
+              onClick={(event) => {
+                if (event.altKey && !busyRef.current) { submitMessage(item); setComposerPanel(''); return; }
+                setText(item);
+                setComposerPanel('');
+                requestAnimationFrame(() => document.querySelector('.composer textarea')?.focus());
+              }}
+            >{item}</button>)}
+            <button type="button" className="quick-prompt-chip manage" title="管理快捷指令" onClick={() => { setComposerPanel(''); setQuickPromptEditorOpen(true); }}><Settings2 size={12} />{quickPrompts.length ? '' : '快捷指令'}</button>
+          </div>}
           <div className="composer">
             {attachments.length > 0 && <div className="attach-list">{attachments.map((file, index) => <span key={index} className="attach-chip"><Paperclip size={12} />{file.name}<button type="button" onClick={() => setAttachments((cur) => cur.filter((_, i) => i !== index))}><X size={12} /></button></span>)}</div>}
-            <div className="quick-prompt-bar" aria-label="快捷指令">
-              {quickPrompts.map((item, index) => <button
-                key={`${item}-${index}`}
-                type="button"
-                className="quick-prompt-chip"
-                title="点击填入输入框，可修改后发送；按住 Alt 点击直接发送"
-                onClick={(event) => {
-                  if (event.altKey && !busyRef.current) { submitMessage(item); return; }
-                  setText(item);
-                  requestAnimationFrame(() => document.querySelector('.composer textarea')?.focus());
-                }}
-              >{item}</button>)}
-              <button type="button" className="quick-prompt-chip manage" title="管理快捷指令" onClick={() => setQuickPromptEditorOpen(true)}><Settings2 size={12} />{quickPrompts.length ? '' : '快捷指令'}</button>
-            </div>
-            <textarea value={text} onChange={(event) => setText(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent?.isComposing) { event.preventDefault(); sendMessage(); } }} placeholder={activeProvider ? `给${persona?.name || 'AI 助手'}发送消息...` : '先配置一个模型接口，然后开始对话'} rows={2} />
+            <textarea ref={composerTextareaRef} value={text} onChange={(event) => { const el = event.target; setText(el.value); el.style.height = 'auto'; el.style.height = `${Math.min(160, Math.max(38, el.scrollHeight))}px`; }} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent?.isComposing) { event.preventDefault(); sendMessage(); } }} placeholder={activeProvider ? `给${persona?.name || 'AI 助手'}发送消息...` : '先配置一个模型接口，然后开始对话'} rows={1} />
             <div className="composer-footer">
               <div className="composer-hints">
                 <button type="button" title="切换角色" onClick={() => setSwitchPersonaOpen(true)}><Bot size={15} /><span>{persona?.name || '角色'}</span><ChevronDown size={12} /></button>
-                <button type="button" title="模型与参数" onClick={() => setSessionSettingsOpen(true)}><SlidersHorizontal size={15} /></button>
-                <button type="button" title="附加文本文件" onClick={attachFile}><Paperclip size={15} /></button>
+                {appearanceEntries.length > 0 && <button type="button" className={composerPanel === 'appearance' ? 'on' : ''} title="角色外观档案" aria-expanded={composerPanel === 'appearance'} onClick={() => { if (composerPanel === 'appearance') { setComposerPanel(''); return; } setComposerPanel('appearance'); setAppearanceBarOpen(true); }}><UserRound size={15} /></button>}
                 <button type="button" className="model-hint model-picker-trigger" title={`接口：${activeProvider?.name || '未配置'} · 点击选择模型`} onClick={() => { if (!state.providers.some((item) => item.type === 'chat')) { openSettings('models', 'chat-api'); setToast('先添加一个聊天模型接口，再选择模型。', 'error'); return; } setModelPickerOpen(true); }}><span>{current?.model || activeProvider?.model || '未连接模型'}</span><ChevronDown size={12} /></button>
-                <label className="composer-policy" title={`当前工作流：${activeWorkflow?.name || '未选择'} · 点击切换聊天配图策略`}>
+                <button type="button" className="composer-policy composer-policy-link" title={`生图设置 · 当前配图：${chatImagePolicy.label}`} aria-label="打开生图设置" onClick={() => openSettings('image')}>
                   <ImageIcon size={14} />
-                  <select value={chatImagePolicy.value} onChange={(event) => {
-                    const value = event.target.value;
-                    const option = chatImagePolicyOptions.find(([itemValue]) => itemValue === value);
-                    setState((old) => ({ ...old, settings: { ...old.settings, chatImageCount: value } }));
-                    setToast(`聊天配图已切换为「${option?.[1] || value}」。`, 'info');
-                  }} aria-label="聊天配图策略">
-                    {chatImagePolicyOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                  </select>
-                </label>
+                </button>
                 {activeImageProvider?.kind === 'comfyui' && <span className="composer-workflow-note" title={`当前聊天配图工作流：${activeWorkflow?.name || '未选择工作流'}`}>{activeWorkflow?.name || '未选工作流'}</span>}
                 {pluginInputActions.length > 0 && <div className="plugin-action-menu-wrap">
                   <button type="button" title="插件动作" onClick={() => setPluginMenuOpen((open) => !open)}><Plus size={15} /></button>
@@ -5867,5 +6886,6 @@ export default function App() {
       {toast.actionLabel && <button className="toast-action" onClick={() => { const action = toast.onAction; setToast(''); action?.(); }}>{toast.actionLabel}</button>}
       <button className="toast-close" onClick={() => setToast('')} title="关闭"><X size={14} /></button>
     </div>}
+    </div>
   </div>;
 }

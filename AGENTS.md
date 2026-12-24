@@ -17,7 +17,7 @@
 
 ```powershell
 npm install                 # 首次安装
-npm test                    # 595 项（34 个脚本：chat-images / models / image-prompt / import-compat / app-core / session-model / chat-meta / image-presets / texttools / provider-url / workflows-extra / workflow-open / security / role-guard / content-pack / worldinfo-extra / prompt-slots / prompt-budget / structured-memory / image-rule / data-root / user-identity / story-state / appearance-archive / worldbook-image / dev-tools / group-core / group-director / group-prompt / group-runner / group-modes / group-qq / group-settings / group-ui）
+npm test                    # 36 个脚本全部通过：chat-images / models / image-prompt / import-compat / app-core / session-model / chat-meta / image-presets / texttools / provider-url / workflows-extra / workflow-open / security / role-guard / content-pack / worldinfo-extra / prompt-slots / prompt-budget / structured-memory / image-rule / data-root / user-identity / story-state / appearance-archive / worldbook-image / dev-tools / group-core / group-director / group-prompt / group-media / group-private / group-runner / group-modes / group-qq / group-settings / group-ui
 npm run test:data-root      # 16 项数据目录/迁移/ComfyUI 探测纯逻辑测试（无 Electron）
 npm run test:worldbook-image # 18 项世界书优先生图测试（无 Electron）
 npm run test:dev-tools      # 14 项调试工具纯逻辑（参数/state 摘要/提示词验收/测试数据准备）
@@ -122,7 +122,7 @@ npm start
 截至 2026-12-24：
 
 - 仓库已初始化并推送；`main` 包含 UX 优化、双栏布局、生图高级参数收纳、导入兼容测试与工作流脱敏。
-- 测试：`npm test` 595 项（34 个脚本）+ `npm run test:workflows` 1 项，全部通过。
+- 测试：`npm test` 36 个脚本全部通过 + `npm run test:workflows` 1 项通过。
 - 第二批参考项目任务：T21 防出戏、T22 提示词槽位、T23 上下文预算、T24 世界书高级语义、T25 结构化长期记忆、T26 内容包核心已完成并验收；T27/T28 低优先登记。
 - T30 开放工作流导入 + 提示词节点手动映射已完成并验收：任意 API 格式工作流照收、未知节点原样透传、提示词节点可手动映射与搜索、主进程去掉强制 `CLIPTextEncode` 依赖；实现见 `改动记录/2026-12-23 T30-开放工作流导入.md`，测试见 `scripts/test-workflow-open.mjs`。
 - T31 便携数据目录 + 首次启动 ComfyUI 检测已完成并验收：数据根解析/回退、旧数据迁移计划与确认、首次启动卡片、本机 ComfyUI 短超时探测；实现见 `改动记录/2026-12-23 T31-便携数据目录与首次启动.md`，测试见 `scripts/test-data-root.mjs`（15 项）。T30 的 `workflowPrompt.cjs`、`src/workflows.js`、`src/workflows.jsx` 未被 T31 修改。
@@ -135,6 +135,7 @@ npm start
 - 群聊 MVP（G01–G07）已完成并提交（`069ac49`）：独立 `state.groupChats`、每成员不同接口/模型、导演调度/互聊上限/PASS/停止、成员独立角色卡/世界书/上下文、多 API 顺序执行与备用重试、侧栏群聊与群页面、G06 回复模式设置、G07 引用/@/公告/置顶/禁言/拍一拍/移除/删除撤回/未读/系统消息；G08 成本/用量纯逻辑、面板和测试已准备但未接入；G09–G17 未开始。实现记录见 `改动记录/2026-12-24 群聊MVP-G01-G07集成.md`；验收见 `改动记录/2026-12-24 群聊MVP-验收.md`。
 - 群聊单张角色卡 + UI 简洁化（2026-12-24）：群级 `personaId`/`settings.singleRoleCard`；新建群只选一张角色卡，软件从已启用世界书自动识别角色（过滤用户/共享 GM 卡），成员可分别绑定不同接口/模型；共享 GM 卡只作世界观背景、成员只扮演自己（提示词去 GM/旁白/替他人写动作）；群聊页顶部精简、成员栏默认收起、成员/消息操作收进“…”菜单、设置分基础/互动/高级；G05–G07 功能保留。记录：`改动记录/2026-12-24 群聊单张角色卡-核心与提示词.md`、`...界面与简洁化.md`、`...验收与整合.md`。真实测试：`星澄学园` 单卡自动识别 4 角色，选秦书瑶（量 3.6）+苏惜妍（次 3.8 flash）建群；@、AI 互聊、落盘正常；3.8 flash 回复干净，3.6 仍出现 GM 式 `【…】/【推进】` 段落（角色越界风险仍在，见验收记录）。`npm test` 595 项 / 34 脚本。
 - 调试工具 D01–D05 已验收并修复（`debug-review`）：`scripts/dev-cdp.mjs`（launch/attach/state/send/wait/prompts/set-model/stop/screenshot/close，Node 内置 fetch+WebSocket，无新依赖）、`scripts/dev-app.mjs`（`MINGLE_DEV_URL` 开发模式 + `npm run dev:app`，React/CSS HMR）、`scripts/prepare-test-data.mjs`（隔离测试数据一键准备）、`settings.imageDryRun` 提示词测试模式（仅 `MINGLE_DEV_TOOLS=1` 生效，不建生图任务）、`scripts/dev-scenarios.mjs` 批量场景报告（可选）。实现/验收见 `scripts/dev-cdp.md`、`改动记录/2026-12-24 调试工具.md`，测试见 `scripts/test-dev-tools.mjs`（14 项）+ `test-security` 17 项；`npm test` 595 项 / 34 脚本。风险：选择器依赖界面类名；最小化截图可能黑图；`eval` 可执行页面 JS；不要对正式数据/发布版使用。
+- 群聊小手机（2026-12-24）：角色资料右侧抽屉（资料/相册/动态/私聊/密语）、成员头像手动批量生成（用成员绑定的聊天模型生成提示词，落盘 `avatars/group-*`）、角色发图默认允许主动（` ```img ` 解析→群图片任务→消息图片卡片/点击大图复用 ImageDetailModal）、用户↔AI 私聊 + AI↔AI 密语/公开泄露（`state.groupPrivateChats` 独立存储、不进入群公开记录/导演/摘要、可公开到群）、私聊用量计入群用量；新增 `groupMedia.js` / `groupPrivate.js` / `GroupMemberDrawer.jsx`，测试 `test-group-media` 17 / `test-group-private` 19；真实模型与界面未抽样。记录：`改动记录/2026-12-24 群聊小手机-资料头像发图私聊.md`。
 - 便携包：`release-package/Mingle AI-0.1.0-win.zip`（本地构建，不入库）。
 - 可继续优化的方向见 `改动记录/2026-12-23 UX体验优化记录.md` 与 `2026-12-23 第二轮界面与导入优化.md` 的“未完成/后续”：
   - 设置搜索字段级定位

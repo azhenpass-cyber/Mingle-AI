@@ -6,6 +6,8 @@ import {
   buildGroupMemberMessages,
   buildGroupMemberPrompt,
   buildGroupSummaryMessages,
+  cleanGroupMemberOutput,
+  detectGroupGmOutput,
   formatGroupTranscript,
   groupReplyModeLabel,
   mentionNamesOf,
@@ -1240,7 +1242,10 @@ test('旧多角色卡群兼容：成员各自不同角色卡时，即使 singleR
   assert.match(qin.system, /PERSONA_QIN_CARD/);
   assert.equal(qin.system.includes('【共享角色卡原文'), false);
   assert.equal(qin.system.includes('不适用于群聊'), false);
-  assert.equal(qin.system.includes('NPC 状态栏'), false);
+  assert.equal(qin.system.includes('共享角色卡'), false);
+  // 通用输出格式约束对所有群模式生效（禁止【】小节标题/旁白/推进/选项/状态栏）
+  assert.match(qin.system, /输出格式·最高优先级/);
+  assert.match(qin.system, /禁止旁白、剧情推进、行动选项、NPC 状态栏/);
   assert.equal(qin.worldbook.ownReference, undefined);
   assert.match(qin.system, /你现在唯一的群成员身份是「秦书瑶」/);
   assert.match(qin.system, /【角色卡】\n你是秦书瑶/);
@@ -1305,6 +1310,135 @@ test('单张角色卡：调用提示词后不修改入参数据', () => {
   buildGroupMemberPrompt({ group, member: group.members[1], state, transcript: messages });
   buildGroupMemberMessages({ group, member: group.members[2], state, transcript: messages });
   assert.equal(JSON.stringify({ group, state, messages }), before);
+});
+
+test('群聊成员输出清理：去掉【推进/旁白/状态栏】等 GM 结构，保留角色本人发言', () => {
+  const raw = '【温柔答应】秦书瑶笑着点头：“好啊，我陪你去。”\n【询问偏好】她偏头问：“你想吃甜的还是咸的？”\n【推进·前往食堂】傍晚，众人一起走向食堂。\n旁白：阿振走在前面，书瑶跟在后面。\n好感度：+5\n1. 去食堂\n2. 回宿舍';
+  assert.equal(detectGroupGmOutput(raw).gm, true);
+  const cleaned = cleanGroupMemberOutput(raw, { memberName: '秦书瑶', names: ['秦书瑶'] });
+  assert.match(cleaned, /秦书瑶笑着点头/);
+  assert.match(cleaned, /甜的.*咸的/);
+  assert.equal(cleaned.includes('推进'), false);
+  assert.equal(cleaned.includes('旁白'), false);
+  assert.equal(cleaned.includes('好感度'), false);
+  assert.equal(cleaned.includes('众人一起'), false);
+  assert.equal(cleaned.includes('【温柔答应】'), false);
+  assert.equal(cleaned.includes('【询问偏好】'), false);
+  assert.equal(cleaned.includes('1. 去食堂'), false);
+  assert.equal(cleaned.includes('2. 回宿舍'), false);
+});
+
+test('群聊成员输出清理：纯 GM/旁白内容返回空；正常回复保留；去掉名字前缀', () => {
+  assert.equal(detectGroupGmOutput('正常聊天：今晚吃什么？').gm, false);
+  assert.equal(cleanGroupMemberOutput('正常聊天：今晚吃什么？'), '正常聊天：今晚吃什么？');
+  const pureGm = '【旁白】夜色降临，众人来到食堂。\n<status>好感度：+5</status>';
+  assert.equal(detectGroupGmOutput(pureGm).gm, true);
+  assert.equal(cleanGroupMemberOutput(pureGm, { memberName: '秦书瑶' }), '');
+  assert.equal(cleanGroupMemberOutput('秦书瑶：大家好呀', { memberName: '秦书瑶', names: ['秦书瑶'] }), '大家好呀');
+  assert.equal(cleanGroupMemberOutput('PASS'), 'PASS');
+  // 普通方括号/链接不误删
+  assert.equal(cleanGroupMemberOutput('我看了看[食堂](地图)的方向，说：“走吧。”'), '我看了看[食堂](地图)的方向，说：“走吧。”');
+});
+
+test('群聊成员提示词包含禁止 GM 小节/旁白/推进的输出格式约束', () => {
+  const { group, state, messages } = createSharedFixtures();
+  const member = group.members[0];
+  const prompt = buildGroupMemberPrompt({ group, member, state, transcript: messages });
+  assert.match(prompt.system, /输出格式·最高优先级/);
+  assert.match(prompt.system, /禁止使用【】或 \[\] 做小节标题/);
+  assert.match(prompt.system, /禁止旁白、剧情推进、行动选项/);
+  assert.match(prompt.messages[1].content, /禁止【】\/\[\] 小节标题/);
+});
+
+test('成员提示词默认按 auto 注入发图规则，off 时不注入且不含旧 <image> 格式', () => {
+  const auto = buildQin();
+  const sys = auto.system;
+  assert.match(sys, /【群聊发图规则/);
+  assert.match(sys, /```img/);
+  assert.match(sys, /"title":"5-12字中文画面标题","characters":\["角色名"\],"prompt":"英文逗号标签"/);
+  assert.match(sys, /最多 1 张/);
+  assert.match(sys, /可以主动发图/);
+  assert.match(sys, /不要每轮都发/);
+  assert.match(sys, /无衣物角色禁止添加任何衣物/);
+  assert.equal(sys.includes('<image'), false, '不应提示旧 <image> 格式');
+
+  const { group, state, messages } = createFixtures();
+  const offGroup = { ...group, settings: { ...group.settings, memberImageMode: 'off' } };
+  const off = buildGroupMemberPrompt({ group: offGroup, member: offGroup.members[0], state, transcript: messages });
+  assert.equal(off.system.includes('【群聊发图规则'), false);
+  assert.equal(off.system.includes('```img'), false);
+});
+
+test('成员提示词 asked 模式只在用户明确要求时发图，张数按 memberImageMaxPerTurn', () => {
+  const { group, state, messages } = createFixtures();
+  const askedGroup = {
+    ...group,
+    settings: { ...group.settings, memberImageMode: 'asked', memberImageMaxPerTurn: 3 },
+  };
+  const asked = buildGroupMemberPrompt({ group: askedGroup, member: askedGroup.members[0], state, transcript: messages });
+  assert.match(asked.system, /只有用户在这轮明确要求你发图、要照片\/自拍\/表情包时才可以发图/);
+  assert.match(asked.system, /最多 3 张/);
+  assert.equal(asked.system.includes('可以主动发图'), false);
+});
+
+test('发图规则使用成员自己的外观档案，不把其他成员/群主外观写进自己的规则', () => {
+  const su = buildSharedPrompt('苏惜妍');
+  const ruleStart = su.system.indexOf('【群聊发图规则');
+  assert.ok(ruleStart >= 0);
+  const rule = su.system.slice(ruleStart);
+  assert.match(rule, /【角色外观档案约束（生图必须遵守）】/);
+  assert.match(rule, /苏惜妍.*brown eyes/);
+  assert.equal(rule.includes('violet eyes'), false);
+  assert.equal(rule.includes('dark eyes'), false);
+
+  const qin = buildSharedPrompt('秦书瑶');
+  const qinRuleStart = qin.system.indexOf('【群聊发图规则');
+  assert.ok(qinRuleStart >= 0);
+  const qinRule = qin.system.slice(qinRuleStart);
+  assert.equal(qinRule.includes('【角色外观档案约束'), false, '无自己档案时不注入其他角色外观约束');
+  assert.equal(qinRule.includes('brown eyes'), false);
+  assert.equal(qinRule.includes('violet eyes'), false);
+  assert.equal(qinRule.includes('dark eyes'), false);
+});
+
+test('成员提示词默认包含密语格式与已启用对象；whisperEnabled=false 时不包含', () => {
+  const qin = buildQin();
+  assert.match(qin.system, /<<whisper to="群名片">>内容<<\/whisper>>/);
+  assert.match(qin.system, /可密语对象（已启用成员）：林兰馨/);
+  assert.equal(qin.system.includes('可密语对象（已启用成员）：秦书瑶'), false);
+
+  const su = buildSharedPrompt('苏惜妍');
+  assert.match(su.system, /可密语对象（已启用成员）：林兰馨、秦书瑶；/);
+  assert.equal(su.system.includes('可密语对象（已启用成员）：林兰馨、秦书瑶、苏惜妍'), false);
+
+  const { group, state, messages } = createFixtures();
+  const noWhisper = buildGroupMemberPrompt({
+    group: { ...group, settings: { ...group.settings, whisperEnabled: false } },
+    member: group.members[0],
+    state,
+    transcript: messages,
+  });
+  assert.equal(noWhisper.system.includes('<<whisper'), false);
+  assert.equal(noWhisper.system.includes('可密语对象'), false);
+});
+
+test('密语只对已启用成员使用：未启用成员不出现在可密语对象中', () => {
+  const { group, state, messages } = createFixtures();
+  const disabledLin = { ...group.members[1], enabled: false };
+  const newMember = {
+    ...group.members[1], id: 'gm-new', name: '新成员', aliases: [], enabled: true, muted: false,
+    identity: '', relation: '', personaId: 'persona-lin',
+  };
+  const customGroup = { ...group, members: [group.members[0], disabledLin, newMember] };
+  const prompt = buildGroupMemberPrompt({
+    group: customGroup,
+    member: customGroup.members[0],
+    state,
+    transcript: messages,
+  });
+  assert.match(prompt.system, /<<whisper to="群名片">>内容<<\/whisper>>/);
+  assert.match(prompt.system, /可密语对象（已启用成员）：新成员；/);
+  assert.equal(/可密语对象（已启用成员）：[^\n]*林兰馨/.test(prompt.system), false);
 });
 
 console.log(`\n${passed} 项群成员提示词测试全部通过。`);

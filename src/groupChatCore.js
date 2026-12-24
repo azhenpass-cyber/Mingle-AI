@@ -31,6 +31,13 @@ export const MAX_SUMMARY_CHARS = 20000;
 export const GROUP_MEMBER_SOURCES = Object.freeze(['worldbook', 'persona', 'manual']);
 /** 自动识别时保留的外观标签最大长度。 */
 export const MAX_APPEARANCE_TAGS_CHARS = 4000;
+/** 成员资料（签名/简介/标签）与头像字段上限。 */
+export const MAX_PROFILE_SIGNATURE_CHARS = 120;
+export const MAX_PROFILE_BIO_CHARS = 2000;
+export const MAX_PROFILE_TAGS = 20;
+export const MAX_PROFILE_TAG_CHARS = 40;
+export const MAX_AVATAR_PROMPT_CHARS = 2000;
+export const MAX_AVATAR_FILE_CHARS = 2000;
 
 export const GROUP_LIMITS = Object.freeze({
   groups: MAX_GROUP_CHATS,
@@ -44,11 +51,19 @@ export const GROUP_LIMITS = Object.freeze({
   worldBooksPerMember: MAX_WORLDBOOKS_PER_MEMBER,
   announcementChars: MAX_ANNOUNCEMENT_CHARS,
   summaryChars: MAX_SUMMARY_CHARS,
+  profileSignatureChars: MAX_PROFILE_SIGNATURE_CHARS,
+  profileBioChars: MAX_PROFILE_BIO_CHARS,
+  profileTags: MAX_PROFILE_TAGS,
+  profileTagChars: MAX_PROFILE_TAG_CHARS,
+  avatarPromptChars: MAX_AVATAR_PROMPT_CHARS,
+  avatarFileChars: MAX_AVATAR_FILE_CHARS,
 });
 
 export const GROUP_REPLY_MODES = Object.freeze(['mention', 'smart', 'all', 'free']);
 export const GROUP_DIRECTOR_MODES = Object.freeze(['rules', 'llm']);
 export const GROUP_SENDER_TYPES = Object.freeze(['user', 'bot', 'system']);
+export const GROUP_AVATAR_STATUSES = Object.freeze(['none', 'generating', 'ready', 'error']);
+export const GROUP_MEMBER_IMAGE_MODES = Object.freeze(['off', 'asked', 'auto']);
 /** skipped 供 G04 标记 PASS（不进入正文/上下文，但可计一次调用）。 */
 export const GROUP_MESSAGE_STATUSES = Object.freeze(['done', 'streaming', 'error', 'stopped', 'skipped']);
 export const GROUP_MEMBER_COLORS = Object.freeze(['#337f74', '#ca7158', '#5576ad', '#9368a4', '#a77a36', '#52616b']);
@@ -59,6 +74,7 @@ const DEFAULT_MEMBER_NAME = '成员';
 const SUMMARY_PLACEHOLDER_ID = 'msg-summary-omitted';
 const SUMMARY_PLACEHOLDER_PREFIX = '更早的 ';
 const SECRET_KEY_RE = /^(api[-_]?key|apikey|secret[-_]?key|access[-_]?token)$/i;
+const AVATAR_SECRET_KEY_RE = /^(api[-_]?key|apikey|secret[-_]?key|access[-_]?token|refresh[-_]?token|token|authorization|password|passwd|cookie|session[-_]?id)$/i;
 const HARD_LIMITS = Object.freeze({
   groups: 500,
   members: 500,
@@ -179,9 +195,59 @@ function colorFor(seed) {
 // 归一化
 // ---------------------------------------------------------------------------
 
+function stripSensitiveKeys(value, depth = 0) {
+  if (!value || typeof value !== 'object' || depth > 12) return value;
+  if (Array.isArray(value)) {
+    for (const item of value) stripSensitiveKeys(item, depth + 1);
+    return value;
+  }
+  for (const key of Object.keys(value)) {
+    if (AVATAR_SECRET_KEY_RE.test(key)) {
+      delete value[key];
+      continue;
+    }
+    stripSensitiveKeys(value[key], depth + 1);
+  }
+  return value;
+}
+
+function cloneSafeObject(value) {
+  if (!isObject(value)) return {};
+  const copied = cloneData(value);
+  if (!isObject(copied)) return {};
+  return stripSensitiveKeys(copied);
+}
+
+/** 归一化成员资料（个性签名、简介、标签、封面图、更新时间）；不修改入参。 */
+export function normalizeGroupProfile(raw) {
+  const src = isObject(raw) ? raw : {};
+  const rawTags = Array.isArray(src.tags)
+    ? src.tags
+    : (typeof src.tags === 'string' ? src.tags.split(/[，,、;；\n]/) : []);
+  const tags = [];
+  const seen = new Set();
+  for (const item of rawTags) {
+    const tag = clip(item, MAX_PROFILE_TAG_CHARS);
+    if (!tag) continue;
+    const key = tag.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    tags.push(tag);
+    if (tags.length >= MAX_PROFILE_TAGS) break;
+  }
+  return {
+    signature: clip(src.signature, MAX_PROFILE_SIGNATURE_CHARS),
+    bio: asText(src.bio).trim().slice(0, MAX_PROFILE_BIO_CHARS),
+    tags,
+    coverImageId: clip(src.coverImageId ?? src.coverImage, 160),
+    updatedAt: timeOrNow(src.updatedAt, ''),
+  };
+}
+
 /** 群的默认设置；只保留白名单字段，非法值回退默认，未知字段（含 apiKey）丢弃。 */
 export function normalizeGroupSettings(raw) {
   const src = isObject(raw) ? raw : {};
+  const memberImageModeRaw = asText(src.memberImageMode).trim().toLowerCase();
   return {
     replyMode: GROUP_REPLY_MODES.includes(src.replyMode) ? src.replyMode : 'smart',
     allowBotToBot: boolOr(src.allowBotToBot, true),
@@ -195,10 +261,16 @@ export function normalizeGroupSettings(raw) {
     contextMessages: intInRange(src.contextMessages, 30, 1, 200),
     maxMessageChars: intInRange(src.maxMessageChars, 1200, 100, 10000),
     eventCardsEnabled: boolOr(src.eventCardsEnabled, false),
-    privateChatEnabled: boolOr(src.privateChatEnabled, false),
+    privateChatEnabled: boolOr(src.privateChatEnabled, true),
     costTracking: boolOr(src.costTracking, true),
     // 单张角色卡模式：新群默认 true；旧群缺失时由 normalizeGroupChat 按成员角色卡分布推断。
     singleRoleCard: boolOr(src.singleRoleCard, true),
+    memberImageMode: GROUP_MEMBER_IMAGE_MODES.includes(memberImageModeRaw) ? memberImageModeRaw : 'auto',
+    memberImageMaxPerTurn: intInRange(src.memberImageMaxPerTurn, 1, 1, 4),
+    memberImageCooldownTurns: intInRange(src.memberImageCooldownTurns, 3, 0, 20),
+    memberAvatarAuto: boolOr(src.memberAvatarAuto, false),
+    momentsEnabled: boolOr(src.momentsEnabled, true),
+    whisperEnabled: boolOr(src.whisperEnabled, true),
   };
 }
 
@@ -257,6 +329,11 @@ export function normalizeGroupMember(raw) {
   const autoDetected = boolOr(raw.autoDetected, false);
   const rawSource = asText(raw.source).trim().toLowerCase();
   const source = GROUP_MEMBER_SOURCES.includes(rawSource) ? rawSource : (autoDetected ? 'worldbook' : '');
+  const avatar = asText(raw.avatar).trim();
+  const rawAvatarStatus = asText(raw.avatarStatus).trim().toLowerCase();
+  const avatarStatus = GROUP_AVATAR_STATUSES.includes(rawAvatarStatus)
+    ? rawAvatarStatus
+    : (avatar ? 'ready' : 'none');
   return {
     id,
     name,
@@ -269,7 +346,12 @@ export function normalizeGroupMember(raw) {
     model: clip(raw.model, 200),
     fallbackProviderId: clip(raw.fallbackProviderId, 160),
     fallbackModel: clip(raw.fallbackModel, 200),
-    avatar: asText(raw.avatar).trim(),
+    avatar,
+    avatarFile: asText(raw.avatarFile).trim().slice(0, MAX_AVATAR_FILE_CHARS),
+    avatarStatus,
+    avatarPrompt: clip(raw.avatarPrompt, MAX_AVATAR_PROMPT_CHARS),
+    avatarMeta: cloneSafeObject(raw.avatarMeta),
+    profile: normalizeGroupProfile(raw.profile),
     color: /^#[0-9a-f]{3,8}$/i.test(rawColor) ? rawColor : colorFor(name),
     enabled: boolOr(raw.enabled, true),
     muted: boolOr(raw.muted, false),
@@ -341,16 +423,26 @@ function normalizeUsage(raw) {
     estimatedCost: nonNegNumber(src.estimatedCost),
     byMember: {},
   };
+  // 群聊小手机：私聊/密语用量细分字段（private*）原样保留；为 0 时不写入，兼容旧数据与测试。
+  for (const key of ['privateTurns', 'privatePromptTokens', 'privateCompletionTokens', 'privateEstimatedCost']) {
+    const value = nonNegNumber(src[key]);
+    if (value > 0) out[key] = key === 'privateEstimatedCost' ? value : Math.floor(value);
+  }
   if (isObject(src.byMember)) {
     for (const [key, row] of Object.entries(src.byMember)) {
       const memberId = clip(key, 160);
       if (!memberId || !isObject(row)) continue;
-      out.byMember[memberId] = {
+      const memberRow = {
         turns: nonNegInt(row.turns),
         promptTokens: nonNegInt(row.promptTokens),
         completionTokens: nonNegInt(row.completionTokens),
         cost: nonNegNumber(row.cost),
       };
+      for (const subKey of ['privateTurns', 'privatePromptTokens', 'privateCompletionTokens', 'privateCost']) {
+        const value = nonNegNumber(row[subKey]);
+        if (value > 0) memberRow[subKey] = subKey === 'privateCost' ? value : Math.floor(value);
+      }
+      out.byMember[memberId] = memberRow;
     }
   }
   return out;

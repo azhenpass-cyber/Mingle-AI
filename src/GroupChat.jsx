@@ -1,12 +1,15 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  AtSign, Bot, ChevronDown, ChevronLeft, CircleAlert, Info, LoaderCircle, Megaphone, Pencil, Plus, RefreshCw,
+  AtSign, Bot, ChevronDown, ChevronLeft, CircleAlert, Info, LoaderCircle, Lock, Megaphone, Pencil, Plus, RefreshCw,
   Send, Settings2, Square, Trash2, Users, X,
 } from 'lucide-react';
 import { Markdown } from './markdown.jsx';
 import { useModalA11y } from './modalA11y.js';
 import { confirmDialog } from './confirm.js';
 import GroupChatModesPanel from './GroupChatModesPanel.jsx';
+import GroupMemberDrawer, { GroupImageLightbox } from './GroupMemberDrawer.jsx';
+import { imageSrc } from './imageModel.js';
+import { countMemberUnread } from './groupPrivate.js';
 import {
   GroupAnnouncementPanel,
   GroupMemberActions,
@@ -241,6 +244,17 @@ function MemberAvatar({ member, persona, size = 30, className = 'group-avatar gr
       size={size}
       className={className}
     />
+  );
+}
+
+/** 成员头像右上角的私聊/密语未读红点；没有未读时不渲染。 */
+function UnreadDot({ count }) {
+  const value = Number(count) || 0;
+  if (value <= 0) return null;
+  return (
+    <span className="group-avatar-unread" aria-label={`${value} 条未读私聊`}>
+      {value > 99 ? '99+' : value}
+    </span>
   );
 }
 
@@ -507,6 +521,7 @@ function GroupEditorModal({
   mode, group, personas = [], providers = [], settings = {}, worldBooks = [],
   onClose, onSave, onDelete, onOpenCharacters, onOpenSettings,
   running = false, stopping = false, activeSpeakerName = '', remainingTurns = null, onStop,
+  onGenerateAvatars, onToast,
 }) {
   const chatProviders = useMemo(() => (Array.isArray(providers) ? providers : []).filter((provider) => provider && provider.type === 'chat'), [providers]);
   const personaById = useMemo(() => new Map((Array.isArray(personas) ? personas : []).map((persona) => [persona.id, persona])), [personas]);
@@ -644,7 +659,9 @@ function GroupEditorModal({
           setTab('basic');
           return;
         }
+        const source = row.source || {};
         members.push({
+          ...source,
           ...(row.id ? { id: row.id } : {}),
           name: cleanMemberName,
           // personaName 留空：共享角色卡是群的世界观/主持卡，不是成员身份，避免 @ 命中所有成员。
@@ -658,8 +675,8 @@ function GroupEditorModal({
           autoDetected: true,
           aliases: Array.isArray(row.aliases) ? row.aliases : [],
           worldBookIds: Array.isArray(row.worldBookIds) ? row.worldBookIds : [],
-          avatar: '',
-          color: row.color || '',
+          avatar: source.avatar || row.avatar || '',
+          color: row.color || source.color || '',
         });
       } else {
         const rowPersona = personaById.get(row.personaId) || null;
@@ -938,6 +955,10 @@ function GroupEditorModal({
                 activeSpeakerName={activeSpeakerName}
                 remainingTurns={remainingTurns}
                 part="interaction"
+                group={group}
+                members={groupMembers}
+                onGenerateAvatars={onGenerateAvatars}
+                onToast={onToast}
               />
             </section>
           )}
@@ -953,6 +974,10 @@ function GroupEditorModal({
                 activeSpeakerName={activeSpeakerName}
                 remainingTurns={remainingTurns}
                 part="advanced"
+                group={group}
+                members={groupMembers}
+                onGenerateAvatars={onGenerateAvatars}
+                onToast={onToast}
               />
             </section>
           )}
@@ -979,6 +1004,9 @@ export default function GroupChat({
   state, groups = [], activeGroupId = '', createSignal = 0,
   onSelectGroup, onBack, onChangeGroups, onOpenSettings, onToast, onBackToChat,
   runBurst, cancelBurst, onCreateSignalHandled,
+  privateThreads = [], privateBusyThreadId = '',
+  onSendPrivateMessage, onStopPrivateMessage, onMarkPrivateRead, onClearPrivateMessage, onPublishPrivateMessage,
+  onGenerateAvatar, onGenerateAvatars, onOpenImage, onRetryGroupImage,
 }) {
   const personas = Array.isArray(state?.personas) ? state.personas : [];
   const providers = Array.isArray(state?.providers) ? state.providers : [];
@@ -993,6 +1021,21 @@ export default function GroupChat({
   const group = safeGroups.find((item) => item.id === activeGroupId) || null;
   const members = Array.isArray(group?.members) ? group.members : [];
   const membersById = useMemo(() => new Map(members.map((member) => [member.id, member])), [members]);
+  const stateImagesById = useMemo(
+    () => new Map((Array.isArray(state?.images) ? state.images : []).filter((item) => item && item.id).map((item) => [String(item.id), item])),
+    [state?.images],
+  );
+  const memberUnreadById = useMemo(() => {
+    const map = new Map();
+    if (!group?.id) return map;
+    for (const member of members) {
+      if (!member?.id) continue;
+      let count = 0;
+      try { count = Number(countMemberUnread(privateThreads, group.id, member.id)) || 0; } catch { count = 0; }
+      if (count > 0) map.set(member.id, count);
+    }
+    return map;
+  }, [privateThreads, group?.id, members]);
   const streamingMessages = useMemo(() => (group?.messages || []).filter((message) => message?.senderType === 'bot' && isStreamingMessage(message)), [group?.messages]);
   const visibleMessages = useMemo(() => visibleMessagesOf(group), [group?.messages]);
   const enabledMembers = useMemo(() => members.filter((member) => member.enabled !== false && member.muted !== true), [members]);
@@ -1016,6 +1059,8 @@ export default function GroupChat({
   const [stoppingGroupId, setStoppingGroupId] = useState('');
   const [typing, setTyping] = useState({ groupId: '', memberId: '', name: '' });
   const [runnerMissing, setRunnerMissing] = useState(false);
+  const [drawer, setDrawer] = useState(null);
+  const [imagePreview, setImagePreview] = useState(null);
 
   const textareaRef = useRef(null);
   const messageListRef = useRef(null);
@@ -1140,6 +1185,8 @@ export default function GroupChat({
   }, [createSignal]);
 
   function openEditor(next) {
+    setDrawer(null);
+    setMembersOpen(false);
     setEditor(next);
   }
 
@@ -1282,9 +1329,17 @@ export default function GroupChat({
     setMentionIndex(0);
     setMembersOpen(false);
     setAnnouncementOpen(false);
+    setDrawer(null);
+    setImagePreview(null);
     setTyping((previous) => (previous.groupId === activeGroupId ? previous : { groupId: '', memberId: '', name: '' }));
     stickRef.current = true;
   }, [activeGroupId]);
+
+  // 抽屉对应的成员被移出群聊或切换群后自动收起。
+  useEffect(() => {
+    if (!drawer) return;
+    if (!group || !members.some((member) => member.id === drawer.memberId)) setDrawer(null);
+  }, [drawer, group, members]);
 
   useLayoutEffect(() => {
     const el = textareaRef.current;
@@ -1759,6 +1814,204 @@ export default function GroupChat({
     if (result.changed) commitGroups((previous) => replaceGroupInList(previous, result.group));
   }
 
+  /* ---------- 成员小手机 / 群图片 ---------- */
+
+  function openMemberDrawer(memberOrId, tab = 'profile') {
+    const id = typeof memberOrId === 'string' ? memberOrId : memberOrId?.id;
+    if (!id || !group) return;
+    setMembersOpen(false);
+    setDrawer({ memberId: id, tab });
+  }
+
+  function handleOpenMemberProfile(memberId) {
+    const target = membersById.get(memberId);
+    if (target) openMemberDrawer(target, 'profile');
+  }
+
+  function handleOpenMemberPrivate(memberId) {
+    const target = membersById.get(memberId);
+    if (target) openMemberDrawer(target, 'private');
+  }
+
+  function handleDrawerMention(member) {
+    if (!member) return;
+    setDrawer(null);
+    insertMemberMention(member);
+  }
+
+  function openWhisperForMember(targetId, fallbackMember) {
+    const target = targetId ? membersById.get(targetId) : null;
+    const openTarget = target || fallbackMember;
+    if (openTarget) openMemberDrawer(openTarget, 'whisper');
+  }
+
+  function handleSaveMemberProfile(memberId, patch) {
+    if (!group || !memberId || !patch || typeof patch !== 'object') return;
+    const clean = {};
+    if (Object.prototype.hasOwnProperty.call(patch, 'signature')) clean.signature = String(patch.signature || '').trim().slice(0, 120);
+    if (Object.prototype.hasOwnProperty.call(patch, 'bio')) clean.bio = String(patch.bio || '').trim().slice(0, 600);
+    if (Object.prototype.hasOwnProperty.call(patch, 'tags')) {
+      clean.tags = (Array.isArray(patch.tags) ? patch.tags : [])
+        .map((tag) => String(tag || '').trim())
+        .filter(Boolean)
+        .slice(0, 12);
+    }
+    clean.updatedAt = isoNow();
+    const targetGroupId = group.id;
+    let found = false;
+    commitGroups((previous) => previous.map((item) => {
+      if (item.id !== targetGroupId) return item;
+      const list = Array.isArray(item.members) ? item.members : [];
+      if (!list.some((entry) => entry.id === memberId)) return item;
+      found = true;
+      return {
+        ...item,
+        members: list.map((entry) => {
+          if (entry.id !== memberId) return entry;
+          const currentProfile = entry.profile && typeof entry.profile === 'object' ? entry.profile : {};
+          return { ...entry, profile: { ...currentProfile, ...clean } };
+        }),
+        updatedAt: isoNow(),
+      };
+    }));
+    if (found) notify('成员资料已保存。', 'success');
+  }
+
+  /** 把消息/相册里的图片引用解析成 state.images 对象或临时对象（只有 file 时用本地图片协议预览）。 */
+  function resolveImageObject(imageLike) {
+    if (!imageLike) return null;
+    if (typeof imageLike === 'string') return resolveImageObject({ imageId: imageLike, file: imageLike });
+    const imageId = String(imageLike.imageId || imageLike.id || '').trim();
+    const found = imageId ? stateImagesById.get(imageId) : null;
+    if (found) return { image: found, source: 'state' };
+    const file = String(imageLike.file || '').trim();
+    if (!imageId && !file) return null;
+    const temp = {
+      id: imageId || `group-image-${file}`,
+      file: file || (imageId.includes('.') ? imageId : ''),
+      title: imageLike.title || '',
+      prompt: imageLike.prompt || '',
+      width: imageLike.width || 0,
+      height: imageLike.height || 0,
+    };
+    return { image: temp, source: 'temp' };
+  }
+
+  function openImageObject(imageLike) {
+    const resolved = resolveImageObject(imageLike);
+    if (!resolved) {
+      notify('图片文件不可用。', 'info');
+      return;
+    }
+    if (typeof onOpenImage === 'function') {
+      onOpenImage(resolved.image);
+      return;
+    }
+    const src = imageSrc(resolved.image);
+    if (!src) {
+      notify('图片文件不可用。', 'info');
+      return;
+    }
+    setImagePreview({ image: resolved.image, src, caption: resolved.image.title || '' });
+  }
+
+  function renderMessageImage(imageInput, message, index) {
+    const image = typeof imageInput === 'string' ? { file: imageInput } : imageInput;
+    if (!image || typeof image !== 'object') return null;
+    const status = image.status === 'queued' || image.status === 'running' || image.status === 'error' ? image.status : 'done';
+    const key = `${message.id}-img-${image.imageId || image.id || index}`;
+    const title = image.title || '';
+    if (status === 'queued' || status === 'running') {
+      return (
+        <div className={`group-msg-image is-loading is-${status}`} key={key} title={title || (status === 'queued' ? '排队中' : '生成中')}>
+          <LoaderCircle className="spin" size={20} aria-hidden="true" />
+          <span>{status === 'queued' ? '排队中…' : '生成中…'}</span>
+          {title ? <em>{title}</em> : null}
+        </div>
+      );
+    }
+    if (status === 'error') {
+      const retryable = typeof onRetryGroupImage === 'function' && message.id;
+      const imageKey = image.imageId || image.id || '';
+      return (
+        <div className="group-msg-image is-error" key={key} title={image.error || '生成失败'}>
+          <CircleAlert size={18} aria-hidden="true" />
+          <span>生成失败</span>
+          {title ? <em>{title}</em> : null}
+          {retryable ? (
+            <button
+              type="button"
+              className="group-msg-image-retry"
+              title="重试这张图片"
+              disabled={activeBusy}
+              onClick={() => onRetryGroupImage(group?.id || '', message.id, imageKey)}
+            >
+              <RefreshCw size={11} aria-hidden="true" />重试
+            </button>
+          ) : null}
+        </div>
+      );
+    }
+    const resolved = resolveImageObject(image);
+    const src = resolved ? imageSrc(resolved.image) : '';
+    if (!src) {
+      return (
+        <div className="group-msg-image is-missing" key={key}>
+          <CircleAlert size={16} aria-hidden="true" />
+          <span>图片不可用</span>
+        </div>
+      );
+    }
+    return (
+      <button
+        type="button"
+        className="group-msg-image is-done"
+        key={key}
+        title={title || '查看大图'}
+        onClick={() => openImageObject(image)}
+      >
+        <img src={src} alt={title || '群聊图片'} loading="lazy" />
+        {title ? <span className="group-msg-image-cap">{title}</span> : null}
+      </button>
+    );
+  }
+
+  function renderMessageImages(message) {
+    const list = Array.isArray(message?.images) ? message.images.filter(Boolean) : [];
+    if (!list.length) return null;
+    const layoutClass = list.length === 1 ? 'is-single' : (list.length <= 4 ? 'is-grid' : 'is-grid is-many');
+    return (
+      <div className={`group-msg-images ${layoutClass}`}>
+        {list.map((image, index) => renderMessageImage(image, message, index))}
+      </div>
+    );
+  }
+
+  function renderMessageWhispers(message, fallbackMember) {
+    const list = Array.isArray(message?.meta?.whispers) ? message.meta.whispers.filter(Boolean) : [];
+    if (!list.length) return null;
+    return (
+      <div className="group-msg-whispers">
+        {list.map((item, index) => {
+          const targetId = String(item?.toMemberId || '');
+          const targetName = item?.toName || (targetId ? (membersById.get(targetId)?.name || '对方') : '对方');
+          return (
+            <button
+              type="button"
+              className="group-whisper-chip"
+              key={`${message.id}-whisper-${targetId || index}`}
+              title="点击查看密语"
+              onClick={() => openWhisperForMember(targetId, fallbackMember)}
+            >
+              <Lock size={11} aria-hidden="true" />
+              <span>对 {targetName} 说了悄悄话</span>
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
+
   /* ---------- 消息渲染 ---------- */
 
   const thinkingMemberIds = useMemo(() => {
@@ -1825,6 +2078,7 @@ export default function GroupChat({
               <GroupReplyQuote group={group} replyTo={message.replyTo} onJump={jumpToMessage} />
             ) : null}
             <div className="group-msg-bubble group-msg-user-bubble">{message.content}</div>
+            {renderMessageImages(message)}
             <div className="group-g07-msg-tools">
               <GroupMessageActions
                 group={group}
@@ -1863,10 +2117,34 @@ export default function GroupChat({
         key={message.id}
         data-message-id={message.id}
       >
-        <MemberAvatar member={member || { name: senderName, avatar: '', color: '' }} persona={persona} size={32} />
+        {member ? (
+          <button
+            type="button"
+            className="group-msg-avatar-btn"
+            title={`查看 ${senderName} 的小手机`}
+            aria-label={`查看 ${senderName} 的小手机`}
+            onClick={() => openMemberDrawer(member, 'profile')}
+          >
+            <MemberAvatar member={member} persona={persona} size={32} />
+            <UnreadDot count={memberUnreadById.get(member.id)} />
+          </button>
+        ) : (
+          <span className="group-msg-avatar-btn is-static">
+            <MemberAvatar member={{ name: senderName, avatar: '', color: '' }} persona={persona} size={32} />
+          </span>
+        )}
         <div className="group-msg-main">
           <div className="group-msg-meta">
-            <b>{senderName}</b>
+            {member ? (
+              <button
+                type="button"
+                className="group-msg-sender"
+                title={`查看 ${senderName} 的小手机`}
+                onClick={() => openMemberDrawer(member, 'profile')}
+              >
+                <b>{senderName}</b>
+              </button>
+            ) : <b>{senderName}</b>}
             {showRoleCard ? <span className="group-msg-rolecard">角色卡：{persona.name}</span> : null}
             {time && <time>{time}</time>}
             {provider?.name ? <em className="group-msg-api" title={`接口：${provider.name}`}>{provider.name}{modelLabel ? ` · ${modelLabel}` : ''}</em> : (modelLabel ? <em className="group-msg-api">{modelLabel}</em> : null)}
@@ -1885,6 +2163,8 @@ export default function GroupChat({
               {streaming ? <span className="group-stream-cursor" aria-hidden="true">▍</span> : null}
             </div>
           )}
+          {renderMessageImages(message)}
+          {renderMessageWhispers(message, member || null)}
           {errorText && (
             <div className="group-msg-error" role="alert">
               <CircleAlert size={13} aria-hidden="true" />
@@ -1978,6 +2258,8 @@ export default function GroupChat({
             onSave={handleSaveGroup}
             onOpenCharacters={() => onOpenSettings?.('characters')}
             onOpenSettings={onOpenSettings}
+            onGenerateAvatars={onGenerateAvatars}
+            onToast={notify}
           />
         )}
       </main>
@@ -1985,6 +2267,7 @@ export default function GroupChat({
   }
 
   const activeEditorGroup = editor?.mode === 'edit' ? safeGroups.find((item) => item.id === editor.groupId) || null : null;
+  const drawerMember = drawer && group ? (members.find((item) => item.id === drawer.memberId) || null) : null;
 
   return (
     <main className="group-chat-page tavo-group-chat" aria-label={`群聊：${group.name || '未命名群聊'}`}>
@@ -2214,10 +2497,20 @@ export default function GroupChat({
               const providerText = provider
                 ? `${provider.name || '未命名接口'} · ${member.model || provider.model || '默认模型'}`
                 : (member.providerId ? '接口已删除' : '接口未配置');
+              const unread = memberUnreadById.get(member.id) || 0;
               return (
                 <div className={`group-member-row ${member.enabled === false ? 'is-disabled' : ''} ${member.muted ? 'is-muted' : ''}`} key={member.id}>
-                  <button type="button" className="group-member-main" title={`点击 @${memberName}`} onClick={() => insertMemberMention(member)}>
+                  <button
+                    type="button"
+                    className="group-member-avatar-btn"
+                    title={`查看 ${memberName} 的小手机`}
+                    aria-label={`查看 ${memberName} 的小手机`}
+                    onClick={() => openMemberDrawer(member, 'profile')}
+                  >
                     <MemberAvatar member={member} persona={persona} size={30} />
+                    <UnreadDot count={unread} />
+                  </button>
+                  <button type="button" className="group-member-main" title={`点击 @${memberName}`} onClick={() => insertMemberMention(member)}>
                     <span className="group-member-copy">
                       <span className="group-member-name">
                         <b>{memberName}</b>
@@ -2240,6 +2533,8 @@ export default function GroupChat({
                     onToggleMute={handleToggleMemberMute}
                     onKick={handleKickMember}
                     onPat={handlePatMember}
+                    onOpenProfile={handleOpenMemberProfile}
+                    onPrivateChat={handleOpenMemberPrivate}
                   />
                 </div>
               );
@@ -2268,6 +2563,8 @@ export default function GroupChat({
           onSave={handleSaveGroup}
           onOpenCharacters={() => onOpenSettings?.('characters')}
           onOpenSettings={onOpenSettings}
+          onGenerateAvatars={onGenerateAvatars}
+          onToast={notify}
         />
       )}
       {editor && editor.mode === 'edit' && activeEditorGroup && (
@@ -2288,8 +2585,43 @@ export default function GroupChat({
           activeSpeakerName={activeSpeakerName}
           remainingTurns={remainingTurns}
           onStop={handleStop}
+          onGenerateAvatars={onGenerateAvatars}
+          onToast={notify}
         />
       )}
+      {drawerMember ? (
+        <GroupMemberDrawer
+          key={`${group.id}:${drawerMember.id}:${drawer?.tab || 'profile'}`}
+          group={group}
+          member={drawerMember}
+          members={members}
+          personas={personas}
+          providers={providers}
+          state={state}
+          privateThreads={privateThreads}
+          privateBusyThreadId={privateBusyThreadId}
+          initialTab={drawer?.tab || 'profile'}
+          onClose={() => setDrawer(null)}
+          onMention={handleDrawerMention}
+          onGenerateAvatar={typeof onGenerateAvatar === 'function' ? () => onGenerateAvatar(group.id, drawerMember.id) : undefined}
+          onSaveProfile={handleSaveMemberProfile}
+          onOpenImage={openImageObject}
+          onSendPrivateMessage={onSendPrivateMessage}
+          onStopPrivateMessage={onStopPrivateMessage}
+          onMarkPrivateRead={onMarkPrivateRead}
+          onClearPrivateMessage={onClearPrivateMessage}
+          onPublishPrivateMessage={onPublishPrivateMessage}
+          onToast={notify}
+        />
+      ) : null}
+      {imagePreview ? (
+        <GroupImageLightbox
+          image={imagePreview.image}
+          src={imagePreview.src}
+          caption={imagePreview.caption}
+          onClose={() => setImagePreview(null)}
+        />
+      ) : null}
     </main>
   );
 }

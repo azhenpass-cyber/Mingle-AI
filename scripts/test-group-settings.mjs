@@ -108,6 +108,10 @@ test('createEmptyUsage 返回独立空用量，byMember 不共享引用', () => 
     estimatedCost: 0,
     estimatedPromptChars: 0,
     estimatedCompletionChars: 0,
+    privateTurns: 0,
+    privatePromptTokens: 0,
+    privateCompletionTokens: 0,
+    privateEstimatedCost: 0,
     byMember: {},
   });
   first.byMember['gm-a'] = { turns: 1 };
@@ -148,7 +152,15 @@ test('normalizeUsage：负数/小数/字符串/危险成员键都被安全归一
     cost: 0,
     estimatedPromptChars: 0,
     estimatedCompletionChars: 0,
+    privateTurns: 0,
+    privatePromptTokens: 0,
+    privateCompletionTokens: 0,
+    privateCost: 0,
   });
+  assert.equal(dirty.privateTurns, 0);
+  assert.equal(dirty.privatePromptTokens, 0);
+  assert.equal(dirty.privateCompletionTokens, 0);
+  assert.equal(dirty.privateEstimatedCost, 0);
   assert.equal(Object.prototype.polluted, undefined);
 });
 
@@ -180,6 +192,10 @@ test('normalizeUsage：兼容 G01 字段与 G04 的字符字段，且不共享�
     estimatedCost: 0.5,
     estimatedPromptChars: 40,
     estimatedCompletionChars: 80,
+    privateTurns: 0,
+    privatePromptTokens: 0,
+    privateCompletionTokens: 0,
+    privateEstimatedCost: 0,
     byMember: {
       'gm-a': {
         turns: 2,
@@ -188,6 +204,10 @@ test('normalizeUsage：兼容 G01 字段与 G04 的字符字段，且不共享�
         cost: 0.5,
         estimatedPromptChars: 40,
         estimatedCompletionChars: 80,
+        privateTurns: 0,
+        privatePromptTokens: 0,
+        privateCompletionTokens: 0,
+        privateCost: 0,
       },
     },
   });
@@ -303,6 +323,10 @@ test('accumulateUsage 累计本轮；recordMemberUsage 同时累计合计与成�
     cost: 0.02,
     estimatedPromptChars: 120,
     estimatedCompletionChars: 28,
+    privateTurns: 0,
+    privatePromptTokens: 0,
+    privateCompletionTokens: 0,
+    privateCost: 0,
   });
   assert.equal(withMember.byMember['gm-a'].turns, 1);
   assert.equal(base.turns, 1);

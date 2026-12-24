@@ -399,3 +399,115 @@
     opacity: 1;
   }
 }
+
+
+/* ---------- 角色发图与私聊（小手机相关设置） ---------- */
+
+.gcm-media {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--t-line, #e3e8e5);
+}
+
+.gcm-select {
+  appearance: auto;
+  cursor: pointer;
+}
+
+.gcm-select:disabled {
+  cursor: default;
+}
+
+.gcm-switch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gcm-batch {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 9px 10px;
+  border: 1px solid var(--t-line, #e3e8e5);
+  border-radius: 11px;
+  background: var(--t-surface-2, #fafbfa);
+}
+
+.gcm-batch-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--t-accent, #337f74);
+  border-radius: 9px;
+  background: var(--t-surface, #ffffff);
+  color: var(--t-accent, #337f74);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.14s, opacity 0.14s;
+}
+
+.gcm-batch-btn:hover:not(:disabled) {
+  background: var(--t-accent-soft, #e6f1ed);
+}
+
+.gcm-batch-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.gcm-batch-icon {
+  flex: 0 0 auto;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--t-accent, #337f74);
+}
+
+.gcm-spinner {
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: gcm-spin 0.9s linear infinite;
+}
+
+@keyframes gcm-spin {
+  to { transform: rotate(360deg); }
+}
+
+.gcm-batch-hint {
+  flex: 1 1 160px;
+  min-width: 0;
+  color: var(--t-muted, #6f7d78);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.gcm-batch-note {
+  flex: 1 1 100%;
+  color: var(--t-ink-2, #3b4a46);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+@media (max-width: 640px) {
+  .gcm-batch {
+    align-items: stretch;
+  }
+
+  .gcm-batch-btn {
+    width: 100%;
+  }
+}

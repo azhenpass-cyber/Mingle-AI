@@ -29,6 +29,7 @@ import {
   normalizeGroupChats,
   normalizeGroupMember,
   normalizeGroupMessage,
+  normalizeGroupProfile,
   normalizeGroupSettings,
   parseMentions,
   removeMember,
@@ -69,9 +70,15 @@ const DEFAULT_SETTINGS = {
   contextMessages: 30,
   maxMessageChars: 1200,
   eventCardsEnabled: false,
-  privateChatEnabled: false,
+  privateChatEnabled: true,
   costTracking: true,
   singleRoleCard: true,
+  memberImageMode: 'auto',
+  memberImageMaxPerTurn: 1,
+  memberImageCooldownTurns: 3,
+  memberAvatarAuto: false,
+  momentsEnabled: true,
+  whisperEnabled: true,
 };
 const clone = (value) => JSON.parse(JSON.stringify(value));
 const freeze = (value) => {
@@ -148,7 +155,149 @@ test('groupCore: 默认群设置与设置归一化', () => {
   assert.equal(settings.eventCardsEnabled, true);
   assert.equal(settings.privateChatEnabled, true);
   assert.equal(settings.costTracking, false);
+  assert.equal(settings.memberImageMode, 'auto');
+  assert.equal(settings.memberImageMaxPerTurn, 1);
+  assert.equal(settings.memberImageCooldownTurns, 3);
+  assert.equal(settings.memberAvatarAuto, false);
+  assert.equal(settings.momentsEnabled, true);
+  assert.equal(settings.whisperEnabled, true);
   assert.equal('apiKey' in settings, false);
+});
+
+test('groupCore: 新增群设置（发图/头像/动态/密语/私聊）默认值与范围', () => {
+  const defaults = createDefaultGroupSettings();
+  assert.equal(defaults.privateChatEnabled, true);
+  assert.equal(defaults.memberImageMode, 'auto');
+  assert.equal(defaults.memberImageMaxPerTurn, 1);
+  assert.equal(defaults.memberImageCooldownTurns, 3);
+  assert.equal(defaults.memberAvatarAuto, false);
+  assert.equal(defaults.momentsEnabled, true);
+  assert.equal(defaults.whisperEnabled, true);
+
+  const custom = normalizeGroupSettings({
+    privateChatEnabled: 'false',
+    memberImageMode: ' ASKED ',
+    memberImageMaxPerTurn: 9,
+    memberImageCooldownTurns: 99,
+    memberAvatarAuto: 'true',
+    momentsEnabled: 0,
+    whisperEnabled: 'false',
+  });
+  assert.equal(custom.privateChatEnabled, false);
+  assert.equal(custom.memberImageMode, 'asked');
+  assert.equal(custom.memberImageMaxPerTurn, 4);
+  assert.equal(custom.memberImageCooldownTurns, 20);
+  assert.equal(custom.memberAvatarAuto, true);
+  assert.equal(custom.momentsEnabled, false);
+  assert.equal(custom.whisperEnabled, false);
+
+  const low = normalizeGroupSettings({
+    memberImageMode: 'bad',
+    memberImageMaxPerTurn: -5,
+    memberImageCooldownTurns: -3,
+  });
+  assert.equal(low.memberImageMode, 'auto');
+  assert.equal(low.memberImageMaxPerTurn, 1);
+  assert.equal(low.memberImageCooldownTurns, 0);
+  assert.equal(normalizeGroupSettings({ memberImageMode: 'off' }).memberImageMode, 'off');
+});
+
+test('groupCore: normalizeGroupProfile 归一签名/简介/标签并去重限长', () => {
+  const raw = freeze({
+    signature: ' 签名 ',
+    bio: ' 简介 ',
+    tags: ['标签A', '标签A', '标签B', '  '],
+    coverImageId: ' img-cover ',
+    updatedAt: '2026-12-20T00:00:00.000Z',
+  });
+  const before = JSON.stringify(raw);
+  const profile = normalizeGroupProfile(raw);
+  assert.equal(JSON.stringify(raw), before, '不得修改入参');
+  assert.deepEqual(profile, {
+    signature: '签名',
+    bio: '简介',
+    tags: ['标签A', '标签B'],
+    coverImageId: 'img-cover',
+    updatedAt: '2026-12-20T00:00:00.000Z',
+  });
+  assert.deepEqual(normalizeGroupProfile(null), {
+    signature: '', bio: '', tags: [], coverImageId: '', updatedAt: '',
+  });
+  assert.deepEqual(normalizeGroupProfile('bad'), {
+    signature: '', bio: '', tags: [], coverImageId: '', updatedAt: '',
+  });
+  const stringTags = normalizeGroupProfile({ tags: '甲，乙、甲', updatedAt: 'bad' });
+  assert.deepEqual(stringTags.tags, ['甲', '乙']);
+  assert.equal(stringTags.updatedAt, '');
+  const long = normalizeGroupProfile({
+    signature: 'x'.repeat(200),
+    bio: 'y'.repeat(3000),
+    tags: Array.from({ length: 30 }, (_, index) => `tag${index}`),
+  });
+  assert.equal(long.signature.length, 120);
+  assert.equal(long.bio.length, 2000);
+  assert.equal(long.tags.length, 20);
+});
+
+test('groupCore: 成员头像/资料字段归一、avatarMeta 去敏与状态默认', () => {
+  const defaults = createGroupMember();
+  assert.equal(defaults.avatar, '');
+  assert.equal(defaults.avatarFile, '');
+  assert.equal(defaults.avatarStatus, 'none');
+  assert.equal(defaults.avatarPrompt, '');
+  assert.deepEqual(defaults.avatarMeta, {});
+  assert.deepEqual(defaults.profile, {
+    signature: '', bio: '', tags: [], coverImageId: '', updatedAt: '',
+  });
+
+  const raw = freeze({
+    id: 'gm-1',
+    name: 'A',
+    avatar: 'data:image/png;base64,abc',
+    avatarFile: ' 0,0,1,1 ',
+    avatarPrompt: ` ${'x'.repeat(2500)} `,
+    avatarMeta: {
+      style: 'anime',
+      nested: { apiKey: 'sk-nested', token: 'tok-value', ok: 1 },
+      apiKey: 'sk-meta',
+      authorization: 'Bearer secret',
+      safe: 'yes',
+    },
+    profile: { signature: ' hi ', bio: ' bio ', tags: ['a', 'a', ' b '] },
+  });
+  const before = JSON.stringify(raw);
+  const member = normalizeGroupMember(raw);
+  assert.equal(JSON.stringify(raw), before, '不得修改入参');
+  assert.equal(member.avatar, 'data:image/png;base64,abc');
+  assert.equal(member.avatarStatus, 'ready');
+  assert.equal(member.avatarFile, '0,0,1,1');
+  assert.equal(member.avatarPrompt.length, 2000);
+  assert.deepEqual(member.avatarMeta, { style: 'anime', nested: { ok: 1 }, safe: 'yes' });
+  const memberJson = JSON.stringify(member);
+  for (const secret of ['sk-', 'tok-value', 'Bearer secret', 'authorization', 'apiKey', 'api_key']) {
+    assert.equal(memberJson.includes(secret), false, `不应保留：${secret}`);
+  }
+  assert.deepEqual(member.profile, {
+    signature: 'hi', bio: 'bio', tags: ['a', 'b'], coverImageId: '', updatedAt: '',
+  });
+
+  for (const status of ['none', 'generating', 'ready', 'error']) {
+    assert.equal(createGroupMember({ avatarStatus: status }).avatarStatus, status);
+  }
+  assert.equal(createGroupMember({ avatarStatus: 'bad' }).avatarStatus, 'none');
+  assert.equal(createGroupMember({ avatarStatus: 'bad', avatar: 'x' }).avatarStatus, 'ready');
+  assert.equal(createGroupMember({ avatarStatus: 'generating', avatar: 'x' }).avatarStatus, 'generating');
+
+  const group = createGroup({ id: 'g', name: 'x', members: [{ id: 'gm-1', name: 'A' }] });
+  const next = updateMember(group, 'gm-1', {
+    profile: { bio: '新简介', tags: ['x'] },
+    avatarStatus: 'generating',
+    avatarPrompt: ' headshot prompt ',
+  });
+  assert.equal(next.members[0].profile.bio, '新简介');
+  assert.deepEqual(next.members[0].profile.tags, ['x']);
+  assert.equal(next.members[0].avatarStatus, 'generating');
+  assert.equal(next.members[0].avatarPrompt, 'headshot prompt');
 });
 
 test('groupCore: createGroup 成员归一化、去重与非法丢弃', () => {

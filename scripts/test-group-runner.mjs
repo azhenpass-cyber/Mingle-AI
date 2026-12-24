@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { runGroupBurst, cancelGroupBurst, stopGroup, resolveMemberProvider } from '../src/groupRunner.js';
+import { runGroupBurst, cancelGroupBurst, stopGroup, resolveMemberProvider, runPrivateMessage } from '../src/groupRunner.js';
 
 let passed = 0;
 let failed = 0;
@@ -843,6 +843,425 @@ await test('不修改入参 group/state，也不把群消息写进单聊 session
   assert.equal(result.group.messages.some((message) => message.senderType === 'bot'), true);
   assert.equal(result.group.messages.filter((message) => message.id === 'user-1').length, 1);
   assert.equal(result.group.messages.filter((message) => message.senderType === 'user').length, 1);
+});
+
+await test('群成员输出后置清理：GM/旁白结构被去掉，保留角色本人发言', async () => {
+  const state = makeState();
+  const group = withUser(makeGroup());
+  const client = createMockClient(() => ({ content: '【温柔答应】甲点点头：“好。”\n【推进·前往食堂】旁白：众人一起走向食堂。\n旁白：乙跟在后面。' }));
+  const deps = makeDeps({ plans: [{ order: ['m1'], end: true }] });
+  const { result, updates } = await executeBurst({ group, state, client, deps, trigger: group.messages[0] });
+  const bot = botMessages(result.group)[0];
+  assert.ok(bot);
+  assert.equal(bot.status, 'done');
+  assert.match(bot.content, /甲点点头/);
+  assert.equal(bot.content.includes('推进'), false);
+  assert.equal(bot.content.includes('旁白'), false);
+  assert.equal(bot.content.includes('众人一起'), false);
+  assert.equal(bot.meta.gmFiltered, true);
+  const done = updates.find((item) => item.event.type === 'member-done');
+  assert.ok(done);
+  assert.equal(done.event.content.includes('推进'), false);
+});
+
+await test('群成员输出纯 GM/旁白内容时按跳过处理，不显示 GM 内容', async () => {
+  const state = makeState();
+  const group = withUser(makeGroup());
+  const client = createMockClient(() => ({ content: '旁白：众人来到食堂。\n好感度：+5' }));
+  const deps = makeDeps({ plans: [{ order: ['m1'], end: true }] });
+  const { result, updates } = await executeBurst({ group, state, client, deps, trigger: group.messages[0] });
+  const bot = botMessages(result.group)[0];
+  assert.ok(bot);
+  assert.equal(bot.status, 'skipped');
+  assert.equal(bot.content, '');
+  assert.equal(bot.meta.gmFiltered, true);
+  assert.equal(updates.some((item) => item.event.type === 'member-skipped'), true);
+});
+
+// ---------------------------------------------------------------------------
+// 11. img 块 / 密语块剥离与事件契约
+// ---------------------------------------------------------------------------
+const IMG_BLOCK = '```img\n{"title":"测试画面","characters":["甲","乙"],"prompt":"a test scene in classroom"}\n```';
+
+await test('成员输出含 img 块与密语块：公开正文剥离，meta 与 member-done 事件带出 imageRequests/whispers', async () => {
+  const state = makeState();
+  const group = withUser(makeGroup());
+  const raw = `@乙 你看这个\n${IMG_BLOCK}\n<<whisper to="乙">>只告诉你<</whisper>><<whisper to="甲">>对自己说<</whisper>><<whisper to="不存在">>无效<</whisper>>`;
+  const client = createMockClient(() => ({ content: raw }));
+  const deps = makeDeps({ plans: [{ order: ['m1'], end: true }] });
+  const { result, updates } = await executeBurst({ group, state, client, deps, trigger: group.messages[0] });
+  const bot = botMessages(result.group)[0];
+  assert.ok(bot);
+  assert.equal(bot.status, 'done');
+  assert.equal(bot.content, '@乙 你看这个');
+  assert.equal(bot.content.includes('img'), false);
+  assert.equal(bot.content.includes('whisper'), false);
+  assert.deepEqual(bot.mentions, ['m2']);
+  assert.equal(bot.meta.imageRequests.length, 1);
+  assert.equal(bot.meta.imageRequests[0].title, '测试画面');
+  assert.equal(bot.meta.imageRequests[0].prompt, 'a test scene in classroom');
+  assert.deepEqual(bot.meta.whispers, [{ toMemberId: 'm2', toName: '乙', content: '只告诉你' }]);
+  assert.equal(bot.meta.gmFiltered, undefined);
+  assert.equal(result.replies, 1);
+
+  const done = updates.find((item) => item.event.type === 'member-done');
+  assert.ok(done);
+  assert.equal(done.event.content, '@乙 你看这个');
+  assert.equal(done.event.imageRequests.length, 1);
+  assert.equal(done.event.imageRequests[0].title, '测试画面');
+  assert.deepEqual(done.event.whispers, [{ toMemberId: 'm2', toName: '乙', content: '只告诉你' }]);
+});
+
+await test('只有密语没有公开正文：状态 done，公开消息显示（对 X 说了悄悄话），别名可匹配', async () => {
+  const state = makeState();
+  const members = baseMembers.map((member) => (member.id === 'm2' ? { ...member, aliases: ['小乙'] } : member));
+  const group = withUser(makeGroup({ members }));
+  const client = createMockClient(() => ({ content: '<<whisper to="小乙">>只对你说的秘密<</whisper>>' }));
+  const deps = makeDeps({ plans: [{ order: ['m1'], end: true }] });
+  const { result, updates } = await executeBurst({ group, state, client, deps, trigger: group.messages[0] });
+  const bot = botMessages(result.group)[0];
+  assert.ok(bot);
+  assert.equal(bot.status, 'done');
+  assert.equal(bot.content, '（对 乙 说了悄悄话）');
+  assert.deepEqual(bot.meta.whispers, [{ toMemberId: 'm2', toName: '乙', content: '只对你说的秘密' }]);
+  assert.equal(bot.meta.gmFiltered, undefined);
+  assert.equal(result.replies, 1);
+  const done = updates.find((item) => item.event.type === 'member-done');
+  assert.equal(done.event.content, '（对 乙 说了悄悄话）');
+  assert.equal(done.event.whispers[0].toMemberId, 'm2');
+});
+
+await test('纯 img 块消息保持 done、content 为空，不按 skipped 处理；无正文无图无密语才 skipped', async () => {
+  const state = makeState();
+  const group = withUser(makeGroup());
+  const client = createMockClient(() => ({ content: IMG_BLOCK }));
+  const deps = makeDeps({ plans: [{ order: ['m1'], end: true }] });
+  const { result, updates } = await executeBurst({ group, state, client, deps, trigger: group.messages[0] });
+  const bot = botMessages(result.group)[0];
+  assert.ok(bot);
+  assert.equal(bot.status, 'done');
+  assert.equal(bot.content, '');
+  assert.equal(bot.meta.imageRequests.length, 1);
+  assert.equal(result.replies, 1);
+  assert.equal(result.skipped, 0);
+  const done = updates.find((item) => item.event.type === 'member-done');
+  assert.ok(done);
+  assert.equal(done.event.content, '');
+  assert.equal(done.event.imageRequests.length, 1);
+
+  // 只有空白/无效密语且无图无正文 => 仍按 skipped(gmFiltered)
+  const state2 = makeState();
+  const group2 = withUser(makeGroup());
+  const client2 = createMockClient(() => ({ content: '<<whisper to="">>空<</whisper>>' }));
+  const deps2 = makeDeps({ plans: [{ order: ['m1'], end: true }] });
+  const second = await executeBurst({ group: group2, state: state2, client: client2, deps: deps2, trigger: group2.messages[0] });
+  const skippedBot = botMessages(second.result.group)[0];
+  assert.equal(skippedBot.status, 'skipped');
+  assert.equal(skippedBot.meta.gmFiltered, true);
+  assert.equal(second.result.skipped, 1);
+});
+
+// ---------------------------------------------------------------------------
+// 12. runPrivateMessage
+// ---------------------------------------------------------------------------
+function makePrivateThread(messages = [], overrides = {}) {
+  return {
+    id: 'pth-test-1',
+    groupId: 'group-test',
+    memberId: 'm1',
+    kind: 'direct',
+    participantIds: ['user', 'm1'],
+    messages,
+    unread: 0,
+    createdAt: '2026-12-24T00:00:00.000Z',
+    updatedAt: '2026-12-24T00:00:00.000Z',
+    ...overrides,
+  };
+}
+
+function privateUserMessage(content = '私下问一下', id = 'pmsg-u1') {
+  return {
+    id,
+    senderType: 'user',
+    senderId: 'user',
+    senderName: '群主',
+    content,
+    mentions: [],
+    replyTo: '',
+    images: [],
+    status: 'done',
+    error: '',
+    turnIndex: 0,
+    requestId: '',
+    meta: {},
+    createdAt: '2026-12-24T00:00:01.000Z',
+  };
+}
+
+await test('runPrivateMessage：流式生成、清理 GM 旁白、事件顺序与 thread 更新，不修改入参/群消息', async () => {
+  const state = makeState();
+  const group = withUser(makeGroup());
+  const member = group.members[0];
+  const thread = makePrivateThread([privateUserMessage('私下问一下')]);
+  const groupSnapshot = structuredClone(group);
+  const stateSnapshot = structuredClone(state);
+  const threadSnapshot = structuredClone(thread);
+  const client = createMockClient(() => ({ deltas: ['私下回答第一句。\n', '旁白：路人经过。\n', '私下回答第二句。'] }));
+  const updates = [];
+  let currentThread = thread;
+  const result = await runPrivateMessage({
+    group,
+    member,
+    state,
+    thread,
+    chatClient: client,
+    eventTimeoutMs: 20,
+    onUpdate: (updatedThread, event) => {
+      currentThread = updatedThread;
+      updates.push({ thread: updatedThread, event });
+    },
+  });
+
+  assert.equal(client.starts.length, 1);
+  assert.equal(client.starts[0].provider.id, 'prov1');
+  assert.equal(client.starts[0].options.model, 'model-m1');
+  assert.equal(client.starts[0].requestId.startsWith('prv-'), true);
+  assert.equal(client.listeners.size, 0);
+  assert.equal(client.cancels.length, 0);
+
+  const apiMessages = client.starts[0].messages;
+  assert.equal(apiMessages[0].role, 'system');
+  assert.ok(apiMessages[0].content.includes('私聊身份锁'));
+  assert.ok(apiMessages[0].content.includes('甲'));
+  assert.ok(apiMessages.some((item) => item.role === 'user' && item.content === '私下问一下'));
+
+  assert.equal(result.outcome, 'done');
+  assert.equal(result.error, '');
+  assert.equal(result.content, '私下回答第一句。\n私下回答第二句。');
+  assert.notEqual(result.thread, thread);
+  assert.equal(result.thread.id, thread.id);
+  assert.equal(result.thread.messages.length, 2);
+  const assistant = result.thread.messages.find((item) => item.senderType === 'bot');
+  assert.ok(assistant);
+  assert.equal(assistant.status, 'done');
+  assert.equal(assistant.content, '私下回答第一句。\n私下回答第二句。');
+  assert.equal(assistant.error, '');
+  assert.equal(assistant.requestId, '');
+  assert.equal(assistant.senderId, 'm1');
+  assert.equal(assistant.meta.private, true);
+  assert.equal(assistant.meta.requestId, client.starts[0].requestId);
+  assert.equal(assistant.content.includes('旁白'), false);
+
+  const types = updates.map((item) => item.event.type);
+  assert.equal(types[0], 'private-start');
+  assert.ok(types.includes('private-delta'));
+  assert.equal(types.at(-1), 'private-done');
+  assert.equal(updates.filter((item) => item.event.type === 'private-delta').length, 3);
+  const start = updates[0].event;
+  assert.equal(start.threadId, thread.id);
+  assert.equal(start.messageId, assistant.id);
+  assert.equal(start.requestId, client.starts[0].requestId);
+  assert.equal(start.attempt, 1);
+  assert.equal(start.fallback, false);
+  const lastDelta = updates.filter((item) => item.event.type === 'private-delta').at(-1).event;
+  assert.equal(lastDelta.content, '私下回答第一句。\n旁白：路人经过。\n私下回答第二句。');
+  assert.equal(lastDelta.threadId, thread.id);
+  assert.equal(lastDelta.messageId, assistant.id);
+  const done = updates.at(-1).event;
+  assert.equal(done.threadId, thread.id);
+  assert.equal(done.messageId, assistant.id);
+  assert.equal(done.content, '私下回答第一句。\n私下回答第二句。');
+  assert.ok(Object.prototype.hasOwnProperty.call(done, 'usage'));
+  assert.equal(currentThread.messages.find((item) => item.id === assistant.id).status, 'done');
+
+  // 不修改入参、不写群公开消息、不写单聊 sessions
+  assert.deepEqual(group, groupSnapshot);
+  assert.deepEqual(state, stateSnapshot);
+  assert.deepEqual(thread, threadSnapshot);
+  assert.equal(state.sessions.length, 1);
+  assert.equal(state.sessions[0].messages.length, 1);
+});
+
+await test('runPrivateMessage：支持 assistantMessageId 复用占位消息，不重复追加', async () => {
+  const state = makeState();
+  const group = withUser(makeGroup());
+  const member = group.members[0];
+  const placeholder = {
+    id: 'asst-pre', senderType: 'bot', senderId: 'm1', senderName: '甲',
+    content: '', status: 'streaming', createdAt: '2026-12-24T00:00:02.000Z',
+  };
+  const thread = makePrivateThread([privateUserMessage('问占位'), placeholder]);
+  const client = createMockClient(() => ({ deltas: ['占位', '回复'] }));
+  const updates = [];
+  const result = await runPrivateMessage({
+    group,
+    member,
+    state,
+    thread,
+    assistantMessageId: 'asst-pre',
+    chatClient: client,
+    eventTimeoutMs: 20,
+    onUpdate: (updatedThread, event) => updates.push({ thread: updatedThread, event }),
+  });
+  assert.equal(result.outcome, 'done');
+  assert.equal(result.content, '占位回复');
+  assert.equal(result.thread.messages.length, 2);
+  const assistant = result.thread.messages.find((item) => item.senderType === 'bot');
+  assert.equal(assistant.id, 'asst-pre');
+  assert.equal(assistant.status, 'done');
+  assert.equal(assistant.content, '占位回复');
+  const start = updates.find((item) => item.event.type === 'private-start');
+  assert.equal(start.event.messageId, 'asst-pre');
+  // 传给接口的历史不重复包含空占位
+  const apiMessages = client.starts[0].messages;
+  assert.equal(apiMessages.filter((item) => item.content === '').length, 0);
+});
+
+await test('runPrivateMessage：主接口失败且无备用 => error 事件与消息 error 状态', async () => {
+  const state = makeState();
+  const group = withUser(makeGroup());
+  const member = group.members[0];
+  const thread = makePrivateThread([privateUserMessage('会失败')]);
+  const client = createMockClient(() => ({ error: '接口挂了' }));
+  const updates = [];
+  const result = await runPrivateMessage({
+    group,
+    member,
+    state,
+    thread,
+    chatClient: client,
+    eventTimeoutMs: 20,
+    onUpdate: (updatedThread, event) => updates.push({ thread: updatedThread, event }),
+  });
+  assert.equal(result.outcome, 'error');
+  assert.equal(result.error, '接口挂了');
+  assert.equal(client.starts.length, 1);
+  const assistant = result.thread.messages.find((item) => item.senderType === 'bot');
+  assert.equal(assistant.status, 'error');
+  assert.equal(assistant.error, '接口挂了');
+  assert.equal(assistant.meta.error, '接口挂了');
+  const errorEvent = updates.find((item) => item.event.type === 'private-error');
+  assert.ok(errorEvent);
+  assert.equal(errorEvent.event.messageId, assistant.id);
+  assert.equal(errorEvent.event.error, '接口挂了');
+  assert.equal(errorEvent.event.final, true);
+  assert.equal(errorEvent.event.willRetry, false);
+  assert.equal(updates.some((item) => item.event.type === 'private-done'), false);
+  assert.equal(client.listeners.size, 0);
+});
+
+await test('runPrivateMessage：主接口失败后自动用备用接口重试一次并成功', async () => {
+  const state = makeState();
+  const members = baseMembers.map((item) => (item.id === 'm1'
+    ? { ...item, fallbackProviderId: 'prov3', fallbackModel: 'model-fb' }
+    : item));
+  const group = withUser(makeGroup({ members }));
+  const member = group.members[0];
+  const thread = makePrivateThread([privateUserMessage('备用重试')]);
+  const client = createMockClient(({ provider }) => (
+    provider.id === 'prov1' ? { error: '主接口失败' } : { deltas: ['备用', '成功'] }
+  ));
+  const updates = [];
+  const result = await runPrivateMessage({
+    group,
+    member,
+    state,
+    thread,
+    chatClient: client,
+    eventTimeoutMs: 20,
+    onUpdate: (updatedThread, event) => updates.push({ thread: updatedThread, event }),
+  });
+  assert.deepEqual(client.starts.map((item) => item.provider.id), ['prov1', 'prov3']);
+  assert.deepEqual(client.starts.map((item) => item.options.model), ['model-m1', 'model-fb']);
+  assert.notEqual(client.starts[0].requestId, client.starts[1].requestId);
+  assert.equal(result.outcome, 'done');
+  assert.equal(result.content, '备用成功');
+  const assistant = result.thread.messages.find((item) => item.senderType === 'bot');
+  assert.equal(assistant.status, 'done');
+  assert.equal(assistant.meta.fallback, true);
+  assert.equal(assistant.meta.attempt, 2);
+  const starts = updates.filter((item) => item.event.type === 'private-start');
+  assert.equal(starts.length, 2);
+  assert.equal(starts[1].event.fallback, true);
+  assert.equal(starts[1].event.retry, true);
+  assert.equal(starts[1].event.attempt, 2);
+  const errors = updates.filter((item) => item.event.type === 'private-error');
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0].event.willRetry, true);
+  assert.equal(errors[0].event.final, false);
+  const done = updates.find((item) => item.event.type === 'private-done');
+  assert.equal(done.event.fallback, true);
+  assert.equal(done.event.failure, '主接口失败');
+});
+
+await test('runPrivateMessage：signal abort 取消请求、保留已输出内容、标 stopped 并返回 aborted', async () => {
+  const state = makeState();
+  const group = withUser(makeGroup());
+  const member = group.members[0];
+  const thread = makePrivateThread([privateUserMessage('中途停止')]);
+  const threadSnapshot = structuredClone(thread);
+  const client = createMockClient(() => ({ manual: true, deltas: ['已经', '输出'] }));
+  const controller = new AbortController();
+  const updates = [];
+  const runPromise = runPrivateMessage({
+    group,
+    member,
+    state,
+    thread,
+    chatClient: client,
+    signal: controller.signal,
+    eventTimeoutMs: 20,
+    onUpdate: (updatedThread, event) => updates.push({ thread: updatedThread, event }),
+  });
+  await waitFor(() => client.starts.length === 1 && updates.some((item) => item.event.type === 'private-delta'));
+  const requestId = client.starts[0].requestId;
+  controller.abort();
+  const result = await runPromise;
+
+  assert.deepEqual(client.cancels, [requestId]);
+  assert.equal(client.starts.length, 1);
+  assert.equal(client.listeners.size, 0);
+  assert.equal(result.outcome, 'aborted');
+  assert.equal(result.content, '已经输出');
+  const assistant = result.thread.messages.find((item) => item.senderType === 'bot');
+  assert.equal(assistant.status, 'stopped');
+  assert.equal(assistant.content, '已经输出');
+  assert.equal(assistant.error, '');
+  assert.equal(assistant.meta.stopped, true);
+  const aborted = updates.find((item) => item.event.type === 'private-aborted');
+  assert.ok(aborted);
+  assert.equal(aborted.event.messageId, assistant.id);
+  assert.equal(aborted.event.requestId, requestId);
+  assert.equal(aborted.event.content, '已经输出');
+  assert.equal(updates.some((item) => item.event.type === 'private-done'), false);
+  assert.deepEqual(thread, threadSnapshot);
+});
+
+await test('runPrivateMessage：成员无可用接口时写 error 并发布 private-error，不调用 startChat', async () => {
+  const state = makeState();
+  const members = baseMembers.map((item) => (item.id === 'm1' ? { ...item, providerId: 'missing', fallbackProviderId: '' } : item));
+  const group = withUser(makeGroup({ members }));
+  const member = group.members[0];
+  const thread = makePrivateThread([privateUserMessage('没有接口')]);
+  const client = createMockClient(() => ({ deltas: ['不应调用'] }));
+  const updates = [];
+  const result = await runPrivateMessage({
+    group,
+    member,
+    state,
+    thread,
+    chatClient: client,
+    onUpdate: (updatedThread, event) => updates.push({ thread: updatedThread, event }),
+  });
+  assert.equal(client.starts.length, 0);
+  assert.equal(result.outcome, 'error');
+  assert.match(result.error, /不存在或不可用/);
+  const assistant = result.thread.messages.find((item) => item.senderType === 'bot');
+  assert.equal(assistant.status, 'error');
+  assert.match(assistant.error, /不存在或不可用/);
+  const errorEvent = updates.find((item) => item.event.type === 'private-error');
+  assert.ok(errorEvent);
+  assert.equal(errorEvent.event.final, true);
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

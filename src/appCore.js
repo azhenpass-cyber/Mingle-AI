@@ -33,6 +33,8 @@ export const defaults = {
   sessions: [],
   // G01：群聊独立存储，不影响单聊 sessions；旧 state 缺该字段时由 normalizeGroupChats 返回 []。
   groupChats: [],
+  // 群聊小手机：私聊/密语线程独立存储，旧 state 缺该字段时由 normalizePrivateThreads 返回 []。
+  groupPrivateChats: [],
   lastSessionId: '',
   images: [],
   workflows: [],

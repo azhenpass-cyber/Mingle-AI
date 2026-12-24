@@ -376,13 +376,13 @@ test('security: 主进程 IPC 全部经过可信包装，导航拦截、CSP、ZI
   assert.equal((mainSource.match(/ipcMain\.(?:handle|on)\(\s*['"]/g) || []).length, 0, '存在未包装的 IPC 注册');
   assert.equal((mainSource.match(/ipcMain\.handle\(channel/g) || []).length, 1);
   assert.equal((mainSource.match(/ipcMain\.on\(channel/g) || []).length, 1);
-  // preload 暴露的每个通道在主进程都必须有且仅有一次可信包装；当前为 43 个 handle + 3 个 on
-  // （T31 新增 app:data-root-info / app:comfy-detect / app:migrate-legacy-data）。
+  // preload 暴露的每个通道在主进程都必须有且仅有一次可信包装；当前为 44 个 handle + 3 个 on
+  // （T31 新增 app:data-root-info / app:comfy-detect / app:migrate-legacy-data；图片全屏新增 window:minimize）。
   const preloadChannels = [...preloadSource.matchAll(/ipcRenderer\.(?:invoke|send)\('([^']+)'/g)].map((match) => match[1]);
   const mainChannels = [...mainSource.matchAll(/^\s*trusted(?:Handle|On)\('([^']+)'/gm)].map((match) => match[1]);
   assert.deepEqual([...mainChannels].sort(), [...preloadChannels].sort(), 'preload 与主进程 IPC 通道不一致');
   assert.equal(new Set(mainChannels).size, mainChannels.length, '存在重复注册的 IPC 通道');
-  assert.equal((mainSource.match(/^\s*trustedHandle\('/gm) || []).length, 43);
+  assert.equal((mainSource.match(/^\s*trustedHandle\('/gm) || []).length, 44);
   assert.equal((mainSource.match(/^\s*trustedOn\('/gm) || []).length, 3);
   assert.ok(mainSource.includes('if (mainWindow && event.sender === mainWindow.webContents) activeGeneration = Boolean(active);'), 'app:generating 原有 sender 检查应保留');
   assert.ok(mainSource.includes("require('./security.cjs')"));

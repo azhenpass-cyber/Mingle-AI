@@ -40,7 +40,15 @@
 
 import { isPassText as coreIsPassText, nextTurnBudget as coreNextTurnBudget, parseMentions as coreParseMentions } from './groupChatCore.js';
 import { planGroupTurns as directorPlanGroupTurns } from './groupDirector.js';
-import { buildGroupMemberMessages as promptBuildGroupMemberMessages } from './groupPrompt.js';
+import { buildGroupMemberMessages as promptBuildGroupMemberMessages, cleanGroupMemberOutput } from './groupPrompt.js';
+import { parseGroupImageBlocks } from './groupMedia.js';
+import {
+  parseWhisperBlocks,
+  buildPrivateMessages as privateBuildMessages,
+  normalizePrivateThread,
+  appendPrivateMessage,
+  updatePrivateMessage,
+} from './groupPrivate.js';
 
 const DEFAULT_SETTINGS = Object.freeze({
   allowBotToBot: true,
@@ -209,6 +217,27 @@ function isAvailableMember(member) {
   return Boolean(member) && member.enabled !== false && member.muted !== true;
 }
 
+/** 把密语目标（群名片 / 别名 / 成员 id）解析为群成员；不能匹配自己或用户。 */
+function resolveWhisperTarget(to, members, selfMember) {
+  const raw = String(to ?? '').trim();
+  if (!raw) return null;
+  const key = raw.toLowerCase();
+  const selfId = String(selfMember?.id || '');
+  const selfName = String(selfMember?.name || '').toLowerCase();
+  if (key === selfId.toLowerCase() || (selfName && key === selfName)) return null;
+  if (key === 'user' || key === '群主' || key === '系统' || key === 'system') return null;
+  for (const member of Array.isArray(members) ? members : []) {
+    if (!member || typeof member !== 'object' || !member.id) continue;
+    if (member.isUser === true || member.id === 'user') continue;
+    if (member.id === selfId) continue;
+    const tokens = [member.id, member.name, member.personaName, member.characterName, ...(Array.isArray(member.aliases) ? member.aliases : [])]
+      .filter((item) => typeof item === 'string' && item.trim())
+      .map((item) => item.trim().toLowerCase());
+    if (tokens.includes(key)) return member;
+  }
+  return null;
+}
+
 function lastMessageExcludingTrigger(messages, trigger) {
   const list = Array.isArray(messages) ? messages : [];
   if (!trigger || !trigger.id) {
@@ -357,6 +386,8 @@ export async function runGroupBurst(options = {}) {
     isPassText: input.isPassText || coreIsPassText || fallbackIsPassText,
     nextTurnBudget: input.nextTurnBudget || coreNextTurnBudget || fallbackNextTurnBudget,
     parseMentions: input.parseMentions || coreParseMentions || fallbackParseMentions,
+    // 群成员输出后置清理：模型偶发输出 GM/旁白/推进/选项/状态栏时兜底（默认复用 groupPrompt 的纯函数）。
+    sanitizeOutput: input.sanitizeOutput || cleanGroupMemberOutput,
   };
 
   const rawSettings = groupInput.settings && typeof groupInput.settings === 'object' ? { ...groupInput.settings } : {};
@@ -730,15 +761,78 @@ export async function runGroupBurst(options = {}) {
           publish({ type: 'member-skipped', memberId: member.id, memberName: member.name || '', messageId, requestId, attempt: attemptIndex + 1, fallback: Boolean(attempt.fallback) });
           return { outcome: 'skipped', started: true };
         }
+        // 清理流水线：先剥离生图 img 块（groupMedia），再剥离密语块（groupPrivate），
+        // 最后去掉 GM / 旁白 / 推进 / 选项 / 状态栏等越界结构，只保留角色自己的公开发言。
+        let noImgContent = completion;
+        let imageRequests = [];
+        try {
+          const parsedImages = parseGroupImageBlocks(completion);
+          if (parsedImages && typeof parsedImages === 'object') {
+            if (typeof parsedImages.content === 'string') noImgContent = parsedImages.content;
+            if (Array.isArray(parsedImages.blocks)) imageRequests = parsedImages.blocks;
+          }
+        } catch { noImgContent = completion; imageRequests = []; }
+
+        let noWhisperContent = noImgContent;
+        let rawWhispers = [];
+        try {
+          const parsedWhispers = parseWhisperBlocks(noImgContent);
+          if (typeof parsedWhispers?.content === 'string') noWhisperContent = parsedWhispers.content;
+          if (Array.isArray(parsedWhispers?.whispers)) rawWhispers = parsedWhispers.whispers;
+        } catch { noWhisperContent = noImgContent; rawWhispers = []; }
+
+        const beforeSanitize = String(noWhisperContent ?? '').trim();
+        let finalCompletion = noWhisperContent;
+        try {
+          finalCompletion = deps.sanitizeOutput(noWhisperContent, {
+            memberName: member.name || '',
+            names: [member.name, ...(Array.isArray(member.aliases) ? member.aliases : [])].filter(Boolean),
+          });
+        } catch { finalCompletion = noWhisperContent; }
+        finalCompletion = String(finalCompletion ?? '').trim();
+        const sanitizeChanged = finalCompletion !== beforeSanitize;
+
+        // 密语目标解析：只保留能匹配到其他群成员（非自己、非用户）的密语。
+        const whispers = [];
+        const whisperSeen = new Set();
+        for (const item of rawWhispers) {
+          const target = resolveWhisperTarget(item?.to, workingGroup.members, member);
+          if (!target) continue;
+          const content = String(item?.content ?? '').trim();
+          if (!content) continue;
+          const key = `${target.id}\u0000${content}`;
+          if (whisperSeen.has(key)) continue;
+          whisperSeen.add(key);
+          whispers.push({ toMemberId: target.id, toName: target.name || target.id, content });
+        }
+        const hasImages = imageRequests.length > 0;
+        const hasWhispers = whispers.length > 0;
+
+        let publicContent = finalCompletion;
+        if (!publicContent && hasWhispers) {
+          const names = [...new Set(whispers.map((item) => item.toName).filter(Boolean))];
+          publicContent = `（对 ${names.join('、')} 说了悄悄话）`;
+        }
+        // 没有正文、没有图片、没有密语：按跳过（GM 清理）处理。
+        if (!publicContent && !hasImages) {
+          replaceMessage(messageId, (old) => ({
+            ...old, status: 'skipped', content: '', error: '', requestId: '', mentions: [],
+            meta: { ...old.meta, pass: true, gmFiltered: true, lastRequestId: requestId, attempt: attemptIndex + 1, fallback: Boolean(attempt.fallback) },
+          }));
+          publish({ type: 'member-skipped', memberId: member.id, memberName: member.name || '', messageId, requestId, attempt: attemptIndex + 1, fallback: Boolean(attempt.fallback) });
+          return { outcome: 'skipped', started: true };
+        }
+
         let mentions = [];
         try {
-          const parsed = deps.parseMentions(completion, workingGroup.members);
+          // mentions 只基于剥离 img/whisper 后的公开正文解析。
+          const parsed = deps.parseMentions(finalCompletion, workingGroup.members);
           mentions = Array.isArray(parsed?.memberIds) ? parsed.memberIds.filter((id) => id && id !== member.id) : [];
         } catch { mentions = []; }
         replaceMessage(messageId, (old) => ({
           ...old,
           status: 'done',
-          content: completion,
+          content: publicContent,
           error: '',
           requestId: '',
           mentions,
@@ -746,16 +840,20 @@ export async function runGroupBurst(options = {}) {
             ...old.meta,
             finishReason: result.finishReason ?? null,
             ...(result.reasoning ? { reasoning: result.reasoning } : {}),
+            ...(hasImages ? { imageRequests } : {}),
+            ...(hasWhispers ? { whispers } : {}),
             lastRequestId: requestId,
             attempt: attemptIndex + 1,
             fallback: Boolean(attempt.fallback),
+            ...(sanitizeChanged ? { gmFiltered: true } : {}),
           },
         }));
         publish({
-          type: 'member-done', memberId: member.id, memberName: member.name || '', messageId, requestId, content: completion,
+          type: 'member-done', memberId: member.id, memberName: member.name || '', messageId, requestId, content: publicContent,
           usage: result.usage || null, attempt: attemptIndex + 1, fallback: Boolean(attempt.fallback),
+          imageRequests, whispers,
         });
-        return { outcome: 'done', started: true, content: completion };
+        return { outcome: 'done', started: true, content: publicContent, imageRequests, whispers };
       }
 
       // 失败（含空回复）：有备用接口则重试一次，否则标记 error 并跳过。
@@ -1057,4 +1155,293 @@ function runChatAttempt({ client, requestId, provider, messages, options, signal
     // 若事件已先到并 settle，后续 startChat 的 rejection 仍需被吞掉。
     startPromise.catch(() => {});
   });
+}
+
+/**
+ * 私聊/密语单次生成（G11 小手机）。
+ *
+ * options: { group, member, state, thread, chatClient, onUpdate, signal, eventTimeoutMs = 1000,
+ *            assistantMessageId?, userName? }
+ * - 不修改入参 group/member/state/thread，不写群公开 messages，不触发导演/其他成员；
+ * - 调用方通常在 thread.messages 里放好用户消息；assistantMessageId 可指向已有的 assistant 占位消息，
+ *   未传（或找不到）时函数自己追加一条 assistant 占位消息；
+ * - 支持 fallbackProviderId/fallbackModel 重试一次，支持 signal abort（cancelChat + 标 stopped，保留已输出内容）；
+ * - 最终输出经过 cleanGroupMemberOutput 清理群 GM 结构，并剥离生图 img 块（imageRequests 随结果返回）。
+ * - 事件协议（onUpdate(updatedThread, event)）：
+ *   { type:'private-start', threadId, messageId, requestId, attempt, fallback, retry, groupId, memberId }
+ *   { type:'private-delta', threadId, messageId, requestId, delta, reasoningDelta, content, attempt, fallback }
+ *   { type:'private-done', threadId, messageId, requestId, content, usage, attempt, fallback, failure?, imageRequests? }
+ *   { type:'private-error', threadId, messageId, requestId, error, attempt, fallback, willRetry, final }
+ *   { type:'private-aborted', threadId, messageId, requestId, content, attempt, fallback }
+ * - 返回 { thread, outcome: 'done'|'error'|'aborted', error, content, imageRequests? }。
+ */
+export async function runPrivateMessage(options = {}) {
+  const input = options && typeof options === 'object' ? options : {};
+  const group = input.group && typeof input.group === 'object' ? input.group : null;
+  const member = input.member && typeof input.member === 'object' ? input.member : null;
+  const state = input.state || null;
+  const onUpdate = typeof input.onUpdate === 'function' ? input.onUpdate : () => {};
+  const client = resolveChatClient(input.chatClient);
+  const eventTimeoutMs = Number.isFinite(Number(input.eventTimeoutMs)) ? Math.max(0, Number(input.eventTimeoutMs)) : 1000;
+  const externalSignal = input.signal && typeof input.signal.addEventListener === 'function' ? input.signal : null;
+
+  let workingThread = normalizePrivateThread(input.thread);
+  if (!workingThread) throw new TypeError('runPrivateMessage 需要一个有效的私聊线程。');
+  if (!member) throw new TypeError('runPrivateMessage 需要成员对象。');
+
+  const threadId = workingThread.id;
+  const groupId = group?.id || workingThread.groupId || '';
+  const memberId = String(member.id || workingThread.memberId || '');
+  const memberName = member.name || '';
+  const resolved = resolveMemberProvider(member, state);
+  const placeholderId = input.assistantMessageId ? String(input.assistantMessageId) : uid('pmsg');
+  const existingPlaceholder = workingThread.messages.find((message) => message && message.id === placeholderId);
+
+  const publish = (event = {}) => {
+    onUpdate(workingThread, {
+      threadId,
+      groupId,
+      memberId,
+      at: stamp(),
+      ...event,
+    });
+  };
+  const currentPlaceholder = () => workingThread.messages.find((message) => message && message.id === placeholderId) || null;
+
+  if (!existingPlaceholder) {
+    const placeholder = {
+      id: placeholderId,
+      senderType: 'bot',
+      senderId: memberId,
+      senderName: memberName,
+      content: '',
+      mentions: [],
+      replyTo: '',
+      images: [],
+      status: 'streaming',
+      error: '',
+      turnIndex: 0,
+      requestId: '',
+      meta: {
+        private: true,
+        providerId: resolved.providerId,
+        model: resolved.model,
+        attempt: 0,
+        fallback: Boolean(resolved.usedFallback),
+      },
+      createdAt: stamp(),
+    };
+    const appended = appendPrivateMessage(workingThread, placeholder);
+    if (appended) workingThread = appended;
+  }
+
+  const finishError = (errorMessage, { attempt = 0, fallback = false, requestId = '' } = {}) => {
+    workingThread = updatePrivateMessage(workingThread, placeholderId, {
+      status: 'error',
+      content: currentPlaceholder()?.content || '',
+      error: errorMessage,
+      requestId: '',
+      meta: { error: errorMessage, attempt, fallback },
+    }) || workingThread;
+    publish({
+      type: 'private-error', messageId: placeholderId, requestId, error: errorMessage,
+      attempt, fallback, willRetry: false, final: true,
+    });
+    return { thread: workingThread, outcome: 'error', error: errorMessage, content: currentPlaceholder()?.content || '' };
+  };
+
+  if (!resolved.provider) return finishError(resolved.error);
+  if (!client) return finishError('聊天接口不可用，无法生成私聊回复。');
+
+  // 构建私聊提示词时排除当前 assistant 占位消息，只带用户与该成员的历史。
+  const historyThread = {
+    ...workingThread,
+    messages: workingThread.messages.filter((message) => message && message.id !== placeholderId),
+  };
+  let apiMessages;
+  try {
+    apiMessages = privateBuildMessages({
+      group,
+      member,
+      state,
+      thread: historyThread,
+      userName: input.userName,
+    });
+  } catch (error) {
+    return finishError(`构建私聊请求失败：${errorText(error)}`);
+  }
+  if (!Array.isArray(apiMessages) || !apiMessages.length) {
+    return finishError('私聊提示词为空。');
+  }
+
+  const markAborted = ({ requestId = '', attempt = 0, fallback = false, content = '' } = {}) => {
+    const finalContent = content || currentPlaceholder()?.content || '';
+    workingThread = updatePrivateMessage(workingThread, placeholderId, {
+      status: 'stopped',
+      content: finalContent,
+      error: '',
+      requestId: '',
+      meta: { stopped: true, stoppedByUser: true, ...(requestId ? { lastRequestId: requestId } : {}) },
+    }) || workingThread;
+    publish({
+      type: 'private-aborted', messageId: placeholderId, requestId, content: finalContent, attempt, fallback,
+    });
+    return { thread: workingThread, outcome: 'aborted', error: '', content: finalContent };
+  };
+
+  const attempts = [];
+  if (resolved.usedFallback) {
+    attempts.push({ provider: resolved.provider, providerId: resolved.providerId, model: resolved.model, fallback: true });
+  } else {
+    attempts.push({ provider: resolved.provider, providerId: resolved.providerId, model: resolved.model, fallback: false });
+    if (resolved.fallbackProvider) {
+      attempts.push({ provider: resolved.fallbackProvider, providerId: resolved.fallbackProviderId, model: resolved.fallbackModel, fallback: true });
+    }
+  }
+
+  if (externalSignal?.aborted) return markAborted();
+
+  let lastFailure = '';
+  for (let attemptIndex = 0; attemptIndex < attempts.length; attemptIndex += 1) {
+    if (externalSignal?.aborted) return markAborted({ attempt: attemptIndex, fallback: Boolean(attempts[attemptIndex]?.fallback) });
+    const attempt = attempts[attemptIndex];
+    const requestId = `prv-${groupId || 'group'}-${memberId || 'member'}-${Date.now().toString(36)}-${(++serial).toString(36)}`;
+    workingThread = updatePrivateMessage(workingThread, placeholderId, {
+      status: 'streaming',
+      content: '',
+      error: '',
+      requestId,
+      meta: {
+        private: true,
+        requestId,
+        providerId: attempt.providerId,
+        model: attempt.model,
+        attempt: attemptIndex + 1,
+        fallback: Boolean(attempt.fallback),
+        ...(attemptIndex > 0 ? { retriedFrom: lastFailure } : {}),
+      },
+    }) || workingThread;
+    publish({
+      type: 'private-start', messageId: placeholderId, requestId, attempt: attemptIndex + 1,
+      fallback: Boolean(attempt.fallback), retry: attemptIndex > 0,
+    });
+
+    const optionsForCall = buildOptionsFor(member, state, attempt);
+    let reasoning = '';
+    const result = await runChatAttempt({
+      client,
+      requestId,
+      provider: attempt.provider,
+      messages: apiMessages,
+      options: optionsForCall,
+      signal: externalSignal,
+      eventTimeoutMs,
+      onDelta: ({ delta, reasoningDelta, content }) => {
+        if (externalSignal?.aborted) return;
+        if (reasoningDelta) reasoning += reasoningDelta;
+        workingThread = updatePrivateMessage(workingThread, placeholderId, {
+          status: 'streaming',
+          content,
+          meta: reasoning ? { reasoning } : {},
+        }) || workingThread;
+        publish({
+          type: 'private-delta', messageId: placeholderId, requestId, delta, reasoningDelta, content,
+          attempt: attemptIndex + 1, fallback: Boolean(attempt.fallback),
+        });
+      },
+    });
+
+    const completion = String(result.content ?? '');
+
+    if (result.outcome === 'aborted') {
+      return markAborted({
+        requestId,
+        attempt: attemptIndex + 1,
+        fallback: Boolean(attempt.fallback),
+        content: completion,
+      });
+    }
+
+    let attemptError = '';
+    if (result.outcome === 'error') {
+      attemptError = result.message || '请求失败。';
+    } else if (!completion.trim()) {
+      attemptError = '服务商没有返回正文内容。';
+    } else {
+      let noImgContent = completion;
+      let imageRequests = [];
+      try {
+        const parsedImages = parseGroupImageBlocks(completion);
+        if (parsedImages && typeof parsedImages === 'object') {
+          if (typeof parsedImages.content === 'string') noImgContent = parsedImages.content;
+          if (Array.isArray(parsedImages.blocks)) imageRequests = parsedImages.blocks;
+        }
+      } catch { noImgContent = completion; imageRequests = []; }
+      let finalContent = noImgContent;
+      try {
+        finalContent = cleanGroupMemberOutput(noImgContent, {
+          memberName,
+          names: [memberName, ...(Array.isArray(member.aliases) ? member.aliases : [])].filter(Boolean),
+        });
+      } catch { finalContent = noImgContent; }
+      finalContent = String(finalContent ?? '').trim();
+      if (!finalContent && !imageRequests.length) {
+        attemptError = '服务商没有返回有效内容。';
+      } else {
+        const finalReasoning = result.reasoning || reasoning;
+        workingThread = updatePrivateMessage(workingThread, placeholderId, {
+          status: 'done',
+          content: finalContent,
+          error: '',
+          requestId: '',
+          meta: {
+            private: true,
+            finishReason: result.finishReason ?? null,
+            ...(finalReasoning ? { reasoning: finalReasoning } : {}),
+            lastRequestId: requestId,
+            attempt: attemptIndex + 1,
+            fallback: Boolean(attempt.fallback),
+            ...(imageRequests.length ? { imageRequests } : {}),
+          },
+        }) || workingThread;
+        publish({
+          type: 'private-done', messageId: placeholderId, requestId, content: finalContent,
+          usage: result.usage || null, attempt: attemptIndex + 1, fallback: Boolean(attempt.fallback),
+          ...(lastFailure ? { failure: lastFailure } : {}),
+          ...(imageRequests.length ? { imageRequests } : {}),
+        });
+        return {
+          thread: workingThread,
+          outcome: 'done',
+          error: '',
+          content: finalContent,
+          ...(imageRequests.length ? { imageRequests } : {}),
+        };
+      }
+    }
+
+    const willRetry = attemptIndex < attempts.length - 1;
+    workingThread = updatePrivateMessage(workingThread, placeholderId, {
+      status: 'error',
+      content: completion,
+      error: willRetry ? `${attemptError}（正在尝试备用接口）` : attemptError,
+      requestId: '',
+      meta: {
+        error: attemptError,
+        lastRequestId: requestId,
+        attempt: attemptIndex + 1,
+        fallback: Boolean(attempt.fallback),
+        willRetry,
+      },
+    }) || workingThread;
+    publish({
+      type: 'private-error', messageId: placeholderId, requestId, error: attemptError,
+      attempt: attemptIndex + 1, fallback: Boolean(attempt.fallback), willRetry, final: !willRetry,
+    });
+    if (!willRetry) {
+      return { thread: workingThread, outcome: 'error', error: attemptError, content: completion };
+    }
+    lastFailure = attemptError;
+  }
+  return { thread: workingThread, outcome: 'error', error: '请求失败。', content: '' };
 }
