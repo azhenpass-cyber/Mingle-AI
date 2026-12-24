@@ -36,7 +36,7 @@ npm run release:checksum    # 生成 release-package/SHA256SUMS.txt
 - 需要 Node.js 22.12+；当前开发机为 Node 24。
 - `npm test` 不包含 `test:workflows`，提交前请两条都跑。
 - 改了源码后必须至少跑：`npm test`、`npm run test:workflows`、`npm run build`。
-- 改了界面/打包配置且用户需要安装包时，再执行 electron-builder；重建前先确认没有 `Mingle AI.exe` 在运行，否则 `release-package/win-unpacked` 会 `EBUSY`。
+- 改了界面/打包配置且用户需要安装包时，再执行 electron-builder；重建前先确认没有 `Mingle AI.exe` 在运行，否则 `release-package/win-unpacked` 会 `EBUSY`。若用户忘记关闭，可直接结束 `Mingle AI.exe` 进程后再覆盖打包（用户 2026-12-24 已授权，不必再询问）；覆盖 `win-unpacked` 时保留其中的 `data/` 便携数据。
 
 ## 3. 仓库边界与安全规则
 
@@ -107,6 +107,7 @@ npm start
 ## 7. 文档与提交约定
 
 - 重要改动在 `改动记录/` 新增记录，并更新 `改动记录/00-索引.md`；不要改写历史记录。
+- 每次改动完成后必须同时做本地 git commit（英文短句，如 `feat: ...` / `fix: ...` / `docs: ...`），确保本地改动、改动记录与仓库提交同步；提交只包含相关文件，不自动 push（推送仍由用户明确要求后再执行）。
 - 提交前检查 `git status`，只 `git add` 相关文件，不要盲目 `git add -A`。
 - 提交信息使用英文、短句，例如：
   - `feat: ...`
