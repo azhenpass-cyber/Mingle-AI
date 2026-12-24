@@ -11,11 +11,13 @@
  *
  * 口径：
  * - 已有 token 数（G04 写入的真实 usage 或它按字符算出的 token）优先；
- * - 某个方向 token 为 0 但记录了字符数时，按 charsPerToken（默认 4）向上取整估算；
+ * - 某个方向 token 为 0 但记录了字符数时，按 charsPerToken（默认 1.6，中文/混合保守口径）
+ *   向上取整估算；显式传入 charsPerToken 时按传入值兼容旧口径；
  * - 服务商/执行器已记录的成本（顶层 estimatedCost、成员 cost）优先；
  *   没有记录时按配置的每百万 token 单价估算；单价默认 0；
- * - 预算判断只看成本：默认关闭；开启后按 warnRatio 软提醒，hardStop 只给出
- *   shouldBlock 结论，真正阻止调用要由执行器接入。
+ * - 预算判断只看成本：默认关闭；开启后按 warnRatio 软提醒；hardStop 时 shouldBlock
+ *   由群聊执行器（groupRunner）真正读取并停止后续调用；
+ * - 估算结果仅作参考，不是接口账单（TOKEN_ESTIMATE_NOTE）。
  *
  * 主要导出：
  * - 常量：USAGE_CHARS_PER_TOKEN、COST_LIMITS、COST_SETTING_KEYS、DEFAULT_COST_SETTINGS、
@@ -32,8 +34,14 @@
  */
 
 import { estimateGroupUsage as coreEstimateGroupUsage } from './groupChatCore.js';
+import { LEGACY_CHARS_PER_TOKEN, TOKEN_ESTIMATE_NOTE } from './tokenEstimate.js';
 
-export const USAGE_CHARS_PER_TOKEN = 4;
+/**
+ * 只有字符数、没有原文时的兜底比例（旧字段 estimatedPromptChars 等）。
+ * 统一到中文/混合场景的保守值 1.6（旧实现是 4，会低估中文 2.5 倍）；
+ * 新数据优先直接按原文用 tokenEstimate.estimateTokens 估算。
+ */
+export const USAGE_CHARS_PER_TOKEN = LEGACY_CHARS_PER_TOKEN;
 
 /** 成本/预算设置范围；非法值会被夹到范围内或回退默认。 */
 export const COST_LIMITS = Object.freeze({
@@ -145,9 +153,14 @@ function roundCost(value) {
   return Math.round(parsed * 1e8) / 1e8;
 }
 
-function positiveCharsPerToken(value) {
+function positiveCharsPerTokenRaw(value) {
   const parsed = toFiniteNumber(value);
-  return parsed && parsed > 0 ? parsed : USAGE_CHARS_PER_TOKEN;
+  return parsed && parsed > 0 ? parsed : 0;
+}
+
+function positiveCharsPerToken(value) {
+  const parsed = positiveCharsPerTokenRaw(value);
+  return parsed || USAGE_CHARS_PER_TOKEN;
 }
 
 function isGroupLike(input) {
@@ -301,6 +314,8 @@ function normalizeMemberUsageRow(raw) {
     privatePromptTokens: nonNegInt(readNumber(src, ['privatePromptTokens', 'private_prompt_tokens'])),
     privateCompletionTokens: nonNegInt(readNumber(src, ['privateCompletionTokens', 'private_completion_tokens'])),
     privateCost: nonNegNumber(readNumber(src, ['privateCost', 'privateEstimatedCost', 'private_cost'])),
+    ...(src.promptTokensEstimated === true ? { promptTokensEstimated: true } : {}),
+    ...(src.completionTokensEstimated === true ? { completionTokensEstimated: true } : {}),
   };
 }
 
@@ -315,6 +330,8 @@ function addMemberUsageRow(target, row) {
   target.privatePromptTokens += row.privatePromptTokens;
   target.privateCompletionTokens += row.privateCompletionTokens;
   target.privateCost = roundCost(target.privateCost + row.privateCost);
+  if (row.promptTokensEstimated === true) target.promptTokensEstimated = true;
+  if (row.completionTokensEstimated === true) target.completionTokensEstimated = true;
 }
 
 /**
@@ -338,6 +355,9 @@ export function normalizeUsage(raw) {
     privateEstimatedCost: nonNegNumber(readNumber(src, ['privateEstimatedCost', 'privateCost', 'private_cost'])),
     byMember: {},
   };
+  // T39：只有显式标记为估算时才写入 true 字段，保持旧用量对象形状兼容。
+  if (src.promptTokensEstimated === true) out.promptTokensEstimated = true;
+  if (src.completionTokensEstimated === true) out.completionTokensEstimated = true;
   if (isObject(src.byMember)) {
     for (const [rawKey, rawRow] of Object.entries(src.byMember)) {
       const memberId = cleanMemberId(rawKey);
@@ -367,6 +387,8 @@ function mergeUsageInto(out, usage) {
   out.privatePromptTokens += usage.privatePromptTokens;
   out.privateCompletionTokens += usage.privateCompletionTokens;
   out.privateEstimatedCost = roundCost(out.privateEstimatedCost + usage.privateEstimatedCost);
+  if (usage.promptTokensEstimated === true) out.promptTokensEstimated = true;
+  if (usage.completionTokensEstimated === true) out.completionTokensEstimated = true;
   for (const [memberId, row] of Object.entries(usage.byMember)) {
     const target = out.byMember[memberId];
     if (target) addMemberUsageRow(target, row);
@@ -410,6 +432,8 @@ export function recordMemberUsage(usage, memberId, delta = {}) {
     estimatedCost: change.estimatedCost,
     estimatedPromptChars: change.estimatedPromptChars,
     estimatedCompletionChars: change.estimatedCompletionChars,
+    ...(change.promptTokensEstimated === true ? { promptTokensEstimated: true } : {}),
+    ...(change.completionTokensEstimated === true ? { completionTokensEstimated: true } : {}),
     byMember: {},
   };
   const hasChange = change.turns > 0
@@ -426,6 +450,8 @@ export function recordMemberUsage(usage, memberId, delta = {}) {
       cost: change.estimatedCost,
       estimatedPromptChars: change.estimatedPromptChars,
       estimatedCompletionChars: change.estimatedCompletionChars,
+      ...(change.promptTokensEstimated === true ? { promptTokensEstimated: true } : {}),
+      ...(change.completionTokensEstimated === true ? { completionTokensEstimated: true } : {}),
     };
   }
   return mergeUsage(current, addition);
@@ -449,11 +475,19 @@ export function recordPrivateUsage(usage, memberId, delta = {}) {
   const promptTokens = nonNegInt(firstDefined(src.promptTokens, src.prompt_tokens, src.inputTokens, src.input_tokens));
   const completionTokens = nonNegInt(firstDefined(src.completionTokens, src.completion_tokens, src.outputTokens, src.output_tokens));
   const cost = roundCost(firstDefined(src.cost, src.estimatedCost, src.totalCost, src.total_cost));
+  const estimatedPromptChars = nonNegNumber(firstDefined(src.estimatedPromptChars, src.promptChars));
+  const estimatedCompletionChars = nonNegNumber(firstDefined(src.estimatedCompletionChars, src.completionChars));
+  const promptTokensEstimated = src.promptTokensEstimated === true || src.prompt_tokens_estimated === true;
+  const completionTokensEstimated = src.completionTokensEstimated === true || src.completion_tokens_estimated === true;
   const addition = normalizeUsage({
     turns,
     promptTokens,
     completionTokens,
     estimatedCost: cost,
+    estimatedPromptChars,
+    estimatedCompletionChars,
+    ...(promptTokensEstimated ? { promptTokensEstimated: true } : {}),
+    ...(completionTokensEstimated ? { completionTokensEstimated: true } : {}),
     privateTurns: turns,
     privatePromptTokens: promptTokens,
     privateCompletionTokens: completionTokens,
@@ -465,12 +499,14 @@ export function recordPrivateUsage(usage, memberId, delta = {}) {
       promptTokens,
       completionTokens,
       cost,
-      estimatedPromptChars: 0,
-      estimatedCompletionChars: 0,
+      estimatedPromptChars,
+      estimatedCompletionChars,
       privateTurns: turns,
       privatePromptTokens: promptTokens,
       privateCompletionTokens: completionTokens,
       privateCost: cost,
+      ...(promptTokensEstimated ? { promptTokensEstimated: true } : {}),
+      ...(completionTokensEstimated ? { completionTokensEstimated: true } : {}),
     };
   }
   return mergeUsage(current, addition);
@@ -497,10 +533,11 @@ function resolvePair(source, charsPerToken) {
   const completionRaw = nonNegNumber(readNumber(source, ['completionTokens', 'completion_tokens', 'outputTokens', 'output_tokens']));
   const promptChars = nonNegNumber(readNumber(source, ['estimatedPromptChars', 'promptChars', 'inputChars']));
   const completionChars = nonNegNumber(readNumber(source, ['estimatedCompletionChars', 'completionChars', 'outputChars']));
-  const promptTokensEstimated = promptRaw <= 0 && promptChars > 0;
-  const completionTokensEstimated = completionRaw <= 0 && completionChars > 0;
-  const promptTokens = promptRaw > 0 ? promptRaw : (promptChars > 0 ? Math.ceil(promptChars / charsPerToken) : 0);
-  const completionTokens = completionRaw > 0 ? completionRaw : (completionChars > 0 ? Math.ceil(completionChars / charsPerToken) : 0);
+  // 显式估算标记（执行器用统一估算写入 promptTokens 时会带上）优先于“是否由字符数换算”。
+  const promptTokensEstimated = source?.promptTokensEstimated === true || (promptRaw <= 0 && promptChars > 0);
+  const completionTokensEstimated = source?.completionTokensEstimated === true || (completionRaw <= 0 && completionChars > 0);
+  const promptTokens = promptRaw > 0 ? promptRaw : (promptChars > 0 ? (charsPerToken ? Math.ceil(promptChars / charsPerToken) : 0) : 0);
+  const completionTokens = completionRaw > 0 ? completionRaw : (completionChars > 0 ? (charsPerToken ? Math.ceil(completionChars / charsPerToken) : 0) : 0);
   return {
     promptTokens,
     completionTokens,
@@ -634,9 +671,10 @@ export function estimateUsageCost(usageInput, options = {}) {
 export function estimateUsageFromMessages(input, options = {}) {
   const opts = isObject(options) ? options : {};
   const costSettings = resolveCostSettings(input, opts);
+  const hasExplicitCharsPerToken = positiveCharsPerTokenRaw(opts.charsPerToken) > 0;
   const charsPerToken = positiveCharsPerToken(opts.charsPerToken);
   const raw = coreEstimateGroupUsage(input, {
-    charsPerToken,
+    ...(hasExplicitCharsPerToken ? { charsPerToken } : {}),
     promptPricePerMillion: 0,
     completionPricePerMillion: 0,
   });
@@ -645,6 +683,9 @@ export function estimateUsageFromMessages(input, options = {}) {
     usage.estimatedPromptChars = nonNegNumber(raw.chars.prompt);
     usage.estimatedCompletionChars = nonNegNumber(raw.chars.completion);
   }
+  // 从消息字符/文本估算出来的 token 都是估算值（不是接口 usage）。
+  if (usage.promptTokens > 0) usage.promptTokensEstimated = true;
+  if (usage.completionTokens > 0) usage.completionTokensEstimated = true;
   const cost = estimateUsageCost(usage, { costSettings, charsPerToken });
   usage.estimatedCost = cost.estimatedCost;
   for (const [memberId, row] of Object.entries(cost.byMember)) {

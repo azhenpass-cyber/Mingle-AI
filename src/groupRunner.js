@@ -30,12 +30,16 @@
  *   { type:'burst-end', groupId, reason, stopped, turns, replies, skipped, failed, startedAt, endedAt }
  * - 结果：{ group, stopReason, stopped, turns, replies, skipped, failed, usage, startedAt, endedAt }。
  *   stopReason：'user' | 'limit' | 'director-end' | 'empty' | 'bot-to-bot-disabled' | 'no-members' |
- *               'client-unavailable' | 'director-error' | 'retry'。
+ *               'client-unavailable' | 'director-error' | 'retry' | 'budget'。
+ *   'budget'：成本预算硬停（group.settings 里 budgetEnabled + budgetLimit > 0 + budgetHardStop 且
+ *   evaluateBudget(...).shouldBlock 为真），本轮后续成员调用不再发起。
  *
  * 说明（避免与单聊全局监听冲突）：
  * - 每个请求使用唯一 requestId（前缀 grp-），事件处理只认自己的 requestId；退出时一定 offChatEvent。
- * - 当前仓库的 chat:event 只提供 delta/done/error/aborted，没有 usage；真实 usage 若出现在事件或
- *   startChat 返回值里会被累计，否则按字符数 / 4 估算 token，并同时记录字符数。
+ * - chat:event 的 done 事件可能带 provider 返回的 usage（main.cjs 在能拿到时透传）；真实 usage
+ *   优先用于累计，拿不到时按统一 token 估算（中文/混合文本逐条估算，不是简单字符 / 4），
+ *   并在用量对象上标记 promptTokensEstimated / completionTokensEstimated 供成本面板标注“按字符估算”。
+ * - costTracking=false 时不累计新的轮次/token/成本（已有记录不变）；预算硬停仍按已有用量判断。
  */
 
 import { isPassText as coreIsPassText, nextTurnBudget as coreNextTurnBudget, parseMentions as coreParseMentions } from './groupChatCore.js';
@@ -47,6 +51,9 @@ import {
   buildFallbackGroupImageRequest,
 } from './groupMedia.js';
 import { resolveGroupMemberPreset } from './groupPreset.js';
+import { estimateMessagesTokens } from './promptBudget.js';
+import { estimateTokens } from './tokenEstimate.js';
+import { evaluateBudget, normalizeCostSettings } from './groupUsage.js';
 import {
   parseWhisperBlocks,
   buildPrivateMessages as privateBuildMessages,
@@ -402,6 +409,9 @@ export async function runGroupBurst(options = {}) {
   const allowBotToBot = settings.allowBotToBot !== false;
   const retryOnlyMemberId = input.onlyMemberId ? String(input.onlyMemberId) : '';
   const retryFailedMessageId = input.failedMessageId ? String(input.failedMessageId) : '';
+  // T39 成本护栏：执行器真正读取 costTracking 与预算硬停（evaluateBudget.shouldBlock）。
+  const costSettings = normalizeCostSettings(rawSettings);
+  const costTrackingEnabled = costSettings.costTracking !== false;
   const startedAt = stamp();
 
   let workingGroup = {
@@ -477,6 +487,7 @@ export async function runGroupBurst(options = {}) {
   };
 
   const recordTurnStart = (memberId) => {
+    if (!costTrackingEnabled) return;
     const next = cloneUsage(workingGroup.usage);
     next.turns += 1;
     const memberUsage = ensureMemberUsage(next, memberId);
@@ -484,26 +495,53 @@ export async function runGroupBurst(options = {}) {
     workingGroup = { ...workingGroup, usage: next, updatedAt: stamp() };
   };
 
-  const recordAttemptUsage = ({ memberId, promptChars, completionChars, realUsage }) => {
+  const recordAttemptUsage = ({
+    memberId, promptChars, completionChars, estimatedPromptTokens, estimatedCompletionTokens, realUsage,
+  }) => {
+    if (!costTrackingEnabled) return;
     const real = extractUsage(realUsage);
     const next = cloneUsage(workingGroup.usage);
     const memberUsage = ensureMemberUsage(next, memberId);
-    const estimatedPrompt = Math.ceil(Math.max(0, promptChars) / 4);
-    const estimatedCompletion = Math.ceil(Math.max(0, completionChars) / 4);
-    const promptTokens = real && real.promptTokens !== null ? real.promptTokens : estimatedPrompt;
-    const completionTokens = real && real.completionTokens !== null ? real.completionTokens : estimatedCompletion;
+    const safePromptChars = Math.max(0, Number(promptChars) || 0);
+    const safeCompletionChars = Math.max(0, Number(completionChars) || 0);
+    const fallbackPrompt = estimatedPromptTokens !== undefined
+      ? Math.max(0, Math.round(Number(estimatedPromptTokens) || 0))
+      : Math.ceil(safePromptChars / 1.6);
+    const fallbackCompletion = estimatedCompletionTokens !== undefined
+      ? Math.max(0, Math.round(Number(estimatedCompletionTokens) || 0))
+      : Math.ceil(safeCompletionChars / 1.6);
+    const realPrompt = real && real.promptTokens !== null ? real.promptTokens : null;
+    const realCompletion = real && real.completionTokens !== null ? real.completionTokens : null;
+    const promptTokens = realPrompt !== null ? realPrompt : fallbackPrompt;
+    const completionTokens = realCompletion !== null ? realCompletion : fallbackCompletion;
     const cost = real && real.cost !== null ? real.cost : 0;
+    const promptEstimated = realPrompt === null;
+    const completionEstimated = realCompletion === null;
     next.promptTokens += promptTokens;
     next.completionTokens += completionTokens;
     next.estimatedCost = Number((next.estimatedCost + cost).toFixed(8));
-    next.estimatedPromptChars = finiteNumber(next.estimatedPromptChars) + Math.max(0, promptChars);
-    next.estimatedCompletionChars = finiteNumber(next.estimatedCompletionChars) + Math.max(0, completionChars);
+    next.estimatedPromptChars = finiteNumber(next.estimatedPromptChars) + safePromptChars;
+    next.estimatedCompletionChars = finiteNumber(next.estimatedCompletionChars) + safeCompletionChars;
+    if (promptEstimated) next.promptTokensEstimated = true;
+    if (completionEstimated) next.completionTokensEstimated = true;
     memberUsage.promptTokens += promptTokens;
     memberUsage.completionTokens += completionTokens;
     memberUsage.cost = Number((memberUsage.cost + cost).toFixed(8));
-    memberUsage.estimatedPromptChars += Math.max(0, promptChars);
-    memberUsage.estimatedCompletionChars += Math.max(0, completionChars);
+    memberUsage.estimatedPromptChars += safePromptChars;
+    memberUsage.estimatedCompletionChars += safeCompletionChars;
+    if (promptEstimated) memberUsage.promptTokensEstimated = true;
+    if (completionEstimated) memberUsage.completionTokensEstimated = true;
     workingGroup = { ...workingGroup, usage: next, updatedAt: stamp() };
+  };
+
+  /** 预算硬停：只有 budgetEnabled + budgetLimit > 0 + budgetHardStop 才阻止后续调用。 */
+  const budgetBlockedNow = () => {
+    if (!costSettings.budgetEnabled || costSettings.budgetLimit <= 0 || !costSettings.budgetHardStop) return false;
+    try {
+      return evaluateBudget(workingGroup.usage, { costSettings }).shouldBlock === true;
+    } catch {
+      return false;
+    }
   };
 
   // 重试某成员时先移除旧的失败消息（若调用方还没移除），避免同一条失败消息残留。
@@ -614,6 +652,8 @@ export async function runGroupBurst(options = {}) {
 
   const executeMemberTurn = async ({ member, turnIndex, directorNote, triggerForPrompt = trigger }) => {
     if (burstSignal.aborted) return { outcome: 'aborted', started: false };
+    // 预算硬停：在发起下一位成员调用前检查（不创建占位消息、不计 turn）。
+    if (budgetBlockedNow()) return { outcome: 'budget', started: false };
     const resolved = resolveMemberProvider(member, state);
     const messageId = uid('gmsg');
     const baseMeta = {
@@ -706,12 +746,31 @@ export async function runGroupBurst(options = {}) {
       }
     }
     const promptChars = messagesCharCount(apiMessages);
+    // 统一 token 估算（中文/混合场景；估算，不是账单）；真实 provider usage 优先。
+    const estimatedPromptTokens = estimateMessagesTokens(apiMessages);
 
     for (let attemptIndex = 0; attemptIndex < attempts.length; attemptIndex += 1) {
       if (burstSignal.aborted) {
         replaceMessage(messageId, (old) => ({ ...old, status: 'stopped', requestId: '', meta: { ...old.meta, stopped: true } }));
         publish({ type: 'member-stopped', memberId: member.id, memberName: member.name || '', messageId, requestId: '', content: workingGroup.messages.find((m) => m?.id === messageId)?.content || '', attempt: attemptIndex, fallback: Boolean(attempts[attemptIndex]?.fallback) });
         return { outcome: 'aborted', started: true };
+      }
+      // 上一轮尝试已把用量推到硬停条件时，不再尝试备用接口。
+      if (attemptIndex > 0 && budgetBlockedNow()) {
+        const budgetMessage = '已达到群聊成本预算上限，未继续尝试备用接口。';
+        replaceMessage(messageId, (old) => ({
+          ...old,
+          status: 'error',
+          content: old.content || '',
+          error: budgetMessage,
+          requestId: '',
+          meta: { ...old.meta, error: budgetMessage, willRetry: false, budgetStopped: true },
+        }));
+        publish({
+          type: 'member-error', memberId: member.id, memberName: member.name || '', messageId, requestId: entry.currentRequestId || '',
+          error: budgetMessage, attempt: attemptIndex, fallback: false, willRetry: false, final: true,
+        });
+        return { outcome: 'budget', started: true };
       }
       const attempt = attempts[attemptIndex];
       const requestId = `grp-${groupId || 'group'}-${member.id || 'member'}-${Date.now().toString(36)}-${(++serial).toString(36)}`;
@@ -769,6 +828,8 @@ export async function runGroupBurst(options = {}) {
         memberId: member.id,
         promptChars,
         completionChars: completion.length,
+        estimatedPromptTokens,
+        estimatedCompletionTokens: estimateTokens(completion),
         realUsage: result.usage || null,
       });
 
@@ -981,6 +1042,7 @@ export async function runGroupBurst(options = {}) {
             else if (outcome.outcome === 'error') failed += 1;
           }
           if (outcome.outcome === 'aborted' || burstSignal.aborted) finalStopReason = 'user';
+          else if (outcome.outcome === 'budget') finalStopReason = 'budget';
           else finalStopReason = 'retry';
         }
       }
@@ -1052,6 +1114,7 @@ export async function runGroupBurst(options = {}) {
             }
           }
           if (outcome.outcome === 'aborted' || burstSignal.aborted) { finalStopReason = 'user'; break; }
+          if (outcome.outcome === 'budget') { finalStopReason = 'budget'; break; }
         }
       }
     }
@@ -1062,6 +1125,7 @@ export async function runGroupBurst(options = {}) {
     else if (finalStopReason === 'no-members') finalText = '没有可发言的群成员。';
     else if (finalStopReason === 'client-unavailable') finalText = '聊天接口不可用，无法生成群回复。';
     else if (finalStopReason === 'director-error') finalText = lastDirectorNote || '导演调度失败，本轮结束。';
+    else if (finalStopReason === 'budget') finalText = '本轮已停止：群聊预计成本已达到预算上限，未继续调用模型。';
     else finalText = '本轮 AI 对话结束';
     if (finalText) appendSystemMessage(finalText, { stopReason: finalStopReason });
 
@@ -1327,6 +1391,15 @@ export async function runPrivateMessage(options = {}) {
 
   if (!resolved.provider) return finishError(resolved.error);
   if (!client) return finishError('聊天接口不可用，无法生成私聊回复。');
+  // 预算硬停：群聊成本达到预算上限后，私聊调用同样停止（与群聊共用同一份用量与设置）。
+  const privateCostSettings = normalizeCostSettings(group?.settings && typeof group.settings === 'object' ? group.settings : {});
+  if (privateCostSettings.budgetEnabled && privateCostSettings.budgetLimit > 0 && privateCostSettings.budgetHardStop) {
+    try {
+      if (evaluateBudget(group?.usage || {}, { costSettings: privateCostSettings }).shouldBlock === true) {
+        return finishError('已达到群聊成本预算上限，已停止私聊调用。');
+      }
+    } catch { /* 预算判断异常不阻塞私聊 */ }
+  }
 
   // 构建私聊提示词时排除当前 assistant 占位消息，只带用户与该成员的历史。
   const historyThread = {
@@ -1348,6 +1421,10 @@ export async function runPrivateMessage(options = {}) {
   if (!Array.isArray(apiMessages) || !apiMessages.length) {
     return finishError('私聊提示词为空。');
   }
+  // 私聊 promptTokens 基于 buildPrivateMessages 的完整提示词（含系统/角色/世界书/上下文）估算，
+  // 不再只按用户输入文本估算；估算，不是账单（provider 真实 usage 优先）。
+  const privatePromptChars = messagesCharCount(apiMessages);
+  const privateEstimatedPromptTokens = estimateMessagesTokens(apiMessages);
 
   const markAborted = ({ requestId = '', attempt = 0, fallback = false, content = '' } = {}) => {
     const finalContent = content || currentPlaceholder()?.content || '';
@@ -1468,6 +1545,18 @@ export async function runPrivateMessage(options = {}) {
         attemptError = '服务商没有返回有效内容。';
       } else {
         const finalReasoning = result.reasoning || reasoning;
+        const realUsage = extractUsage(result.usage);
+        const realPrompt = realUsage && realUsage.promptTokens !== null ? realUsage.promptTokens : null;
+        const realCompletion = realUsage && realUsage.completionTokens !== null ? realUsage.completionTokens : null;
+        const usageEstimate = {
+          promptTokens: realPrompt !== null ? realPrompt : privateEstimatedPromptTokens,
+          completionTokens: realCompletion !== null ? realCompletion : estimateTokens(completion),
+          promptTokensEstimated: realPrompt === null,
+          completionTokensEstimated: realCompletion === null,
+          estimatedPromptChars: privatePromptChars,
+          estimatedCompletionChars: completion.length,
+          cost: realUsage && realUsage.cost !== null ? realUsage.cost : null,
+        };
         workingThread = updatePrivateMessage(workingThread, placeholderId, {
           status: 'done',
           content: finalContent,
@@ -1485,7 +1574,7 @@ export async function runPrivateMessage(options = {}) {
         }) || workingThread;
         publish({
           type: 'private-done', messageId: placeholderId, requestId, content: finalContent,
-          usage: result.usage || null, attempt: attemptIndex + 1, fallback: Boolean(attempt.fallback),
+          usage: result.usage || null, usageEstimate, attempt: attemptIndex + 1, fallback: Boolean(attempt.fallback),
           ...(lastFailure ? { failure: lastFailure } : {}),
           ...(imageRequests.length ? { imageRequests } : {}),
         });
@@ -1494,6 +1583,7 @@ export async function runPrivateMessage(options = {}) {
           outcome: 'done',
           error: '',
           content: finalContent,
+          usageEstimate,
           ...(imageRequests.length ? { imageRequests } : {}),
         };
       }

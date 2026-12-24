@@ -795,4 +795,69 @@ test('小手机·成本面板：有私聊用量时展示“私聊用量”小行
   assert.match(costCss, /var\(--t-/);
 });
 
+test('T39 成本面板挂载：群设置「成本」页签 + 完整 props + 私聊总计标注 + 本轮上限', () => {
+  assert.ok(ui.includes("from './GroupCostPanel.jsx'"));
+  assert.ok(ui.includes("from './groupUsage.js'"));
+  assert.ok(ui.includes('<GroupCostPanel'));
+  assert.ok(ui.includes('group={group}'));
+  assert.ok(ui.includes('settings={modeSettings}'));
+  assert.ok(ui.includes('onChange={(nextSettings) => setModeSettings(nextSettings)}'));
+  assert.ok(ui.includes('onReset={typeof onResetUsage === \'function\' ? () => onResetUsage(group.id) : undefined}'));
+  assert.ok(ui.includes('onToast={onToast}'));
+  assert.ok(ui.includes("label: '成本'"));
+  assert.ok(ui.includes("tab === 'cost'"));
+  assert.ok(ui.includes('onResetUsage={handleResetGroupUsage}'));
+  assert.ok(ui.includes('clearGroupUsage'));
+  // 顶部/发送前显示本轮预计调用上限；发图/头像另计说明
+  assert.ok(ui.includes('本轮最多'));
+  assert.ok(ui.includes('turnLimit'));
+  assert.ok(ui.includes('不含在聊天 token 内'));
+  assert.ok(modesPanel.includes('不含在聊天 token 内'));
+  // 成本面板文案：估算/真实来源、总计含私聊、其中私聊关系
+  assert.ok(costPanel.includes('估算，不是账单'));
+  assert.ok(costPanel.includes('总计含私聊'));
+  assert.ok(costPanel.includes('其中：私聊'));
+  assert.ok(costPanel.includes('接口返回真实 usage'));
+  assert.ok(costPanel.includes('按字符估算'));
+  // 硬停已接入执行器；不得再声称“需执行器接入后才会真正中止”
+  assert.equal(costPanel.includes('需执行器接入后才会真正中止'), false);
+  assert.equal(costPanel.includes('执行器接入后应停止'), false);
+  assert.ok(costPanel.includes('会停止本轮后续'));
+  // 执行器确实读取 costTracking / evaluateBudget
+  assert.ok(ui.includes('evaluateBudget') || fs.readFileSync(new URL('../src/groupRunner.js', import.meta.url), 'utf8').includes('evaluateBudget'));
+  const runnerSource = fs.readFileSync(new URL('../src/groupRunner.js', import.meta.url), 'utf8');
+  assert.ok(runnerSource.includes('evaluateBudget'));
+  assert.ok(runnerSource.includes('normalizeCostSettings'));
+  assert.ok(runnerSource.includes('costTrackingEnabled'));
+  assert.ok(runnerSource.includes('budgetBlockedNow'));
+  assert.ok(runnerSource.includes("stopReason === 'budget'") || runnerSource.includes("finalStopReason = 'budget'"));
+  // main.cjs done 事件透传真实 usage（拿不到时由执行器标按字符估算）
+  const mainSource = fs.readFileSync(new URL('../main.cjs', import.meta.url), 'utf8');
+  assert.ok(mainSource.includes('readProviderUsage'));
+  assert.ok(mainSource.includes('usage: result.usage || null'));
+  assert.ok(mainSource.includes('usage: providerUsage'));
+});
+
+test('T39 App 发送前预检：固定块/历史/预算 + 阻止发送动作 + 预设/世界书体积提示', () => {
+  assert.ok(app.includes('summarizePreSendBudget'));
+  assert.ok(app.includes('buildChatPromptProjection'));
+  assert.ok(app.includes('token-precheck'));
+  assert.ok(app.includes('Token 预检'));
+  assert.ok(app.includes('估算，不是账单'));
+  assert.ok(app.includes('固定块'));
+  assert.ok(app.includes('换轻量预设'));
+  assert.ok(app.includes('裁剪历史并发送'));
+  assert.ok(app.includes('仍然发送'));
+  assert.ok(app.includes('裁剪历史无法降低固定块'));
+  assert.ok(app.includes('allowOverBudget'));
+  assert.ok(app.includes('summarizePresetSize'));
+  assert.ok(app.includes('summarizeWorldBookSize'));
+  const librarySource = fs.readFileSync(new URL('../src/library.jsx', import.meta.url), 'utf8');
+  assert.ok(librarySource.includes('summarizePresetSize'));
+  assert.ok(librarySource.includes('summarizeWorldBookSize'));
+  assert.ok(librarySource.includes('lib-size-summary'));
+  assert.ok(librarySource.includes('lib-size-line'));
+  assert.ok(librarySource.includes('估算，不是账单') || librarySource.includes('formatWorldBookSizeText'));
+});
+
 console.log(`\n${passed} group-ui source checks passed.`);

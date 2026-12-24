@@ -92,7 +92,9 @@ import {
   deletePrivateMessage, clearPrivateMessages, markThreadRead, findDirectThread, findWhisperThread, publishPrivateToGroup,
 } from './groupPrivate.js';
 import { buildAvatarPromptMessages, normalizeAvatarPromptResult, fallbackAvatarPrompt } from './groupMedia.js';
-import { recordPrivateUsage } from './groupUsage.js';
+import { recordPrivateUsage, formatTokenCount } from './groupUsage.js';
+import { summarizePreSendBudget } from './promptBudget.js';
+import { estimateTokens, summarizePresetSize, summarizeWorldBookSize, TOKEN_ESTIMATE_NOTE } from './tokenEstimate.js';
 import {
   DEFAULT_QUICK_PROMPTS, SESSION_DRAFTS_KEY, buildSession, chatErrorText, chatImagePolicyOption, defaults,
   id, loadStoredDrafts, memoryMessagesOf, memoryStatsOf, normalizeAppearanceArchives, normalizeImageRuleSource, resolveChatProvider, resolveImageProvider,
@@ -131,6 +133,75 @@ function chatTokensFromUsage(usage) {
   const total = pick('totalTokens', 'total_tokens');
   if (total !== null) return { promptTokens: 0, completionTokens: total };
   return null;
+}
+
+/**
+ * T39：发送前构造与 beginStream 相同口径的提示词投影（纯计算，不请求接口、不修改 state）。
+ * 用于输入区上方的 Token 预检（固定块/历史/后置/预算）与超预算阻止发送。
+ * 注意：不执行插件 generation:prepare 钩子，避免预检产生副作用；实际发送时仍由 beginStream 重新构建。
+ */
+function buildChatPromptProjection({ st, session, persona, history, draftText, attachments }) {
+  if (!st || !session || !persona) return null;
+  const draft = String(draftText ?? '');
+  const attachmentList = Array.isArray(attachments) ? attachments : [];
+  const effectiveHistory = Array.isArray(history) ? history.slice() : [];
+  if (draft.trim() || attachmentList.length) {
+    effectiveHistory.push({ role: 'user', content: draft, ...(attachmentList.length ? { attachments: attachmentList } : {}) });
+  }
+  const preset = resolveSessionPreset(st.presets, session.presetId);
+  const worldbookOptions = worldbookOptionsOf(st);
+  const worldbookDetail = buildWorldInfoDetailed(
+    st.worldBooks,
+    effectiveHistory,
+    { charName: persona.name, userName: st.settings.userName || '你' },
+    { ...worldbookOptions, charName: persona.name || '角色', userName: st.settings.userName || '你' },
+  );
+  const memories = buildMemoryInfo(st.memories, { tokenBudget: Number(st.settings.memoryTokenBudget) || 0 });
+  const imageProvider = resolveImageProvider(st);
+  const imageWorkflow = imageProvider?.kind === 'comfyui'
+    ? (st.workflows.find((item) => item.id === st.settings.activeWorkflowId) || null)
+    : null;
+  const canGenerateImages = Boolean(imageProvider) && (imageProvider.kind !== 'comfyui' || Boolean(imageWorkflow) || Boolean(imageProvider.workflow));
+  const chatImageCount = st.settings.chatImageCount ?? 'auto';
+  const imageAppearances = collectCharacterAppearances(st.worldBooks, st.settings);
+  const archivePersona = resolvePersona(st, session);
+  const appearanceArchive = archivePersona?.id ? (st.appearanceArchives?.[archivePersona.id] || null) : null;
+  const storyContextText = storyContextTextOf(effectiveHistory, 6, 2400);
+  const imageGen = canGenerateImages && chatImageCount !== 'off' && chatImageCount !== 0
+    ? {
+        count: chatImageCount,
+        appearances: imageAppearances,
+        promptMode: normalizeImagePromptMode(st.settings.imagePromptMode),
+        realism: isRealisticWorkflow(st.workflows.find((item) => item.id === st.settings.activeWorkflowId) || null),
+        rule: normalizeImageRule(st.settings.imageRule),
+        imageRuleSource: normalizeImageRuleSource(st.settings.imageRuleSource),
+        storyState: detectStoryState(storyContextText),
+        ...(appearanceArchive ? { appearanceArchive } : {}),
+      }
+    : null;
+  const shortCount = Math.min(200, Math.max(4, Number(st.settings.shortMemoryCount) || 50));
+  const recentHistory = effectiveHistory.slice(-shortCount);
+  const longMemory = st.settings.memoryEnabled !== false && session.memory?.enabled !== false
+    ? String(session.memory?.summary || '').trim()
+    : '';
+  const options = {
+    model: session.model || '',
+    temperature: session.temperature ?? preset?.temperature ?? st.settings.temperature,
+    maxTokens: session.maxTokens ?? preset?.maxTokens ?? st.settings.maxTokens,
+  };
+  const memoryFacts = st.settings.memoryEnabled !== false && session.memory?.enabled !== false
+    ? (session.memory?.facts || []).filter((fact) => fact && fact.enabled !== false && String(fact.text || '').trim()).map((fact) => String(fact.text).trim())
+    : [];
+  const { messages, budget } = buildChatMessagesWithMeta(persona, recentHistory, {
+    preset, worldInfo: worldbookDetail.text, memories, longMemory, memoryFacts,
+    userName: st.settings.userName || '你',
+    userDescription: st.settings.userDescription || '',
+    contextTokenBudget: Number(st.settings.contextTokenBudget) || 0,
+    maxOutputTokens: Number(options.maxTokens) || 0,
+    ...(appearanceArchive ? { appearanceArchive } : {}),
+    ...(imageGen ? { imageGen } : {}),
+  });
+  return { messages, budget, preset, worldbookDetail, options };
 }
 
 export default function App() {
@@ -424,6 +495,32 @@ export default function App() {
   const memoryStats = current ? memoryStatsOf(current, state.settings) : null;
   const memoryPending = memoryStats?.eligible?.length || 0;
   const sessionMemoryEnabled = current?.memory?.enabled !== false;
+  // T39 发送前 Token 预检：固定块/历史/预算/预设体积/世界书命中摘要（估算，不是账单）。
+  // 生成回复期间流式增量会频繁更新 state；此时复用上次投影，避免每个 delta 都重算世界书/提示词。
+  const tokenPrecheckRef = useRef(null);
+  const tokenPrecheck = useMemo(() => {
+    if (!current || !persona) return null;
+    if (busy && tokenPrecheckRef.current?.sessionId === current.id) return tokenPrecheckRef.current;
+    try {
+      const history = (current.messages || [])
+        .filter((m) => m && (m.role === 'user' || m.role === 'assistant'))
+        .map((m) => ({ role: m.role, content: String(m.content || ''), ...(Array.isArray(m.attachments) && m.attachments.length ? { attachments: m.attachments } : {}) }));
+      const projection = buildChatPromptProjection({ st: state, session: current, persona, history, draftText: text, attachments });
+      tokenPrecheckRef.current = projection ? { ...projection, sessionId: current.id } : null;
+      return tokenPrecheckRef.current;
+    } catch {
+      return tokenPrecheckRef.current;
+    }
+  }, [state, current, persona, text, attachments, busy]);
+  const tokenReport = useMemo(() => (tokenPrecheck ? summarizePreSendBudget(tokenPrecheck.budget) : null), [tokenPrecheck]);
+  const tokenPresetSize = useMemo(() => (tokenPrecheck ? summarizePresetSize(tokenPrecheck.preset || {}) : null), [tokenPrecheck]);
+  const tokenWorldHits = tokenPrecheck?.worldbookDetail?.matches || [];
+  const tokenWorldSkippedBudget = (tokenPrecheck?.worldbookDetail?.skipped || []).filter((item) => item.reason === 'budget').length;
+  const tokenHasDraft = Boolean(String(text || '').trim() || attachments.length);
+  const tokenAlertActive = Boolean(tokenReport?.blocked && tokenHasDraft);
+  // 预检条始终显示紧凑摘要（固定块/历史/总估算/预算），详情默认折叠；超预算且有输入时自动展开。
+  const tokenPanelOpen = Boolean(tokenReport && (composerPanel === 'token' || tokenAlertActive));
+  const tokenPanelVisible = Boolean(tokenReport);
   const menuSession = sessionMenu ? state.sessions.find((item) => item.id === sessionMenu.sessionId) : null;
   const pluginErrors = pluginHost.getPluginErrors();
   const pluginErrorKey = pluginErrors.map((item) => `${item.pluginId}:${(item.errors || []).length}`).join('|');
@@ -717,6 +814,7 @@ export default function App() {
     groupPrivateBusyRef.current = thread.id;
     setGroupPrivateBusyThreadId(thread.id);
     let doneUsage = null;
+    let doneUsageEstimate = null;
     let doneContent = '';
     const applyUpdatedThread = (updatedThread) => {
       if (!updatedThread?.id) return;
@@ -740,6 +838,7 @@ export default function App() {
           if (updatedThread?.id) applyUpdatedThread(updatedThread);
           if (event?.type === 'private-done') {
             if (event.usage) doneUsage = event.usage;
+            if (event.usageEstimate) doneUsageEstimate = event.usageEstimate;
             if (typeof event.content === 'string') doneContent = event.content;
           }
         },
@@ -768,17 +867,31 @@ export default function App() {
     if (outcome === 'done') {
       const replyContent = String(doneContent || result?.content || '');
       const usageForRecord = doneUsage || result?.usage || null;
-      const tokens = chatTokensFromUsage(usageForRecord) || {
-        promptTokens: Math.ceil(content.length / 4),
-        completionTokens: Math.ceil(replyContent.length / 4),
-      };
+      const estimate = doneUsageEstimate || result?.usageEstimate || null;
+      const realTokens = chatTokensFromUsage(usageForRecord);
+      // T39：私聊 promptTokens 基于 buildPrivateMessages 的完整提示词估算（由 runPrivateMessage 返回 usageEstimate），
+      // 仅在拿不到估算时才退回对用户输入文本的粗略估算；provider 真实 usage 优先。
+      const promptTokens = realTokens && realTokens.promptTokens > 0
+        ? realTokens.promptTokens
+        : (estimate && Number.isFinite(Number(estimate.promptTokens)) ? Number(estimate.promptTokens) : estimateTokens(content));
+      const completionTokens = realTokens && realTokens.completionTokens > 0
+        ? realTokens.completionTokens
+        : (estimate && Number.isFinite(Number(estimate.completionTokens)) ? Number(estimate.completionTokens) : estimateTokens(replyContent));
+      const promptTokensEstimated = !(realTokens && realTokens.promptTokens > 0);
+      const completionTokensEstimated = !(realTokens && realTokens.completionTokens > 0);
       const rawCost = usageForRecord && typeof usageForRecord === 'object'
         ? Number(usageForRecord.cost ?? usageForRecord.estimatedCost ?? usageForRecord.total_cost)
         : NaN;
       const usagePatch = {
         turns: 1,
-        promptTokens: tokens.promptTokens,
-        completionTokens: tokens.completionTokens,
+        promptTokens,
+        completionTokens,
+        ...(promptTokensEstimated ? { promptTokensEstimated: true } : {}),
+        ...(completionTokensEstimated ? { completionTokensEstimated: true } : {}),
+        ...(estimate && Number.isFinite(Number(estimate.estimatedPromptChars)) && Number(estimate.estimatedPromptChars) > 0
+          ? { estimatedPromptChars: Number(estimate.estimatedPromptChars) } : {}),
+        ...(estimate && Number.isFinite(Number(estimate.estimatedCompletionChars)) && Number(estimate.estimatedCompletionChars) > 0
+          ? { estimatedCompletionChars: Number(estimate.estimatedCompletionChars) } : {}),
         ...(Number.isFinite(rawCost) && rawCost > 0 ? { cost: rawCost } : {}),
       };
       setState((old) => ({
@@ -3308,8 +3421,16 @@ export default function App() {
   function importPreset(raw, filename = '') {
     const imported = presetImportFromRaw(raw, filename);
     setState((old) => ({ ...old, presets: [...old.presets, imported] }));
+    const size = summarizePresetSize(imported);
     const enabledEntries = imported.entries.filter((entry) => entry.enabled !== false).length;
-    setToast(`已导入预设「${imported.name}」（${imported.entries.length} 条，按默认启用 ${enabledEntries} 条）。`);
+    if (size.overWarn) {
+      setToast(
+        `已导入预设「${imported.name}」（${imported.entries.length} 条，按默认启用 ${enabledEntries} 条），但体积${size.status === 'danger' ? '过大' : '偏大'}：启用内容约 ${size.estimatedTokens} tokens（${TOKEN_ESTIMATE_NOTE}），可能挤占上下文；可在预设列表停用部分条目或换用轻量预设。`,
+        'warning',
+      );
+    } else {
+      setToast(`已导入预设「${imported.name}」（${imported.entries.length} 条，按默认启用 ${enabledEntries} 条）。`);
+    }
     return imported;
   }
   function saveWorldBook(saved) {
@@ -3343,9 +3464,14 @@ export default function App() {
     // 角色卡自带世界书/带明确 enabled 的书按文件状态；普通世界书文件默认仍不启用
     if (explicitEnabled !== null) imported.enabled = explicitEnabled;
     setState((old) => ({ ...old, worldBooks: [...old.worldBooks, imported] }));
+    const size = summarizeWorldBookSize(imported);
+    const sizeNote = size.overWarn
+      ? `；体积${size.status === 'danger' ? '过大' : '偏大'}：启用内容约 ${size.estimatedTokens} tokens（${TOKEN_ESTIMATE_NOTE}），可能挤占上下文`
+      : '';
     setToast(imported.enabled
-      ? `已导入世界书「${imported.name}」（${imported.entries.length} 条）并启用。`
-      : `已导入世界书「${imported.name}」（${imported.entries.length} 条）。默认未启用，请在列表中打勾启用这本世界书并勾选需要的条目。`, 'info');
+      ? `已导入世界书「${imported.name}」（${imported.entries.length} 条）并启用${sizeNote}。`
+      : `已导入世界书「${imported.name}」（${imported.entries.length} 条）${sizeNote}。默认未启用，请在列表中打勾启用这本世界书并勾选需要的条目。`,
+      size.overWarn ? 'warning' : 'info');
     return imported;
   }
   async function exportJson(filename, data) {
@@ -3642,6 +3768,27 @@ export default function App() {
       const attachmentsNow = Array.isArray(opts.preserveAttachments) ? opts.preserveAttachments.slice() : (opts.keepAttachments ? [] : attachmentsRef.current.slice());
       const user = { id: id(), role: 'user', content, createdAt: stamp(), ...(attachmentsNow.length ? { attachments: attachmentsNow } : {}) };
       const base = opts.history || session.messages.filter((m) => m.role === 'user' || m.role === 'assistant' || m.role === 'error');
+      // T39 发送前预算预检：默认阻止超预算发送，必须由用户显式点击「仍然发送 / 裁剪历史并发送」。
+      if (!opts.allowOverBudget) {
+        try {
+          const projection = buildChatPromptProjection({
+            st: stateRef.current,
+            session,
+            persona: personaObj,
+            history: base
+              .filter((m) => m && (m.role === 'user' || m.role === 'assistant'))
+              .map((m) => ({ role: m.role, content: String(m.content || ''), ...(Array.isArray(m.attachments) && m.attachments.length ? { attachments: m.attachments } : {}) })),
+            draftText: content,
+            attachments: attachmentsNow,
+          });
+          const precheck = projection ? summarizePreSendBudget(projection.budget) : null;
+          if (precheck?.blocked) {
+            setComposerPanel('token');
+            setToast({ message: precheck.message, type: 'warning', duration: 6000 });
+            return;
+          }
+        } catch { /* 预检异常不阻塞发送；beginStream 仍会按预算自动裁剪历史 */ }
+      }
       const history = [...base, user];
       const model = session.model || provider.model;
       const placeholder = { id: id(), role: 'assistant', content: '', createdAt: stamp(), model, ...personaAuthorFields(personaObj), versions: [{ content: '', createdAt: stamp(), model }], versionIndex: 0, streaming: true };
@@ -3665,6 +3812,17 @@ export default function App() {
   function sendMessage(event) {
     event?.preventDefault();
     submitMessage();
+  }
+
+  /** T39 预检动作：换轻量预设（打开预设列表，列表直接显示体积/token）。 */
+  function openLighterPreset() {
+    try { setLibraryTab('presets'); openSettings('presets'); } catch { /* ignore */ }
+    setToast(`换用体积更小的轻量预设可降低固定块 token 占用（${TOKEN_ESTIMATE_NOTE}）。`, 'info');
+  }
+
+  /** T39 预检动作：用户显式确认后发送（“裁剪历史并发送”与“仍然发送”都会跳过发送前阻止；beginStream 仍按预算自动裁剪历史）。 */
+  function sendWithTokenOverride() {
+    submitMessage(undefined, { allowOverBudget: true });
   }
 
   function stopGeneration() {
@@ -6271,7 +6429,7 @@ export default function App() {
         />
         默认开启递归触发（已命中条目的正文可继续触发其他条目）
       </label>
-      <span className="field-hint">Token 预算按“字符数 ÷ 1.6”估算；超出预算的条目会在“本轮发送了什么”里标出。</span>
+      <span className="field-hint">Token 预算按统一估算（中文约 1.6 字/token、英文约 4 字符/token；估算，不是账单）；超出预算的条目会在“本轮发送了什么”里标出。</span>
     </div>;
   }
 
@@ -6724,6 +6882,79 @@ export default function App() {
             >{item}</button>)}
             <button type="button" className="quick-prompt-chip manage" title="管理快捷指令" onClick={() => { setComposerPanel(''); setQuickPromptEditorOpen(true); }}><Settings2 size={12} />{quickPrompts.length ? '' : '快捷指令'}</button>
           </div>}
+          {tokenPanelVisible && tokenReport && <section className={`token-precheck ${tokenPanelOpen ? 'is-open' : 'is-collapsed'} ${tokenReport.blocked ? 'is-blocked' : `is-${tokenReport.status}`}`} aria-label="发送前 Token 预检">
+            <button
+              type="button"
+              className="token-precheck-head"
+              aria-expanded={tokenPanelOpen}
+              title={tokenAlertActive ? '超出预算：请先处理或选择仍然发送' : (tokenPanelOpen ? '点击收起 Token 预检' : '点击展开 Token 预检详情')}
+              onClick={() => { if (!tokenAlertActive) setComposerPanel(composerPanel === 'token' ? '' : 'token'); }}
+            >
+              <span className="token-precheck-title">
+                <Activity size={13} aria-hidden="true" />
+                <b>Token 预检</b>
+                <em>{TOKEN_ESTIMATE_NOTE}</em>
+                {tokenReport.blocked
+                  ? <strong className="token-precheck-alert">超出预算</strong>
+                  : tokenReport.status === 'trimmed'
+                    ? <strong className="token-precheck-warn">将自动裁剪历史</strong>
+                    : tokenReport.status === 'near'
+                      ? <strong className="token-precheck-warn">接近预算</strong>
+                      : null}
+              </span>
+              <span className="token-precheck-summary">
+                固定 {formatTokenCount(tokenReport.fixedBlockTokens)} · 历史 {formatTokenCount(tokenReport.keptHistoryTokens)} · 总 ≈{formatTokenCount(tokenReport.estimatedInputTokens)} tokens
+                {tokenReport.enabled ? ` · 预算 ${formatTokenCount(tokenReport.inputBudgetTokens)} 输入` : ' · 预算未设置（不限制）'}
+                <ChevronDown size={12} aria-hidden="true" />
+              </span>
+            </button>
+            {tokenPanelOpen && <div className="token-precheck-body">
+              <div className="token-precheck-grid">
+                <div className="token-stat">
+                  <span>固定块（系统/角色/预设/世界书/后置）</span>
+                  <b>≈ {formatTokenCount(tokenReport.fixedBlockTokens)} tokens</b>
+                  <em>系统/预设/世界书/角色 ≈ {formatTokenCount(tokenReport.fixedTokens)} · 后置/平台锁 ≈ {formatTokenCount(tokenReport.tailTokens)}</em>
+                </div>
+                <div className="token-stat">
+                  <span>历史消息</span>
+                  <b>≈ {formatTokenCount(tokenReport.keptHistoryTokens)} tokens</b>
+                  <em>保留 {tokenReport.keptHistoryCount}/{tokenReport.historyCount} 条{tokenReport.droppedHistoryCount ? `；发送时将自动裁剪最旧 ${tokenReport.droppedHistoryCount} 条` : ''}</em>
+                </div>
+                <div className="token-stat">
+                  <span>总估算输入</span>
+                  <b>≈ {formatTokenCount(tokenReport.estimatedInputTokens)} tokens</b>
+                  <em>已预留输出 {formatTokenCount(tokenReport.outputReserveTokens)} tokens</em>
+                </div>
+                <div className="token-stat">
+                  <span>上下文预算</span>
+                  <b>{tokenReport.enabled ? `${formatTokenCount(tokenReport.inputBudgetTokens)} 输入 / ${formatTokenCount(tokenReport.budgetTokens)} 总` : '未设置（不限制）'}</b>
+                  <em>{TOKEN_ESTIMATE_NOTE}</em>
+                </div>
+              </div>
+              <p className="token-precheck-line">
+                当前生效预设：<b>{tokenPrecheck?.preset?.name || '未选择'}</b>
+                {tokenPresetSize ? ` · 启用 ${tokenPresetSize.enabledEntries}/${tokenPresetSize.totalEntries} 条 · ${tokenPresetSize.enabledChars} 字 · 约 ${formatTokenCount(tokenPresetSize.estimatedTokens)} tokens（${tokenPresetSize.statusLabel}）` : ''}
+              </p>
+              <p className="token-precheck-line">
+                世界书命中：{tokenWorldHits.length
+                  ? `${tokenWorldHits.length} 条（约 ${formatTokenCount(tokenPrecheck?.worldbookDetail?.usedTokens || 0)} tokens）· ${tokenWorldHits.slice(0, 6).map((hit) => hit.entryName).join('、')}${tokenWorldHits.length > 6 ? '…' : ''}`
+                  : '本轮无命中（常驻条目会始终生效）'}
+                {tokenWorldSkippedBudget ? ` · 超出 Token 预算被跳过 ${tokenWorldSkippedBudget} 条` : ''}
+                {tokenPrecheck?.worldbookDetail?.totalChars ? ` · 共 ${tokenPrecheck.worldbookDetail.totalChars} 字` : ''}
+              </p>
+              <p className={`token-precheck-msg is-${tokenReport.status}`}>{tokenReport.message}</p>
+              {tokenReport.fixedOverBudget ? <p className="token-precheck-warnline">固定块本身已超出预算：裁剪历史无法降低固定块；请换轻量预设、精简世界书/角色卡，或调大上下文预算。</p> : null}
+              {tokenReport.blocked ? (
+                <div className="token-precheck-actions" role="group" aria-label="超预算处理">
+                  <button type="button" className="token-action" onClick={openLighterPreset}>换轻量预设</button>
+                  {tokenReport.canTrimHistory && !tokenReport.fixedOverBudget ? <button type="button" className="token-action" disabled={!tokenHasDraft} onClick={sendWithTokenOverride}>裁剪历史并发送</button> : null}
+                  <button type="button" className="token-action primary" disabled={!tokenHasDraft} onClick={sendWithTokenOverride}>仍然发送</button>
+                  {!tokenHasDraft ? <span className="token-action-hint">输入内容后可选择「仍然发送」</span> : null}
+                </div>
+              ) : null}
+              {!tokenReport.blocked && tokenReport.status === 'trimmed' ? <p className="token-precheck-hint">发送时会自动裁剪较早历史以适配预算；如不想丢失历史可先调大上下文预算或换轻量预设。</p> : null}
+            </div>}
+          </section>}
           <div className="composer">
             {attachments.length > 0 && <div className="attach-list">{attachments.map((file, index) => <span key={index} className="attach-chip"><Paperclip size={12} />{file.name}<button type="button" onClick={() => setAttachments((cur) => cur.filter((_, i) => i !== index))}><X size={12} /></button></span>)}</div>}
             <textarea ref={composerTextareaRef} value={text} onChange={(event) => { const el = event.target; setText(el.value); el.style.height = 'auto'; el.style.height = `${Math.min(160, Math.max(38, el.scrollHeight))}px`; }} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent?.isComposing) { event.preventDefault(); sendMessage(); } }} placeholder={activeProvider ? `给${persona?.name || 'AI 助手'}发送消息...` : '先配置一个模型接口，然后开始对话'} rows={1} />
@@ -6735,6 +6966,17 @@ export default function App() {
                 <button type="button" className="composer-policy composer-policy-link" title={`生图设置 · 当前配图：${chatImagePolicy.label}`} aria-label="打开生图设置" onClick={() => openSettings('image')}>
                   <ImageIcon size={14} />
                 </button>
+                {tokenReport && <button
+                  type="button"
+                  className={`composer-token-btn ${composerPanel === 'token' || tokenAlertActive ? 'on' : ''} ${tokenReport.blocked ? 'is-alert' : (tokenReport.status === 'near' || tokenReport.status === 'trimmed') ? 'is-warn' : ''}`}
+                  title={`Token 预检（${TOKEN_ESTIMATE_NOTE}）：固定块 / 历史 / 总估算与上下文预算`}
+                  aria-label="Token 预检"
+                  aria-expanded={composerPanel === 'token' || tokenAlertActive}
+                  onClick={() => { if (tokenAlertActive) { setComposerPanel('token'); return; } setComposerPanel(composerPanel === 'token' ? '' : 'token'); }}
+                >
+                  <Activity size={15} aria-hidden="true" />
+                  <span>≈{formatTokenCount(tokenReport.estimatedInputTokens)} tokens</span>
+                </button>}
                 {activeImageProvider?.kind === 'comfyui' && <span className="composer-workflow-note" title={`当前聊天配图工作流：${activeWorkflow?.name || '未选择工作流'}`}>{activeWorkflow?.name || '未选工作流'}</span>}
                 {pluginInputActions.length > 0 && <div className="plugin-action-menu-wrap">
                   <button type="button" title="插件动作" onClick={() => setPluginMenuOpen((open) => !open)}><Plus size={15} /></button>
@@ -6745,7 +6987,7 @@ export default function App() {
               </div>
               <div className="composer-right">
                 <span>{busy ? '正在生成…' : 'Enter 发送 · Shift + Enter 换行'}</span>
-                {busy ? <button type="button" className="send-button stop stop-labeled" onClick={stopGeneration} title="停止生成"><Square size={13} /><span>停止</span></button> : <button type="submit" className="send-button" disabled={(!text.trim() && !attachments.length) || busy} title="发送消息"><Send size={16} /></button>}
+                {busy ? <button type="button" className="send-button stop stop-labeled" onClick={stopGeneration} title="停止生成"><Square size={13} /><span>停止</span></button> : <button type="submit" className="send-button" disabled={(!text.trim() && !attachments.length) || busy || (tokenReport?.blocked && tokenHasDraft)} title={tokenReport?.blocked && tokenHasDraft ? '超出 Token 预算：请先换轻量预设、裁剪历史，或在预检里选择「仍然发送」' : '发送消息'}><Send size={16} /></button>}
               </div>
             </div>
           </div>

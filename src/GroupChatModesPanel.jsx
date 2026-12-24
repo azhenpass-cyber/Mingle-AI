@@ -464,6 +464,8 @@ export default function GroupChatModesPanel({
             ) : null}
           </fieldset>
 
+          <p className="gcm-hint">聊天用量/成本与预算硬停在群设置「成本」页签查看；主动发图与头像生成按生图接口单独计费，不含在聊天 token 内。</p>
+
           <footer className="gcm-footer">
             <button
               type="button"

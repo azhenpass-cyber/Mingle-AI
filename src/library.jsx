@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { BookOpen, Check, ChevronDown, ChevronLeft, ChevronUp, Code, Copy, Download, MoreHorizontal, Pencil, Plus, Save, Search, Sparkles, Trash2, Upload } from 'lucide-react';
 import { normalizePreset, normalizeWorldBook, normalizeSelectiveLogic, presetPromptOf, buildWorldInfoDetailed, DEFAULT_PRESET_ID, DEFAULT_PRESET_NAME } from './library.js';
+import { formatPresetSizeText, formatWorldBookSizeText, summarizePresetSize, summarizeWorldBookSize } from './tokenEstimate.js';
 import { TickCheck } from './TickCheck.jsx';
 import { confirmDialog } from './confirm.js';
 import { emitDirtyState } from './dirtyBus.js';
@@ -450,6 +451,11 @@ export function LibraryCenter({ presets, worldBooks, sessions = [], activePreset
   }
 
   const presetEntries = draft?.entries || [];
+  // T39 体积可见：预设在列表/编辑页显示启用条目数、字符与估算 token（估算，不是账单）。
+  const draftPresetSize = summarizePresetSize(draft || {});
+  const draftWorldSize = summarizeWorldBookSize(draft || {});
+  const draftSizeText = isPresets ? formatPresetSizeText(draftPresetSize) : formatWorldBookSizeText(draftWorldSize);
+  const draftSizeStatus = isPresets ? draftPresetSize.status : draftWorldSize.status;
   const showEditor = editing && Boolean(draft);
   const menuItem = menu ? items.find((entry) => entry.id === menu.id) : null;
   const moreMenu = menu && menuItem ? (
@@ -505,6 +511,10 @@ export function LibraryCenter({ presets, worldBooks, sessions = [], activePreset
                   <h3>预设条目 <span>{presetEntries.filter((entry) => entry.enabled !== false).length} / {presetEntries.length} 已勾选 · 只有打勾的条目会按顺序拼进提示词</span></h3>
                   <button className="text-action" onClick={addPresetEntry}><Plus size={13} />添加条目</button>
                 </div>
+                <p className={`lib-size-summary is-${draftSizeStatus}`}>
+                  {draftSizeText}
+                  {draftPresetSize.overWarn ? ` · ${draftPresetSize.statusLabel}（超过 ${draftPresetSize.warnThreshold} token 提醒线${draftPresetSize.overDanger ? ` / ${draftPresetSize.dangerThreshold} token 警戒线` : ''}），可能挤占上下文，建议停用部分条目或换轻量预设` : ''}
+                </p>
                 <div className="lib-entry-tools">
                   <input className="lib-entry-search" type="search" value={entryQuery} onChange={(event) => setEntryQuery(event.target.value)} placeholder="搜索条目名称或内容" />
                   <label className="lib-check"><input type="checkbox" checked={onlyEnabled} onChange={(event) => setOnlyEnabled(event.target.checked)} />只看已勾选</label>
@@ -573,6 +583,10 @@ export function LibraryCenter({ presets, worldBooks, sessions = [], activePreset
               <section className="cc-section">
                 <h3>世界书说明 <span>{draft.entries?.length || 0} 个条目</span></h3>
                 <p className="cc-empty-text">只有打勾启用的世界书才会在聊天时扫描：打勾的常驻条目始终生效；打勾的关键词条目在最近若干条消息（默认最近 6 条）中出现关键词时注入系统提示词。次要关键词支持 AND_ANY / AND_ALL / NOT_ANY / NOT_ALL 逻辑，并可启用区分大小写与全词匹配。未打勾的世界书或条目不会生效。</p>
+                <p className={`lib-size-summary is-${draftSizeStatus}`}>
+                  {draftSizeText}
+                  {draftWorldSize.overWarn ? ` · ${draftWorldSize.statusLabel}（超过 ${draftWorldSize.warnThreshold} token 提醒线${draftWorldSize.overDanger ? ` / ${draftWorldSize.dangerThreshold} token 警戒线` : ''}），可能挤占上下文，建议停用部分条目或调低 Token 预算` : ''}
+                </p>
               </section>
               <section className="cc-section">
                 <h3>触发与预算 <span>留空则跟随全局设置</span></h3>
@@ -596,7 +610,7 @@ export function LibraryCenter({ presets, worldBooks, sessions = [], activePreset
                     if (raw === '') { patch({ tokenBudget: null }); return; }
                     const value = Number(raw);
                     if (Number.isFinite(value)) patch({ tokenBudget: Math.max(0, Math.round(value)) });
-                  }} placeholder="不限制" /><small className="cc-empty-text" style={{ fontWeight: 400 }}>空或 0 = 不限制；按估算 token（字符数 ÷ 1.6）裁剪超预算条目。</small></label>
+                  }} placeholder="不限制" /><small className="cc-empty-text" style={{ fontWeight: 400 }}>空或 0 = 不限制；按统一估算 token（中文约 1.6 字/token、英文约 4 字符/token；估算，不是账单）裁剪超预算条目。</small></label>
                 </div>
               </section>
               <section className="cc-section">
@@ -683,6 +697,8 @@ export function LibraryCenter({ presets, worldBooks, sessions = [], activePreset
               const off = tab === 'worldbooks' && item.enabled === false;
               const Icon = isPresets ? Code : BookOpen;
               const ticked = isPresets ? activePresetId === item.id : item.enabled !== false;
+              const itemSize = isPresets ? summarizePresetSize(item) : summarizeWorldBookSize(item);
+              const itemSizeText = isPresets ? formatPresetSizeText(itemSize) : formatWorldBookSizeText(itemSize);
               return <div role="listitem" key={item.id} className={`lib-row ${off ? 'is-off' : ''} ${menuOpen ? 'menu-open' : ''}`}>
                 <TickCheck
                   className="lib-row-tick"
@@ -700,8 +716,10 @@ export function LibraryCenter({ presets, worldBooks, sessions = [], activePreset
                       {!isPresets && item.builtin && <em className="lib-row-flag">内置</em>}
                       {off && <em className="lib-row-flag off">未打勾</em>}
                       {tab === 'worldbooks' && !off && <em className="lib-row-flag ok">已勾选</em>}
+                      {itemSize.overWarn && <em className={`lib-row-flag size-${itemSize.status}`}>{itemSize.statusLabel}</em>}
                     </span>
                     <small>{item.description || (isPresets ? '自定义预设' : `${item.entries?.length || 0} 个条目`)}</small>
+                    <small className={`lib-size-line is-${itemSize.status}`} title="估算，不是账单">{itemSizeText}</small>
                   </span>
                 </button>
                 {!item.builtin && <button type="button" className="lib-row-delete" title={`删除${noun}「${item.name}」`} aria-label={`删除${noun} ${item.name}`} onClick={(event) => { event.stopPropagation(); removeItem(item); }}><Trash2 size={15} /></button>}

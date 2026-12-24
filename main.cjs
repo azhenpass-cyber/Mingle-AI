@@ -1737,6 +1737,68 @@ function extractFull(kind, body) {
   return textOfContent(body.choices?.[0]?.message?.content) || textOfContent(body.output_text);
 }
 
+/**
+ * T39：尽量从 provider 返回体/SSE 分片里读取真实 usage（不额外改请求参数，避免第三方接口拒收）。
+ * 支持：OpenAI 兼容 usage / input_tokens / output_tokens、Anthropic usage、Gemini usageMetadata、
+ * Ollama prompt_eval_count / eval_count；拿不到返回 null，由调用方标“按字符估算”。
+ * 返回统一形状：{ prompt_tokens?, completion_tokens?, total_tokens?, total_cost? }。
+ */
+function readProviderUsage(kind, json) {
+  if (!json || typeof json !== 'object') return null;
+  const out = {};
+  const setNum = (key, value) => {
+    const num = Number(value);
+    if (Number.isFinite(num) && num >= 0) out[key] = Math.round(num);
+  };
+  if (kind === 'anthropic') {
+    const usage = json.usage || json.message?.usage;
+    if (usage && typeof usage === 'object') {
+      if (usage.input_tokens !== undefined) setNum('prompt_tokens', usage.input_tokens);
+      if (usage.output_tokens !== undefined) setNum('completion_tokens', usage.output_tokens);
+      if (usage.total_tokens !== undefined) setNum('total_tokens', usage.total_tokens);
+    }
+  } else if (kind === 'gemini') {
+    const usage = json.usageMetadata;
+    if (usage && typeof usage === 'object') {
+      if (usage.promptTokenCount !== undefined) setNum('prompt_tokens', usage.promptTokenCount);
+      if (usage.candidatesTokenCount !== undefined) setNum('completion_tokens', usage.candidatesTokenCount);
+      else if (usage.totalTokenCount !== undefined && usage.promptTokenCount !== undefined) {
+        setNum('completion_tokens', Number(usage.totalTokenCount) - Number(usage.promptTokenCount));
+      }
+      if (usage.totalTokenCount !== undefined) setNum('total_tokens', usage.totalTokenCount);
+    }
+  } else if (kind === 'ollama') {
+    if (json.prompt_eval_count !== undefined) setNum('prompt_tokens', json.prompt_eval_count);
+    if (json.eval_count !== undefined) setNum('completion_tokens', json.eval_count);
+  } else {
+    const usage = json.usage && typeof json.usage === 'object' ? json.usage : (
+      json.prompt_tokens !== undefined || json.completion_tokens !== undefined || json.total_tokens !== undefined ? json : null
+    );
+    if (usage) {
+      if (usage.prompt_tokens !== undefined) setNum('prompt_tokens', usage.prompt_tokens);
+      else if (usage.input_tokens !== undefined) setNum('prompt_tokens', usage.input_tokens);
+      if (usage.completion_tokens !== undefined) setNum('completion_tokens', usage.completion_tokens);
+      else if (usage.output_tokens !== undefined) setNum('completion_tokens', usage.output_tokens);
+      if (usage.total_tokens !== undefined) setNum('total_tokens', usage.total_tokens);
+      const costRaw = usage.total_cost ?? usage.cost;
+      if (costRaw !== undefined) {
+        const num = Number(costRaw);
+        if (Number.isFinite(num) && num >= 0) out.total_cost = num;
+      }
+    }
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+function mergeProviderUsage(current, next) {
+  if (!next) return current;
+  const merged = current && typeof current === 'object' ? { ...current } : {};
+  for (const [key, value] of Object.entries(next)) {
+    if (value !== undefined && value !== null) merged[key] = value;
+  }
+  return Object.keys(merged).length ? merged : null;
+}
+
 function extractFullReasoning(kind, body) {
   if (kind === 'anthropic') {
     return (Array.isArray(body.content) ? body.content : [])
@@ -1811,6 +1873,7 @@ async function streamChat(provider, messages, options = {}, onDelta, signal) {
   let full = '';
   let reasoning = '';
   let finishReason = '';
+  let providerUsage = null;
   const emitDelta = (deltaText, reasoningText) => {
     const contentPart = deltaText || '';
     const reasoningPart = reasoningText || '';
@@ -1835,9 +1898,10 @@ async function streamChat(provider, messages, options = {}, onDelta, signal) {
       const content = extractFull(kind, body);
       const reasoningContent = extractFullReasoning(kind, body);
       finishReason = extractFinishReason(kind, body);
+      providerUsage = mergeProviderUsage(providerUsage, readProviderUsage(kind, body));
       if (reasoningContent) emitDelta('', reasoningContent);
       if (content) emitDelta(content, '');
-      return { content: full, reasoning, finishReason };
+      return { content: full, reasoning, finishReason, usage: providerUsage };
     }
     if (!response.body) throw new Error('服务商没有返回内容。');
     const reader = response.body.getReader();
@@ -1847,6 +1911,7 @@ async function streamChat(provider, messages, options = {}, onDelta, signal) {
       if (json?.error) throw new Error(json.error.message || '服务商返回错误。');
       const nextFinishReason = extractFinishReason(kind, json);
       if (nextFinishReason) finishReason = nextFinishReason;
+      providerUsage = mergeProviderUsage(providerUsage, readProviderUsage(kind, json));
       emitDelta(extractDelta(kind, json), extractReasoningDelta(kind, json));
     };
     const handleLine = (rawLine) => {
@@ -1878,7 +1943,7 @@ async function streamChat(provider, messages, options = {}, onDelta, signal) {
     }
     buffer += decoder.decode();
     if (buffer.trim()) handleLine(buffer);
-    return { content: full, reasoning, finishReason };
+    return { content: full, reasoning, finishReason, usage: providerUsage };
   } catch (error) {
     if (signal?.aborted) throw cancelledError();
     if (timedOut || error?.name === 'AbortError') throw new Error('请求超时。');
@@ -3064,7 +3129,7 @@ app.whenReady().then(async () => {
         if (reasoningDelta) payload.reasoningDelta = reasoningDelta;
         emit(payload);
       }, controller.signal);
-      emit({ type: 'done', content: result.content || '', reasoning: result.reasoning || '', finishReason: result.finishReason || null });
+      emit({ type: 'done', content: result.content || '', reasoning: result.reasoning || '', finishReason: result.finishReason || null, usage: result.usage || null });
       return { ok: true };
     } catch (error) {
       if (controller.signal.aborted || error?.cancelled) { emit({ type: 'aborted' }); return { ok: false, cancelled: true }; }
@@ -3078,7 +3143,7 @@ app.whenReady().then(async () => {
   trustedHandle('chat:complete', async (_event, provider, messages, options) => {
     try {
       const result = await streamChatWithRetry(provider, messages, options || {}, () => {});
-      return { ok: true, content: result.content || '', reasoning: result.reasoning || '', finishReason: result.finishReason || null };
+      return { ok: true, content: result.content || '', reasoning: result.reasoning || '', finishReason: result.finishReason || null, usage: result.usage || null };
     } catch (error) {
       return { ok: false, error: formatChatError(error) };
     }

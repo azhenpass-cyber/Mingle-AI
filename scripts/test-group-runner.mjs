@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { runGroupBurst, cancelGroupBurst, stopGroup, resolveMemberProvider, runPrivateMessage } from '../src/groupRunner.js';
 import { GROUP_CHAT_PRESET_ID } from '../src/groupPreset.js';
+import { estimateMessagesTokens } from '../src/promptBudget.js';
+import { estimateTokens } from '../src/tokenEstimate.js';
 
 let passed = 0;
 let failed = 0;
@@ -671,18 +673,24 @@ await test('usage 累计 turns、字符估算，并在有真实 token 时优先�
 
   const usage = result.group.usage;
   assert.equal(usage.turns, 2);
-  assert.equal(usage.promptTokens, 102); // 100 真实 + 8 字符 / 4 = 2 估算
-  assert.equal(usage.completionTokens, 23); // 20 真实 + 10 字符 / 4 = 3 估算
+  // T39：拿不到真实 usage 时按统一估算（8 个 ASCII 字符 → 2 + 每条消息 4 开销 = 6 tokens）。
+  assert.equal(usage.promptTokens, 106); // 100 真实 + 6 估算
+  assert.equal(usage.completionTokens, 23); // 20 真实 + 10 ASCII / 4 = 3 估算
   assert.equal(usage.estimatedPromptChars, 16); // 8 * 2 次请求
   assert.equal(usage.estimatedCompletionChars, 30); // 20 + 10
   assert.equal(usage.estimatedCost, 0.01);
+  assert.equal(usage.promptTokensEstimated, true, '含估算的输入 token 应标记按字符估算');
+  assert.equal(usage.completionTokensEstimated, true, '含估算的输出 token 应标记按字符估算');
+  assert.equal(usage.byMember.m1.promptTokensEstimated, undefined, '真实 usage 不应标记估算');
+  assert.equal(usage.byMember.m2.promptTokensEstimated, true);
+  assert.equal(usage.byMember.m2.completionTokensEstimated, true);
   assert.deepEqual(
     { turns: usage.byMember.m1.turns, promptTokens: usage.byMember.m1.promptTokens, completionTokens: usage.byMember.m1.completionTokens, cost: usage.byMember.m1.cost },
     { turns: 1, promptTokens: 100, completionTokens: 20, cost: 0.01 },
   );
   assert.deepEqual(
     { turns: usage.byMember.m2.turns, promptTokens: usage.byMember.m2.promptTokens, completionTokens: usage.byMember.m2.completionTokens },
-    { turns: 1, promptTokens: 2, completionTokens: 3 },
+    { turns: 1, promptTokens: 6, completionTokens: 3 },
   );
   assert.equal(result.usage, usage);
 });
@@ -1555,6 +1563,115 @@ await test('runPrivateMessage：模型偶发 PASS 不再原样展示', async () 
   assert.equal(assistant.status, 'done');
   assert.notEqual(assistant.content, 'PASS');
   assert.equal(assistant.content, '……');
+});
+
+await test('T39 costTracking=false：不累计新的轮次/token/成本，但仍正常生成', async () => {
+  const state = makeState();
+  const group = withUser(makeGroup({ settings: { costTracking: false } }));
+  const client = createMockClient(() => ({ content: '你好' }));
+  const deps = makeDeps({ plans: [{ order: ['m1'], end: true }] });
+  const { result } = await executeBurst({ group, state, client, deps, trigger: group.messages[0] });
+  assert.equal(result.replies, 1);
+  assert.equal(result.turns, 1);
+  assert.equal(result.group.usage.turns, 0);
+  assert.equal(result.group.usage.promptTokens, 0);
+  assert.equal(result.group.usage.completionTokens, 0);
+  assert.equal(result.group.usage.estimatedCost, 0);
+  assert.deepEqual(result.group.usage.byMember, {});
+});
+
+await test('T39 预算硬停：达到上限后停止后续成员调用并写预算停止系统消息', async () => {
+  const state = makeState();
+  const group = withUser(makeGroup({
+    settings: {
+      budgetEnabled: true,
+      budgetLimit: 0.000001,
+      budgetHardStop: true,
+      promptPricePerMillion: 1000000,
+      completionPricePerMillion: 1000000,
+    },
+  }));
+  const client = createMockClient(() => ({ content: '第一句回复' }));
+  const deps = makeDeps({ plans: [{ order: ['m1', 'm2'], end: true }] });
+  const { result } = await executeBurst({ group, state, client, deps, trigger: group.messages[0] });
+  assert.equal(client.starts.length, 1, '预算硬停后不应继续调用第二位成员');
+  assert.equal(result.stopReason, 'budget');
+  assert.equal(result.turns, 1);
+  assert.equal(result.group.messages.some((message) => message.senderType === 'bot' && message.senderId === 'm2'), false);
+  const system = systemMessages(result.group);
+  assert.match(system.at(-1)?.content || '', /预算上限/);
+  assert.ok(result.group.usage.promptTokens > 0);
+});
+
+await test('T39 预算硬停：软限制（budgetHardStop=false）不阻止后续成员调用', async () => {
+  const state = makeState();
+  const group = withUser(makeGroup({
+    settings: {
+      budgetEnabled: true,
+      budgetLimit: 0.000001,
+      budgetHardStop: false,
+      promptPricePerMillion: 1000000,
+      completionPricePerMillion: 1000000,
+    },
+  }));
+  const client = createMockClient(() => ({ content: '继续回复' }));
+  const deps = makeDeps({ plans: [{ order: ['m1', 'm2'], end: true }] });
+  const { result } = await executeBurst({ group, state, client, deps, trigger: group.messages[0] });
+  assert.equal(client.starts.length, 2);
+  assert.equal(result.stopReason, 'director-end');
+});
+
+await test('T39 私聊 usageEstimate：promptTokens 基于 buildPrivateMessages 完整提示词估算并标记估算来源', async () => {
+  const state = makeState();
+  const group = withUser(makeGroup());
+  const member = group.members[0];
+  const thread = makePrivateThread([privateUserMessage('只问一句')]);
+  const client = createMockClient(() => ({ content: '私聊回复内容' }));
+  const updates = [];
+  const result = await runPrivateMessage({
+    group,
+    member,
+    state,
+    thread,
+    chatClient: client,
+    onUpdate: (updatedThread, event) => updates.push({ thread: updatedThread, event }),
+  });
+  assert.equal(result.outcome, 'done');
+  const fullMessages = client.starts[0].messages;
+  const expectedPrompt = estimateMessagesTokens(fullMessages);
+  assert.ok(result.usageEstimate);
+  assert.equal(result.usageEstimate.promptTokens, expectedPrompt);
+  assert.equal(result.usageEstimate.promptTokensEstimated, true);
+  assert.equal(result.usageEstimate.completionTokens, estimateTokens('私聊回复内容'));
+  assert.equal(result.usageEstimate.completionTokensEstimated, true);
+  assert.equal(result.usageEstimate.estimatedPromptChars, fullMessages.reduce((sum, item) => sum + String(item.content || '').length, 0));
+  assert.ok(result.usageEstimate.promptTokens > estimateTokens('只问一句'), '应包含系统/角色/世界书/上下文，而非仅用户文本');
+  const done = updates.find((item) => item.event.type === 'private-done');
+  assert.ok(done);
+  assert.equal(done.event.usageEstimate.promptTokens, expectedPrompt);
+});
+
+await test('T39 私聊预算硬停：群用量已达硬停条件时私聊不再发起请求', async () => {
+  const state = makeState();
+  const group = withUser(makeGroup({
+    settings: {
+      budgetEnabled: true,
+      budgetLimit: 0.000001,
+      budgetHardStop: true,
+      promptPricePerMillion: 1000000,
+      completionPricePerMillion: 1000000,
+    },
+    usage: {
+      turns: 1, promptTokens: 100, completionTokens: 10, estimatedCost: 0, byMember: {},
+    },
+  }));
+  const member = group.members[0];
+  const thread = makePrivateThread([privateUserMessage('还能聊吗')]);
+  const client = createMockClient(() => ({ content: '不应调用' }));
+  const result = await runPrivateMessage({ group, member, state, thread, chatClient: client });
+  assert.equal(result.outcome, 'error');
+  assert.match(result.error, /预算上限/);
+  assert.equal(client.starts.length, 0);
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

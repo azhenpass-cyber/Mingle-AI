@@ -824,7 +824,7 @@ function ChatSettingsPanel({ settings, providers, onUpdateSettings, onToast, onD
       </div>
       <label className="st-field">上下文预算（输入+输出，0 = 不限制）
         <input type="number" min="0" max="2000000" step="512" value={contextBudget} onChange={(event) => setContextBudget(event.target.value)} />
-        <small>按约 1.6 字符 / token 粗略估算；超出预算时优先从最旧的历史消息裁剪，系统提示词、世界书、Post-History 和平台身份锁不会被裁掉。实际输入预算会扣除最大输出长度。</small>
+        <small>按统一估算（中文约 1.6 字/token、英文约 4 字符/token；估算，不是账单）；超出预算时优先从最旧的历史消息裁剪，系统提示词、世界书、Post-History 和平台身份锁不会被裁掉。实际输入预算会扣除最大输出长度；发送前输入区会显示固定块/历史/总估算并默认阻止超预算发送，固定块本身超预算时裁剪历史无法降低固定块。</small>
       </label>
       {error && <div className="form-error" style={{ marginTop: 0 }}>{error}</div>}
       <div className="st-actions"><button className="save-button" onClick={save}><Save size={15} />保存设置</button></div>
@@ -1506,7 +1506,7 @@ function LongMemoryPanel({ settings, providers, onUpdateSettings, onToast, onDir
       </div>
       <label className="st-field">全局记忆注入预算（tokens，0 = 不限制）
         <input type="number" min="0" max="2000000" step="256" value={memoryBudget} onChange={(event) => setMemoryBudget(event.target.value)} />
-        <small>按约 1.6 字符 / token 估算；重要记忆始终保留，普通全局记忆按顺序填充到预算上限。会话级「重要事实」和摘要不受此单项预算裁剪。</small>
+        <small>按统一估算（中文约 1.6 字/token、英文约 4 字符/token；估算，不是账单）；重要记忆始终保留，普通全局记忆按顺序填充到预算上限。会话级「重要事实」和摘要不受此单项预算裁剪。</small>
       </label>
       <label className="st-field">长记忆 API（调用哪个接口来总结）
         <select value={providerId} onChange={(event) => setProviderId(event.target.value)}>

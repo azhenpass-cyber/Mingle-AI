@@ -7,6 +7,7 @@ import { Markdown } from './markdown.jsx';
 import { useModalA11y } from './modalA11y.js';
 import { confirmDialog } from './confirm.js';
 import GroupChatModesPanel from './GroupChatModesPanel.jsx';
+import GroupCostPanel from './GroupCostPanel.jsx';
 import GroupMemberDrawer, { GroupImageLightbox } from './GroupMemberDrawer.jsx';
 import { imageSrc } from './imageModel.js';
 import { countMemberUnread } from './groupPrivate.js';
@@ -20,7 +21,8 @@ import {
   GroupReplyQuote,
   GroupUnreadBadge,
 } from './GroupChatInteractions.jsx';
-import { getRemainingBotTurns } from './groupModes.js';
+import { effectiveBotTurnLimit, getRemainingBotTurns } from './groupModes.js';
+import { clearGroupUsage } from './groupUsage.js';
 import { chatErrorText, timeLabel } from './appCore.js';
 import {
   GROUP_MEMBER_SOURCE_MODES, MAX_ANNOUNCEMENT_CHARS, MAX_GROUP_MEMBERS, MAX_GROUP_NAME_CHARS, MAX_MEMBER_NAME_CHARS,
@@ -364,6 +366,7 @@ const EDITOR_TABS = [
   { id: 'basic', label: '基础' },
   { id: 'interaction', label: '互动' },
   { id: 'advanced', label: '高级' },
+  { id: 'cost', label: '成本' },
 ];
 
 function rowFromMember(member, index = 0) {
@@ -572,7 +575,7 @@ function GroupEditorModal({
   mode, group, personas = [], providers = [], settings = {}, worldBooks = [],
   onClose, onSave, onDelete, onOpenCharacters, onOpenSettings,
   running = false, stopping = false, activeSpeakerName = '', remainingTurns = null, onStop,
-  onGenerateAvatars, onToast,
+  onGenerateAvatars, onResetUsage, onToast, initialTab = 'basic',
 }) {
   const chatProviders = useMemo(() => (Array.isArray(providers) ? providers : []).filter((provider) => provider && provider.type === 'chat'), [providers]);
   const personaById = useMemo(() => new Map((Array.isArray(personas) ? personas : []).map((persona) => [persona.id, persona])), [personas]);
@@ -589,7 +592,7 @@ function GroupEditorModal({
     settings,
     defaultProviderId,
   }));
-  const [tab, setTab] = useState('basic');
+  const [tab, setTab] = useState(initialTab === 'cost' && mode === 'edit' ? 'cost' : 'basic');
   const [name, setName] = useState(() => (mode === 'edit' ? (group?.name || '') : ''));
   const [announcement, setAnnouncement] = useState(() => (mode === 'edit' ? (group?.announcement || '') : ''));
   const [memberSource, setMemberSource] = useState(initial.memberSource);
@@ -1451,6 +1454,23 @@ function GroupEditorModal({
                 onGenerateAvatars={onGenerateAvatars}
                 onToast={onToast}
               />
+              <p className="group-editor-hint">聊天用量、成本估算与预算硬停在「成本」页签查看/设置；主动发图与头像生成按生图接口另计，不含在聊天 token 内。</p>
+            </section>
+          )}
+
+          {tab === 'cost' && (
+            <section className="group-editor-section" aria-label="群聊成本与用量">
+              {mode === 'edit' && group ? (
+                <GroupCostPanel
+                  group={group}
+                  settings={modeSettings}
+                  onChange={(nextSettings) => setModeSettings(nextSettings)}
+                  onReset={typeof onResetUsage === 'function' ? () => onResetUsage(group.id) : undefined}
+                  onToast={onToast}
+                />
+              ) : (
+                <p className="group-editor-hint">创建并保存群聊后，可在群设置的「成本」页签查看群聊与私聊用量、成本估算和预算提醒。主动发图与头像生成不计入聊天 token，另按生图接口计费。</p>
+              )}
             </section>
           )}
         </div>
@@ -1569,6 +1589,8 @@ export default function GroupChat({
     ? (streamingMessages[streamingMessages.length - 1].senderName || membersById.get(streamingMessages[streamingMessages.length - 1].senderId)?.name || 'AI')
     : (typingForGroup.name || '');
   const remainingTurns = group ? getRemainingBotTurns(group) : null;
+  // T39：本轮预计调用次数上限（取总上限与连续上限较小值），用于顶部/输入区提示。
+  const turnLimit = group ? effectiveBotTurnLimit(group.settings || {}) : 0;
 
   // 真正处于共享设定卡模式时才隐藏成员的角色卡名：
   // - 旧单张共享卡/世界书自动识别群：singleRoleCard=true；
@@ -1668,6 +1690,12 @@ export default function GroupChat({
     setDrawer(null);
     setMembersOpen(false);
     setEditor(next);
+  }
+
+  function handleResetGroupUsage(groupId) {
+    if (!groupId) return false;
+    commitGroups((previous) => previous.map((item) => (item.id === groupId ? clearGroupUsage(item) : item)));
+    return true;
   }
 
   function handleSaveGroup(draft) {
@@ -2755,6 +2783,8 @@ export default function GroupChat({
           </div>
           <span className="group-head-meta">
             <Users size={12} aria-hidden="true" />{members.length} 位成员
+            <span className="group-head-dot" aria-hidden="true">·</span>
+            本轮最多 {turnLimit} 条 AI 发言
           </span>
         </div>
         <div className="group-head-actions">
@@ -2926,8 +2956,8 @@ export default function GroupChat({
                   <button type="button" className="group-hint-btn" title="提及成员" onClick={insertMentionToken}>
                     <AtSign size={14} aria-hidden="true" /><span>@成员</span>
                   </button>
-                  <span className="group-composer-note">
-                    {enabledMembers.length ? `${enabledMembers.length} 位成员可发言` : (members.length ? '没有可发言的成员' : '还没有成员')}
+                  <span className="group-composer-note" title="本轮预计调用次数上限；主动发图与头像生成另按生图接口计费，不含在聊天 token 内">
+                    {enabledMembers.length ? `${enabledMembers.length} 位成员可发言 · 本轮最多 ${turnLimit} 条 AI 发言` : (members.length ? '没有可发言的成员' : '还没有成员')}
                   </span>
                 </div>
                 <div className="group-composer-actions">
@@ -3060,7 +3090,9 @@ export default function GroupChat({
           remainingTurns={remainingTurns}
           onStop={handleStop}
           onGenerateAvatars={onGenerateAvatars}
+          onResetUsage={handleResetGroupUsage}
           onToast={notify}
+          initialTab={editor.tab || 'basic'}
         />
       )}
       {drawerMember ? (

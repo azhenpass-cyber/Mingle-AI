@@ -15,6 +15,7 @@
  */
 
 import { collectCharacterAppearances } from './imageAppearance.js';
+import { estimateTokens } from './tokenEstimate.js';
 
 export const MAX_GROUP_CHATS = 30;
 export const MAX_GROUP_MEMBERS = 50;
@@ -250,11 +251,21 @@ export function normalizeGroupProfile(raw) {
   };
 }
 
-/** 群的默认设置；只保留白名单字段，非法值回退默认，未知字段（含 apiKey）丢弃。 */
+function floatInRange(value, fallback, min, max) {
+  const parsed = finiteNumber(value);
+  if (parsed === null) return fallback;
+  return Math.min(max, Math.max(min, parsed));
+}
+
+/**
+ * 群的默认设置；只保留白名单字段，非法值回退默认，未知字段（含 apiKey）丢弃。
+ * 成本/预算字段仅在显式存在时保留（旧群默认不带，避免改变既有 settings 形状）；
+ * 一旦用户在成本面板保存就会带齐这些字段，预算硬停由 groupRunner 真正读取。
+ */
 export function normalizeGroupSettings(raw) {
   const src = isObject(raw) ? raw : {};
   const memberImageModeRaw = asText(src.memberImageMode).trim().toLowerCase();
-  return {
+  const base = {
     replyMode: GROUP_REPLY_MODES.includes(src.replyMode) ? src.replyMode : 'smart',
     allowBotToBot: boolOr(src.allowBotToBot, true),
     maxConsecutiveBotTurns: intInRange(src.maxConsecutiveBotTurns, 4, 1, 10),
@@ -278,6 +289,19 @@ export function normalizeGroupSettings(raw) {
     momentsEnabled: boolOr(src.momentsEnabled, true),
     whisperEnabled: boolOr(src.whisperEnabled, true),
   };
+  const costKeys = [
+    'promptPricePerMillion', 'completionPricePerMillion',
+    'budgetEnabled', 'budgetLimit', 'budgetHardStop', 'budgetWarnRatio',
+  ];
+  if (costKeys.some((key) => Object.prototype.hasOwnProperty.call(src, key))) {
+    base.promptPricePerMillion = floatInRange(src.promptPricePerMillion, 0, 0, 1000000);
+    base.completionPricePerMillion = floatInRange(src.completionPricePerMillion, 0, 0, 1000000);
+    base.budgetEnabled = boolOr(src.budgetEnabled, false);
+    base.budgetLimit = floatInRange(src.budgetLimit, 0, 0, 1000000000);
+    base.budgetHardStop = boolOr(src.budgetHardStop, false);
+    base.budgetWarnRatio = floatInRange(src.budgetWarnRatio, 0.8, 0.01, 1);
+  }
+  return base;
 }
 
 /** 创建一份默认群设置，可传入部分覆盖。 */
@@ -434,6 +458,13 @@ function normalizeUsage(raw) {
     const value = nonNegNumber(src[key]);
     if (value > 0) out[key] = key === 'privateEstimatedCost' ? value : Math.floor(value);
   }
+  // T39：保留估算字符数与“该方向 token 为估算”标记，重载后成本面板仍能标明来源。
+  for (const key of ['estimatedPromptChars', 'estimatedCompletionChars']) {
+    const value = nonNegNumber(src[key]);
+    if (value > 0) out[key] = value;
+  }
+  if (src.promptTokensEstimated === true) out.promptTokensEstimated = true;
+  if (src.completionTokensEstimated === true) out.completionTokensEstimated = true;
   if (isObject(src.byMember)) {
     for (const [key, row] of Object.entries(src.byMember)) {
       const memberId = clip(key, 160);
@@ -448,6 +479,12 @@ function normalizeUsage(raw) {
         const value = nonNegNumber(row[subKey]);
         if (value > 0) memberRow[subKey] = subKey === 'privateCost' ? value : Math.floor(value);
       }
+      for (const subKey of ['estimatedPromptChars', 'estimatedCompletionChars']) {
+        const value = nonNegNumber(row[subKey]);
+        if (value > 0) memberRow[subKey] = value;
+      }
+      if (row.promptTokensEstimated === true) memberRow.promptTokensEstimated = true;
+      if (row.completionTokensEstimated === true) memberRow.completionTokensEstimated = true;
       out.byMember[memberId] = memberRow;
     }
   }
@@ -1514,8 +1551,9 @@ export function buildGroupSummaryText(group) {
 /**
  * 粗略估算群聊用量（成本占位；G08 接入真实 usage 后可覆盖）。
  * - 接收群对象或消息数组；
- * - 每次机器人发言的 prompt 按“它之前所有消息的字符数”累加（近似每成员每次调用都携带历史）；
- * - 字符数 / charsPerToken 向上取整为 token；默认 4 字符 ≈ 1 token；
+ * - 每次机器人发言的 prompt 按“它之前所有消息”的 token 累加（近似每成员每次调用都携带历史）；
+ * - 默认使用统一的中文/混合 token 估算（tokenEstimate.estimateTokens）；
+ *   若显式传入 charsPerToken（旧口径兼容），则仍按字符数 / charsPerToken 向上取整；
  * - skipped（PASS）消息计一次调用与内容字符，但不进入后续上下文；
  * - 返回 { turns, promptTokens, completionTokens, totalTokens, estimatedCost, chars, byMember }；
  * - 默认单价为 0（estimatedCost=0）；options 可给 { promptPricePerMillion, completionPricePerMillion, charsPerToken }。
@@ -1526,12 +1564,13 @@ export function estimateGroupUsage(input, options = {}) {
     ? input
     : (isObject(input) && Array.isArray(input.messages) ? input.messages : []);
   const charsPerTokenRaw = finiteNumber(opts.charsPerToken);
-  const charsPerToken = charsPerTokenRaw && charsPerTokenRaw > 0 ? charsPerTokenRaw : 4;
+  const explicitCharsPerToken = charsPerTokenRaw && charsPerTokenRaw > 0 ? charsPerTokenRaw : 0;
   const promptPrice = nonNegNumber(opts.promptPricePerMillion ?? opts.promptPerMillion);
   const completionPrice = nonNegNumber(opts.completionPricePerMillion ?? opts.completionPerMillion);
   const roundCost = (value) => Math.round(value * 1e6) / 1e6;
 
   let contextChars = 0;
+  let contextTokens = 0;
   let promptChars = 0;
   let completionChars = 0;
   let turns = 0;
@@ -1546,11 +1585,16 @@ export function estimateGroupUsage(input, options = {}) {
     if (isSummaryPlaceholder(raw)) continue;
     if (raw.senderType === 'user' || raw.senderType === 'system') {
       contextChars += length;
+      contextTokens += estimateTokens(content);
       continue;
     }
     if (raw.senderType !== 'bot') continue;
-    const callPromptTokens = Math.ceil(contextChars / charsPerToken);
-    const callCompletionTokens = Math.ceil(length / charsPerToken);
+    const callPromptTokens = explicitCharsPerToken
+      ? Math.ceil(contextChars / explicitCharsPerToken)
+      : contextTokens;
+    const callCompletionTokens = explicitCharsPerToken
+      ? Math.ceil(length / explicitCharsPerToken)
+      : estimateTokens(content);
     turns += 1;
     promptChars += contextChars;
     completionChars += length;
@@ -1562,11 +1606,14 @@ export function estimateGroupUsage(input, options = {}) {
     row.promptTokens += callPromptTokens;
     row.completionTokens += callCompletionTokens;
     byMember.set(memberId, row);
-    if (raw.status !== 'skipped') contextChars += length;
+    if (raw.status !== 'skipped') {
+      contextChars += length;
+      contextTokens += estimateTokens(content);
+    }
   }
 
   for (const row of byMember.values()) {
-    row.cost = roundCost((row.promptTokens / 1000000) * promptPrice + (row.completionTokens / 1000000) * completionPrice);
+    row.cost = roundCost((row.promptTokens / 1e6) * promptPrice + (row.completionTokens / 1e6) * completionPrice);
   }
   const totalTokens = promptTokens + completionTokens;
   return {
@@ -1574,7 +1621,7 @@ export function estimateGroupUsage(input, options = {}) {
     promptTokens,
     completionTokens,
     totalTokens,
-    estimatedCost: roundCost((promptTokens / 1000000) * promptPrice + (completionTokens / 1000000) * completionPrice),
+    estimatedCost: roundCost((promptTokens / 1e6) * promptPrice + (completionTokens / 1e6) * completionPrice),
     chars: { prompt: promptChars, completion: completionChars, total: promptChars + completionChars },
     byMember: Object.fromEntries(byMember),
   };

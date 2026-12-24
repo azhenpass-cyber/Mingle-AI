@@ -384,18 +384,20 @@ test('resolveUsageTokens：已有 token 优先，否则按字符/比例向上取
     },
   };
   const resolved = resolveUsageTokens(usage);
+  // T39：只有字符数时的兜底口径统一为中文/混合保守值 1.6（旧口径 4 会低估中文 2.5 倍）。
+  assert.equal(USAGE_CHARS_PER_TOKEN, 1.6);
   assert.equal(resolved.charsPerToken, USAGE_CHARS_PER_TOKEN);
-  assert.equal(resolved.promptTokens, 25);
-  assert.equal(resolved.completionTokens, 5);
-  assert.equal(resolved.totalTokens, 30);
+  assert.equal(resolved.promptTokens, 63); // 100 / 1.6
+  assert.equal(resolved.completionTokens, 13); // 20 / 1.6
+  assert.equal(resolved.totalTokens, 76);
   assert.equal(resolved.promptTokensEstimated, true);
   assert.equal(resolved.completionTokensEstimated, true);
   assert.equal(resolved.byMember['gm-a'].promptTokens, 30);
   assert.equal(resolved.byMember['gm-a'].promptTokensEstimated, false);
-  assert.equal(resolved.byMember['gm-a'].completionTokens, 5);
+  assert.equal(resolved.byMember['gm-a'].completionTokens, 13);
   assert.equal(resolved.byMember['gm-a'].completionTokensEstimated, true);
   assert.equal(resolved.byMember['gm-b'].promptTokens, 0);
-  assert.equal(resolved.byMember['gm-b'].completionTokens, 5);
+  assert.equal(resolved.byMember['gm-b'].completionTokens, 13);
 
   const real = resolveUsageTokens({ promptTokens: 123, completionTokens: 7, estimatedPromptChars: 9999, estimatedCompletionChars: 9999 });
   assert.equal(real.promptTokens, 123);
@@ -406,6 +408,19 @@ test('resolveUsageTokens：已有 token 优先，否则按字符/比例向上取
   const custom = resolveUsageTokens({ estimatedPromptChars: 100, estimatedCompletionChars: 20 }, { charsPerToken: 10 });
   assert.equal(custom.promptTokens, 10);
   assert.equal(custom.completionTokens, 2);
+
+  // T39：执行器用统一估算直接写入 token 并带 estimated 标记时，即使 promptTokens > 0 也标为估算。
+  const flagged = resolveUsageTokens({
+    promptTokens: 100,
+    completionTokens: 20,
+    promptTokensEstimated: true,
+    completionTokensEstimated: true,
+  });
+  assert.equal(flagged.promptTokensEstimated, true);
+  assert.equal(flagged.completionTokensEstimated, true);
+  const realOnly = resolveUsageTokens({ promptTokens: 100, completionTokens: 20 });
+  assert.equal(realOnly.promptTokensEstimated, false);
+  assert.equal(realOnly.completionTokensEstimated, false);
 });
 
 test('estimateUsageCost：默认单价 0；配置单价后按每百万 token 计算合计与成员成本', () => {

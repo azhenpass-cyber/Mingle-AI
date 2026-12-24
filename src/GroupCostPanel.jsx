@@ -149,7 +149,7 @@ export default function GroupCostPanel({
           <h3 className="gcp-title">{title}</h3>
           <p className="gcp-sub">
             {summary.groupName ? `${summary.groupName} · ` : ''}
-            按已记录的 token / 字符估算，仅作参考
+            按已记录的 token / 字符估算 · 估算，不是账单
           </p>
         </div>
         <div className="gcp-head-actions">
@@ -185,18 +185,19 @@ export default function GroupCostPanel({
 
       {summary.hasUsage ? (
         <>
+          <p className="gcp-muted" title="群聊公开消息用量与私聊/密语用量合并展示；私聊明细见下方「其中：私聊」">总计含私聊（群聊 + 私聊 / 密语用量合计 · 估算，不是账单）</p>
           <div className="gcp-metrics">
-            <Metric label="总轮次" value={formatTokenCount(summary.turns)} hint="AI 发言调用" />
+            <Metric label="总轮次" value={formatTokenCount(summary.turns)} hint="AI 发言调用（含私聊）" />
             <Metric label="预计成本" value={formatUsageCost(summary.estimatedCost)} hint={costSourceLabel(summary.costSource)} />
             <Metric
               label="输入 token"
               value={formatTokenCount(summary.promptTokens)}
-              hint={summary.promptTokensEstimated ? '按字符估算' : '取自用量记录'}
+              hint={!summary.promptTokens ? '暂无 token 记录' : (summary.promptTokensEstimated ? '按字符估算（非账单）' : '接口返回真实 usage')}
             />
             <Metric
               label="输出 token"
               value={formatTokenCount(summary.completionTokens)}
-              hint={summary.completionTokensEstimated ? '按字符估算' : '取自用量记录'}
+              hint={!summary.completionTokens ? '暂无 token 记录' : (summary.completionTokensEstimated ? '按字符估算（非账单）' : '接口返回真实 usage')}
             />
           </div>
 
@@ -284,8 +285,8 @@ export default function GroupCostPanel({
             <p className="gcp-budget-hint">
               {budget.hardStop
                 ? (budget.shouldBlock
-                  ? '已达到硬停条件；执行器接入后应停止后续调用。'
-                  : '已开启硬停：达到上限后由执行器阻止后续调用（需执行器接入）。')
+                  ? '已达到硬停条件；本轮后续群聊/私聊调用会停止。'
+                  : '已开启硬停：达到上限后会停止本轮后续群聊/私聊调用（需填写单价且预算上限 > 0）。')
                 : '当前为软限制提醒，不会自动中断调用。'}
             </p>
           </>
@@ -307,10 +308,10 @@ export default function GroupCostPanel({
         <div className="gcp-private" role="group" aria-label="私聊用量">
           <span className="gcp-private-title">
             <MessageCircle size={12} aria-hidden="true" />
-            私聊用量
+            其中：私聊用量（已计入上方总计）
           </span>
           <span>轮次 {formatTokenCount(privateUsage.turns)}</span>
-          <span>输入 {formatTokenCount(privateUsage.promptTokens)} / 输出 {formatTokenCount(privateUsage.completionTokens)} token</span>
+          <span>输入 {formatTokenCount(privateUsage.promptTokens)} / 输出 {formatTokenCount(privateUsage.completionTokens)} token（按完整私聊提示词估算，非账单）</span>
           <span>预计成本 <b>{formatUsageCost(privateUsage.estimatedCost)}</b></span>
         </div>
       ) : null}
@@ -395,11 +396,13 @@ export default function GroupCostPanel({
                   disabled={!editable}
                   onChange={(event) => emit({ budgetHardStop: event.target.checked })}
                 />
-                <span>达到预算上限时硬停（逻辑层给出拦截结论，需执行器接入后才会真正中止）</span>
+                <span>达到预算上限时硬停（会停止本轮后续群聊成员调用与私聊调用）</span>
               </label>
             </div>
             <p className="gcp-settings-hint">
-              硬停目前只返回 shouldBlock 结论；软限制只提醒，不中断调用。这里填写的单价和预算只用于估算，不会改变接口计费。
+              硬停已接入群聊执行器：达到预算上限后会停止本轮后续成员调用与私聊调用；软限制只提醒，不中断调用。
+              预算按预计成本判断，请先填写单价并设置大于 0 的预算上限；单价默认 0 时预计成本为 0，不会触发硬停。
+              这里填写的单价和预算只用于估算，不会改变接口计费。
             </p>
           </div>
         </details>
@@ -408,8 +411,9 @@ export default function GroupCostPanel({
       <p className="gcp-footnote">
         <Info size={13} aria-hidden="true" />
         <span>
-          成本为估算占位：默认单价为 0；填写单价后按每百万 token 估算，货币单位取决于你填写的单价。
-          接口返回了成本记录时优先使用记录值；缺少 token 时按约 {USAGE_CHARS_PER_TOKEN} 个字符 1 token 估算。
+          成本为估算占位（估算，不是账单）：默认单价为 0；填写单价后按每百万 token 估算，货币单位取决于你填写的单价。
+          接口返回了真实 usage/成本记录时优先使用；拿不到时按统一 token 估算（中文约 {USAGE_CHARS_PER_TOKEN} 字符 1 token、英文约 4 字符 1 token，逐条消息估算）。
+          主动发图与头像生成不计入上方聊天 token，另按生图接口计费。
           本面板不读取、不保存任何接口密钥；清空用量不会删除聊天记录或成员配置。
         </span>
       </p>

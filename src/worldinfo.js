@@ -5,11 +5,12 @@
  * 未提供回调时使用内置的简易宏替换（char / user / random / setvar / getvar / 注释）。
  */
 
+import { estimateTokens } from './tokenEstimate.js';
+
 export const DEFAULT_WORLDINFO_SCAN_DEPTH = 6;
 export const DEFAULT_WORLDINFO_TOKEN_BUDGET = 0;
 export const SELECTIVE_LOGICS = ['AND_ANY', 'AND_ALL', 'NOT_ANY', 'NOT_ALL'];
 const MAX_RECURSIVE_ROUNDS = 3;
-const CHARS_PER_TOKEN = 1.6;
 const KEYWORD_SPLIT = /[,，、\n]/;
 // SillyTavern 的 selectiveLogic 数值映射：0=AND_ANY、1=NOT_ALL、2=NOT_ANY、3=AND_ALL。
 const SELECTIVE_LOGIC_BY_NUMBER = { 0: 'AND_ANY', 1: 'NOT_ALL', 2: 'NOT_ANY', 3: 'AND_ALL' };
@@ -480,7 +481,8 @@ export function buildWorldInfoDetailed(worldBooks, messages, macros = {}, option
       const resolved = resolveState(state);
       const chunk = `【${bookName} · ${state.entryName}】\n${resolved}`;
       const chars = chunk.length;
-      const tokens = Math.ceil(chars / CHARS_PER_TOKEN);
+      // 统一估算口径（中文/混合场景）；估算，不是账单。
+      const tokens = estimateTokens(chunk);
       // 书级 tokenBudget 覆盖全局默认：设置了就按该书自己的预算（0 = 不限制）；
       // 未设置的书共用全局预算（options.tokenBudget；0 = 不限制）
       const overBudget = hasOwnBudget
