@@ -106,13 +106,26 @@ AI 协作
 ### 测试与主要模块
 
 ```powershell
-npm test                 # 551 项（33 个脚本）：聊天配图、模型、提示词、导入兼容、appCore、sessionModel、chatMeta、imagePresets、texttools、providerUrl、workflows-extra、workflow-open、security、role-guard、content-pack、worldinfo-extra、prompt-slots、prompt-budget、structured-memory、image-rule、data-root、user-identity、story-state、appearance-archive、worldbook-image、group-core、group-director、group-prompt、group-runner、group-modes、group-qq、group-settings、group-ui
+npm test                 # 595 项（34 个脚本）：聊天配图、模型、提示词、导入兼容、appCore、sessionModel、chatMeta、imagePresets、texttools、providerUrl、workflows-extra、workflow-open、security、role-guard、content-pack、worldinfo-extra、prompt-slots、prompt-budget、structured-memory、image-rule、data-root、user-identity、story-state、appearance-archive、worldbook-image、dev-tools、group-core、group-director、group-prompt、group-runner、group-modes、group-qq、group-settings、group-ui
 npm run test:data-root   # 16 项数据目录/迁移/ComfyUI 探测纯逻辑测试（无 Electron）
 npm run test:story-state # 27 项剧情阶段判断/规则/解析测试（无 Electron）
-npm run test:appearance-archive # 33 项角色外观档案（种子/解析/合并/约束/无衣物清理）测试（无 Electron）
+npm run test:appearance-archive # 36 项角色外观档案（种子/解析/合并/约束/无衣物清理）测试（无 Electron）
 npm run test:worldbook-image # 18 项世界书优先生图（默认/归一/新格式/数量/位置/characters/档案约束/software 回退/接线）测试（无 Electron）
+npm run test:dev-tools   # 14 项调试工具纯逻辑（参数/state 摘要/提示词验收/测试数据准备；无 Electron）
 npm run test:workflows   # 1 项 ComfyUI 工作流解析测试
 npm run build            # 生产构建
+```
+
+调试与开发工具（详见 `scripts/dev-cdp.md`）：
+
+```powershell
+node scripts/prepare-test-data.mjs --out <测试数据目录> --worldbook <v2世界书> --worldbooks only
+node scripts/dev-cdp.mjs launch --data <测试数据目录> --minimized
+node scripts/dev-cdp.mjs send --prompt "继续" --wait --until prompt
+node scripts/dev-cdp.mjs prompts --last 5
+node scripts/dev-cdp.mjs close
+
+npm run dev:app -- --data <测试数据目录>   # Vite + Electron，React/CSS 热更新
 ```
 
 主要前端模块：`src/App.jsx`（主状态、聊天流程与页面编排）、`src/appCore.js`（纯工具/默认值）、`src/CharacterStartScreen.jsx`、`src/ImageStudio.jsx`、`src/AppDialogs.jsx`、`src/settings.jsx`、`src/dialogs.jsx`、`src/modalA11y.js`、`src/pluginRuntime.js` 等。更细的拆分计划与并行任务见 `AGENTS.md`、`TASKS.md` 和 `改动记录/`。

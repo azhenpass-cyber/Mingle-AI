@@ -7,6 +7,8 @@ import security from '../security.cjs';
 
 const {
   isAllowedAppUrl,
+  normalizeDevUrl,
+  isAllowedDevUrl,
   isTrustedIpcSender,
   safeZipRelPath,
   readZipEntries,
@@ -238,6 +240,45 @@ test('security: isTrustedIpcSender 兼容主 frame 包装对象引用不同但 p
   assert.equal(isTrustedIpcSender({ sender: win.webContents, senderFrame: differentProcess }, win, appIndexPath), false);
   const noIds = { url: appIndexUrl };
   assert.equal(isTrustedIpcSender({ sender: win.webContents, senderFrame: noIds }, win, appIndexPath), false);
+});
+
+/* ---------------- D03 开发服务器地址 ---------------- */
+test('security: normalizeDevUrl 只接受带端口的本机 http(s) 地址', () => {
+  assert.equal(normalizeDevUrl('http://127.0.0.1:5173/'), 'http://127.0.0.1:5173/');
+  assert.equal(normalizeDevUrl('http://localhost:5173'), 'http://localhost:5173/');
+  assert.equal(normalizeDevUrl('https://[::1]:5173/'), 'https://[::1]:5173/');
+  for (const bad of ['', null, 'not a url', 'http://127.0.0.1/', 'http://example.com:5173/', 'https://10.0.0.1:5173/', 'file:///C:/app/index.html', 'ftp://127.0.0.1:5173/', '//127.0.0.1:5173/']) {
+    assert.equal(normalizeDevUrl(bad), '', String(bad));
+  }
+});
+
+test('security: isAllowedDevUrl 同源同路径才允许，devUrl 为空时保持原行为', () => {
+  const devUrl = 'http://127.0.0.1:5173/';
+  assert.equal(isAllowedDevUrl('http://127.0.0.1:5173/', devUrl), true);
+  assert.equal(isAllowedDevUrl('http://127.0.0.1:5173/#/settings', devUrl), true);
+  assert.equal(isAllowedDevUrl('http://127.0.0.1:5173/?x=1', devUrl), true);
+  for (const bad of ['http://127.0.0.1:5174/', 'http://localhost:5173/', 'http://127.0.0.1:5173/sub', 'http://example.com:5173/', 'https://127.0.0.1:5173/']) {
+    assert.equal(isAllowedDevUrl(bad, devUrl), false, bad);
+  }
+  assert.equal(isAllowedDevUrl('http://127.0.0.1:5173/', ''), false);
+  assert.equal(isAllowedAppUrl(appIndexUrl, appIndexPath, devUrl), true);
+  assert.equal(isAllowedAppUrl('http://127.0.0.1:5173/', appIndexPath, devUrl), true);
+  assert.equal(isAllowedAppUrl('http://127.0.0.1:5174/', appIndexPath, devUrl), false);
+  assert.equal(isAllowedAppUrl('http://127.0.0.1:5173/', appIndexPath, ''), false);
+});
+
+test('security: 开发模式下 isTrustedIpcSender 只信任配置的 dev URL', () => {
+  const devUrl = 'http://127.0.0.1:5173/';
+  const frame = makeFrame(devUrl);
+  const win = makeWindow(frame);
+  assert.equal(isTrustedIpcSender(makeEvent(win, frame), win, appIndexPath, devUrl), true);
+  assert.equal(isTrustedIpcSender(makeEvent(win, frame), win, appIndexPath), false);
+  const otherFrame = makeFrame('http://127.0.0.1:5174/');
+  const otherWin = makeWindow(otherFrame);
+  assert.equal(isTrustedIpcSender(makeEvent(otherWin, otherFrame), otherWin, appIndexPath, devUrl), false);
+  const remoteFrame = makeFrame('https://example.com/');
+  const remoteWin = makeWindow(remoteFrame);
+  assert.equal(isTrustedIpcSender(makeEvent(remoteWin, remoteFrame), remoteWin, appIndexPath, devUrl), false);
 });
 
 /* ---------------- ZIP 限制 ---------------- */

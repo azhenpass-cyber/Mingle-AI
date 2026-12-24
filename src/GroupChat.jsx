@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  AtSign, Bot, ChevronLeft, CircleAlert, Info, LoaderCircle, Megaphone, Pencil, Plus, RefreshCw,
-  Send, Settings2, Square, Trash2, UserPlus, Users, X,
+  AtSign, Bot, ChevronDown, ChevronLeft, CircleAlert, Info, LoaderCircle, Megaphone, Pencil, Plus, RefreshCw,
+  Send, Settings2, Square, Trash2, Users, X,
 } from 'lucide-react';
 import { Markdown } from './markdown.jsx';
 import { useModalA11y } from './modalA11y.js';
@@ -18,10 +18,10 @@ import {
   GroupUnreadBadge,
 } from './GroupChatInteractions.jsx';
 import { getRemainingBotTurns } from './groupModes.js';
-import { chatErrorText, kindLabels, timeLabel } from './appCore.js';
+import { chatErrorText, timeLabel } from './appCore.js';
 import {
   MAX_ANNOUNCEMENT_CHARS, MAX_GROUP_MEMBERS, MAX_GROUP_NAME_CHARS, MAX_MEMBER_NAME_CHARS,
-  appendMessage, createGroup, deleteGroup, markMessageStopped, normalizeGroupChat, parseMentions,
+  appendMessage, createGroup, deleteGroup, detectGroupCharacters, markMessageStopped, normalizeGroupChat, parseMentions,
 } from './groupChatCore.js';
 import {
   deleteGroupMessage, getMessagePermissions, getUnreadState, isMessageMentioning, isPinnedMessage,
@@ -169,6 +169,7 @@ function applyRunnerGroup(currentGroups, incoming) {
       name: group.name,
       avatar: group.avatar,
       owner: 'user',
+      personaId: group.personaId,
       members: group.members,
       settings: group.settings,
       announcement: group.announcement,
@@ -314,40 +315,197 @@ export function GroupSidebarSection({
   );
 }
 
-function draftFromGroup(group, personas, defaultProviderId) {
-  if (group) {
-    return {
-      rows: (Array.isArray(group.members) ? group.members : []).map((member) => ({
-        key: `member-${member.id}`,
-        id: member.id,
-        source: member,
-        personaId: member.personaId || '',
-        name: member.name || '',
-        providerId: member.providerId || '',
-        model: member.model || '',
-        enabled: member.enabled !== false,
-        muted: member.muted === true,
-      })),
-    };
+function normalizeNameKey(value) {
+  return String(value || '').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+/** 世界书条目的展示名（与 imageAppearance 的角色名规则一致：NPC｜角色名｜… 取中间）。 */
+function characterNameFromEntry(entry) {
+  const raw = String(entry?.name || '').replace(/\s+/g, ' ').trim();
+  const parts = raw.split(/[｜|]/).map((part) => part.trim()).filter(Boolean);
+  if (parts.length >= 2) return parts[1];
+  return raw || String((Array.isArray(entry?.keywords) ? entry.keywords : [])[0] || '').trim() || '角色';
+}
+
+function bookIdsForCharacter(worldBooks, name) {
+  const target = normalizeNameKey(name);
+  const ids = [];
+  for (const book of Array.isArray(worldBooks) ? worldBooks : []) {
+    if (!book || book.enabled === false || !book.id) continue;
+    const entries = Array.isArray(book.entries) ? book.entries : [];
+    const hit = entries.some((entry) => {
+      if (!entry || entry.enabled === false) return false;
+      if (!String(entry.appearanceTags || entry.appearanceMoss || '').trim()) return false;
+      return normalizeNameKey(characterNameFromEntry(entry)) === target;
+    });
+    if (hit) ids.push(String(book.id));
   }
-  const first = Array.isArray(personas) ? personas[0] : null;
+  return ids;
+}
+
+/**
+ * 单张角色卡建群：自动识别角色。
+ * 复用 groupChatCore.detectGroupCharacters（内部用 imageAppearance.collectCharacterAppearances 过滤 isUser），
+ * 排除群共享角色卡自己与用户同名角色；再补上角色所在世界书 id，供成员提示词只注入对应世界书。
+ * 成员只能来自这里识别出的世界书角色，不再逐个手动添加角色卡。
+ */
+function detectCharactersFromWorldBooks(worldBooks, settings, persona = null) {
+  const list = detectGroupCharacters({
+    persona,
+    worldBooks: Array.isArray(worldBooks) ? worldBooks : [],
+    settings: settings || {},
+  });
+  return (Array.isArray(list) ? list : []).map((item) => ({
+    name: item.name,
+    aliases: Array.isArray(item.aliases) ? item.aliases : [],
+    appearanceTags: item.appearanceTags || '',
+    worldBookIds: bookIdsForCharacter(worldBooks, item.name),
+  }));
+}
+
+const EDITOR_TABS = [
+  { id: 'basic', label: '基础' },
+  { id: 'interaction', label: '互动' },
+  { id: 'advanced', label: '高级' },
+];
+
+function rowFromMember(member, index = 0) {
   return {
-    rows: first ? [{
-      key: makeKey('member'),
-      id: '',
-      source: null,
-      personaId: first.id,
-      name: first.name || '',
-      providerId: defaultProviderId || '',
-      model: '',
-      enabled: true,
-      muted: false,
-    }] : [],
+    key: `member-${member?.id || `new-${index}`}`,
+    id: member?.id || '',
+    source: member || null,
+    name: member?.name || member?.personaName || '',
+    personaId: member?.personaId || '',
+    personaName: member?.personaName || '',
+    providerId: member?.providerId || '',
+    model: member?.model || '',
+    enabled: member?.enabled !== false,
+    muted: member?.muted === true,
+    selected: true,
+    autoDetected: member?.autoDetected === true,
+    detected: member?.autoDetected === true,
+    expanded: false,
+    aliases: Array.isArray(member?.aliases) ? member.aliases : [],
+    avatar: member?.avatar || '',
+    color: member?.color || '',
+  };
+}
+
+function bindingFromRows(rows) {
+  const map = new Map();
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const key = normalizeNameKey(row?.name);
+    if (key && !map.has(key)) map.set(key, row);
+  }
+  return map;
+}
+
+/**
+ * 由自动识别结果生成编辑行。
+ * - selectAll：新识别/重选角色卡时默认全选；编辑旧群时只勾选已存在成员；
+ * - existingOnly：把已绑定但当前世界书未识别到的成员保留在列表里，避免编辑保存时被静默丢弃；
+ * - binding：按角色名保留已绑定的接口、模型、启用/静音状态和成员 id。
+ */
+function detectedRowsFor({
+  personaId = '', detected = [], binding = new Map(), selectAll = true, existingOnly = false, defaultProviderId = '',
+}) {
+  const rows = [];
+  const used = new Set();
+  const list = (Array.isArray(detected) ? detected : []).slice(0, MAX_GROUP_MEMBERS);
+  for (const character of list) {
+    const key = normalizeNameKey(character.name);
+    const previous = binding.get(key) || null;
+    used.add(key);
+    rows.push({
+      key: previous?.key || makeKey('member'),
+      id: previous?.id || '',
+      source: previous?.source || null,
+      name: character.name,
+      personaId: personaId || '',
+      personaName: '',
+      providerId: previous ? previous.providerId : defaultProviderId,
+      model: previous?.model || '',
+      enabled: previous ? previous.enabled !== false : true,
+      muted: previous ? previous.muted === true : false,
+      selected: previous ? true : selectAll,
+      autoDetected: true,
+      detected: true,
+      expanded: false,
+      aliases: Array.isArray(character.aliases) ? character.aliases : [],
+      worldBookIds: Array.isArray(character.worldBookIds) ? character.worldBookIds : [],
+      avatar: '',
+      color: previous?.color || '',
+    });
+  }
+  if (existingOnly) {
+    for (const row of binding.values()) {
+      const key = normalizeNameKey(row.name);
+      if (!key || used.has(key)) continue;
+      used.add(key);
+      rows.push({
+        ...row,
+        personaId: personaId || row.personaId,
+        selected: true,
+        detected: false,
+        expanded: false,
+      });
+    }
+  }
+  return rows;
+}
+
+function buildInitialEditorState({ mode, group, personas, worldBooks, settings, defaultProviderId }) {
+  const personaList = Array.isArray(personas) ? personas : [];
+  const personaById = new Map(personaList.map((persona) => [persona.id, persona]));
+  const members = Array.isArray(group?.members) ? group.members : [];
+  if (mode === 'create') {
+    const personaId = personaList[0]?.id || '';
+    const persona = personaById.get(personaId) || null;
+    const rows = personaId
+      ? detectedRowsFor({
+        personaId,
+        detected: detectCharactersFromWorldBooks(worldBooks, settings, persona),
+        binding: new Map(),
+        selectAll: true,
+        existingOnly: false,
+        defaultProviderId,
+      })
+      : [];
+    return { sharedPersonaId: personaId, rows, sharedMode: true };
+  }
+  const explicitPersonaId = String(group?.personaId || '');
+  const memberPersonaIds = [...new Set(members.map((member) => member?.personaId).filter(Boolean))];
+  // 旧版多角色卡群（成员各自绑定不同角色卡）即使 flag 被写成 true 也保持旧成员，不强行识别。
+  const legacyMulti = !explicitPersonaId && memberPersonaIds.length > 1;
+  const sharedPersonaId = legacyMulti
+    ? ''
+    : (explicitPersonaId
+      || (memberPersonaIds.length === 1 ? memberPersonaIds[0] : '')
+      || (group?.settings?.singleRoleCard === true ? (personaList[0]?.id || '') : ''));
+  if (sharedPersonaId) {
+    const persona = personaById.get(sharedPersonaId) || null;
+    const binding = bindingFromRows(members.map((member, index) => rowFromMember(member, index)));
+    const rows = detectedRowsFor({
+      personaId: sharedPersonaId,
+      detected: detectCharactersFromWorldBooks(worldBooks, settings, persona),
+      binding,
+      selectAll: false,
+      existingOnly: true,
+      defaultProviderId,
+    });
+    return { sharedPersonaId, rows, sharedMode: true };
+  }
+  // 旧版多角色卡群：保持原有成员，不强制迁移；用户重选共享角色卡后才自动识别。
+  return {
+    sharedPersonaId: '',
+    rows: members.map((member, index) => ({ ...rowFromMember(member, index), detected: false })),
+    sharedMode: false,
   };
 }
 
 function GroupEditorModal({
-  mode, group, personas = [], providers = [], settings = {}, onClose, onSave, onDelete, onOpenCharacters, onOpenSettings,
+  mode, group, personas = [], providers = [], settings = {}, worldBooks = [],
+  onClose, onSave, onDelete, onOpenCharacters, onOpenSettings,
   running = false, stopping = false, activeSpeakerName = '', remainingTurns = null, onStop,
 }) {
   const chatProviders = useMemo(() => (Array.isArray(providers) ? providers : []).filter((provider) => provider && provider.type === 'chat'), [providers]);
@@ -356,34 +514,57 @@ function GroupEditorModal({
     const active = chatProviders.find((provider) => provider.id === settings?.activeProviderId);
     return (active || chatProviders[0])?.id || '';
   }, [chatProviders, settings?.activeProviderId]);
+  const groupMembers = useMemo(() => (Array.isArray(group?.members) ? group.members : []), [group]);
+  const legacyGroup = useMemo(() => {
+    if (mode !== 'edit' || group?.personaId) return false;
+    const ids = [...new Set(groupMembers.map((member) => member?.personaId).filter(Boolean))];
+    return ids.length > 1;
+  }, [mode, group?.personaId, groupMembers]);
+  const [initial] = useState(() => buildInitialEditorState({
+    mode,
+    group,
+    personas,
+    worldBooks,
+    settings,
+    defaultProviderId,
+  }));
+  const [tab, setTab] = useState('basic');
   const [name, setName] = useState(() => (mode === 'edit' ? (group?.name || '') : ''));
   const [announcement, setAnnouncement] = useState(() => (mode === 'edit' ? (group?.announcement || '') : ''));
-  const [rows, setRows] = useState(() => draftFromGroup(mode === 'edit' ? group : null, personas, defaultProviderId).rows);
+  const [sharedPersonaId, setSharedPersonaId] = useState(initial.sharedPersonaId);
+  const [sharedMode, setSharedMode] = useState(initial.sharedMode);
+  const [rows, setRows] = useState(initial.rows);
   // G06：回复模式/互聊/连续上限/上下文条数/单条长度等设置；由 GroupChatModesPanel 返回完整归一设置。
   const [modeSettings, setModeSettings] = useState(() => (mode === 'edit' ? { ...(group?.settings || {}) } : {}));
+  const [detectNote, setDetectNote] = useState('');
   const [error, setError] = useState('');
   const dialogRef = useRef(null);
   const nameRef = useRef(null);
   useModalA11y({ onClose, containerRef: dialogRef, initialFocusRef: nameRef });
 
+  const detectedCharacters = useMemo(
+    () => detectCharactersFromWorldBooks(worldBooks, settings, personaById.get(sharedPersonaId) || null),
+    [worldBooks, settings, sharedPersonaId, personaById],
+  );
+  const selectedCount = rows.filter((row) => row.selected !== false).length;
+  const allSelected = rows.length > 0 && rows.every((row) => row.selected !== false);
+
   function updateRow(key, patch) {
     setRows((list) => list.map((row) => (row.key === key ? { ...row, ...patch } : row)));
   }
 
-  function changePersona(row, personaId) {
-    const nextPersona = personaById.get(personaId);
-    const oldPersona = personaById.get(row.personaId);
-    setRows((list) => list.map((item) => {
-      if (item.key !== row.key) return item;
-      const currentName = String(item.name || '').trim();
-      const oldNames = [oldPersona?.name, item.source?.personaName, item.source?.name].filter(Boolean);
-      const keepCustomName = currentName && !oldNames.includes(currentName);
-      return {
-        ...item,
-        personaId,
-        name: keepCustomName ? item.name : (nextPersona?.name || ''),
-      };
-    }));
+  function toggleRow(key) {
+    setError('');
+    setRows((list) => list.map((row) => (row.key === key ? { ...row, selected: row.selected === false } : row)));
+  }
+
+  function toggleRowExpand(key) {
+    setRows((list) => list.map((row) => (row.key === key ? { ...row, expanded: !row.expanded } : row)));
+  }
+
+  function toggleAll(checked) {
+    setError('');
+    setRows((list) => list.map((row) => ({ ...row, selected: checked })));
   }
 
   function changeProvider(row, providerId) {
@@ -392,78 +573,129 @@ function GroupEditorModal({
     updateRow(row.key, { providerId, model: customModel ? row.model : '' });
   }
 
-  function addRow() {
-    if (!personas.length) return;
-    if (rows.length >= MAX_GROUP_MEMBERS) {
-      setError(`一个群最多 ${MAX_GROUP_MEMBERS} 个 AI 成员。`);
+  /** 重选共享角色卡：按新角色重新识别成员，并按角色名保留已绑定的接口/模型。 */
+  function changeSharedPersona(nextPersonaId) {
+    const value = String(nextPersonaId || '');
+    setError('');
+    setDetectNote('');
+    setTab('basic');
+    if (!value) {
+      // 仅旧版多角色卡群可以保持原样
+      setSharedMode(false);
+      setSharedPersonaId('');
+      setRows(groupMembers.map((member, index) => ({ ...rowFromMember(member, index), detected: false })));
       return;
     }
-    setError('');
-    const used = new Set(rows.map((row) => row.personaId));
-    const persona = personas.find((item) => !used.has(item.id)) || personas[0];
-    setRows((list) => [...list, {
-      key: makeKey('member'),
-      id: '',
-      source: null,
-      personaId: persona.id,
-      name: persona.name || '',
-      providerId: defaultProviderId || '',
-      model: '',
-      enabled: true,
-      muted: false,
-    }]);
-  }
-
-  function removeRow(key) {
-    setRows((list) => list.filter((row) => row.key !== key));
-    setError('');
+    const nextPersona = personaById.get(value) || null;
+    const binding = bindingFromRows(rows);
+    const nextDetected = detectCharactersFromWorldBooks(worldBooks, settings, nextPersona);
+    const nextRows = detectedRowsFor({
+      personaId: value,
+      detected: nextDetected,
+      binding,
+      selectAll: true,
+      existingOnly: false,
+      defaultProviderId,
+    });
+    setSharedMode(true);
+    setSharedPersonaId(value);
+    setRows(nextRows);
+    setDetectNote(nextRows.length
+      ? `已按「${nextPersona?.name || '所选角色卡'}」重新识别 ${nextRows.length} 位角色；已绑定的接口/模型已保留。`
+      : `已选择「${nextPersona?.name || '所选角色卡'}」，但没有从已启用的世界书里识别到角色。`);
   }
 
   function handleSave() {
     const cleanName = String(name || '').trim();
     if (!cleanName) {
       setError('请填写群名。');
+      setTab('basic');
       nameRef.current?.focus();
       return;
     }
-    if (rows.length > MAX_GROUP_MEMBERS) {
+    if (sharedMode && !sharedPersonaId) {
+      setError('请先选择一张角色卡。');
+      setTab('basic');
+      return;
+    }
+    const sharedPersona = sharedPersonaId ? (personaById.get(sharedPersonaId) || null) : null;
+    if (sharedMode && sharedPersonaId && !sharedPersona) {
+      setError('所选角色卡已被删除，请重新选择角色卡。');
+      setTab('basic');
+      return;
+    }
+    const selectedRows = rows.filter((row) => row.selected !== false);
+    if (selectedRows.length > MAX_GROUP_MEMBERS) {
       setError(`一个群最多 ${MAX_GROUP_MEMBERS} 个 AI 成员。`);
+      setTab('basic');
+      return;
+    }
+    if (mode === 'create' && selectedRows.length < 1) {
+      setError('至少勾选 1 位自动识别的角色作为 AI 成员。群成员只能来自角色卡/自动识别角色，不能添加真人。');
+      setTab('basic');
       return;
     }
     const members = [];
-    for (const row of rows) {
-      const persona = personaById.get(row.personaId) || null;
-      if (!row.personaId || !persona) {
-        setError('有成员的角色卡已被删除，请重新选择角色卡或移除该成员。');
-        return;
+    for (const row of selectedRows) {
+      if (sharedMode) {
+        const cleanMemberName = String(row.name || '').trim().slice(0, MAX_MEMBER_NAME_CHARS);
+        if (!cleanMemberName) {
+          setError('有成员缺少角色名，请重新选择角色卡识别成员。');
+          setTab('basic');
+          return;
+        }
+        members.push({
+          ...(row.id ? { id: row.id } : {}),
+          name: cleanMemberName,
+          // personaName 留空：共享角色卡是群的世界观/主持卡，不是成员身份，避免 @ 命中所有成员。
+          personaName: '',
+          personaId: sharedPersonaId,
+          providerId: row.providerId || '',
+          model: String(row.model || '').trim(),
+          enabled: row.enabled !== false,
+          muted: row.muted === true,
+          source: 'worldbook',
+          autoDetected: true,
+          aliases: Array.isArray(row.aliases) ? row.aliases : [],
+          worldBookIds: Array.isArray(row.worldBookIds) ? row.worldBookIds : [],
+          avatar: '',
+          color: row.color || '',
+        });
+      } else {
+        const rowPersona = personaById.get(row.personaId) || null;
+        if (!row.personaId || !rowPersona) {
+          setError('有成员的角色卡已被删除，请重新选择角色卡或取消勾选该成员。');
+          setTab('basic');
+          return;
+        }
+        const source = row.source || {};
+        members.push({
+          ...source,
+          ...(row.id ? { id: row.id } : {}),
+          name: String(row.name || '').trim().slice(0, MAX_MEMBER_NAME_CHARS) || rowPersona.name || '成员',
+          personaName: rowPersona.name || source.personaName || '',
+          personaId: row.personaId,
+          providerId: row.providerId || '',
+          model: String(row.model || '').trim(),
+          enabled: row.enabled !== false,
+          muted: row.muted === true,
+          avatar: source.avatar || '',
+          color: source.color || rowPersona.color || '',
+        });
       }
-      const source = row.source || {};
-      members.push({
-        ...source,
-        ...(row.id ? { id: row.id } : {}),
-        name: String(row.name || '').trim().slice(0, MAX_MEMBER_NAME_CHARS) || persona.name || '成员',
-        personaName: persona.name || source.personaName || '',
-        personaId: row.personaId,
-        providerId: row.providerId || '',
-        model: String(row.model || '').trim(),
-        enabled: row.enabled !== false,
-        muted: row.muted === true,
-        avatar: source.avatar || '',
-        color: source.color || persona.color || '',
-      });
-    }
-    if (mode === 'create' && members.length < 1) {
-      setError('至少选择 1 个角色卡作为 AI 成员。群成员只能是 AI，不能添加真人。');
-      return;
     }
     setError('');
+    const nextSettings = { ...(modeSettings || {}) };
+    if (sharedMode || group?.settings?.singleRoleCard === true) nextSettings.singleRoleCard = true;
     onSave({
       mode,
       groupId: group?.id || '',
       name: cleanName,
       announcement: String(announcement || '').trim(),
       members,
-      settings: modeSettings,
+      settings: nextSettings,
+      personaId: sharedMode ? sharedPersonaId : (group?.personaId || ''),
+      singleRoleCard: sharedMode === true || group?.settings?.singleRoleCard === true,
     });
   }
 
@@ -473,148 +705,257 @@ function GroupEditorModal({
         <header className="group-editor-head">
           <div>
             <h2 id="group-editor-title">{mode === 'create' ? '新建群聊' : '群聊设置'}</h2>
-            <p>群成员只能选择角色卡作为 AI，每个成员可以使用不同的接口和模型；不能添加真人。</p>
+            <p>选一张角色卡，软件自动从世界书识别角色；每个角色可以绑定不同的接口和模型，群成员不能是真人。</p>
           </div>
           <button type="button" className="group-icon-btn" title="关闭" aria-label="关闭" onClick={onClose}><X size={16} aria-hidden="true" /></button>
         </header>
-        <div className="group-editor-body">
+        <div className="group-editor-tabs" role="tablist" aria-label="群设置分类">
+          {EDITOR_TABS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              id={`group-editor-tab-${item.id}`}
+              aria-selected={tab === item.id}
+              aria-controls={`group-editor-panel-${item.id}`}
+              className={`group-editor-tab${tab === item.id ? ' is-active' : ''}`}
+              onClick={() => setTab(item.id)}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+        <div
+          className="group-editor-body"
+          role="tabpanel"
+          id={`group-editor-panel-${tab}`}
+          aria-labelledby={`group-editor-tab-${tab}`}
+        >
           {error && <div className="group-editor-error" role="alert">{error}</div>}
-          <section className="group-editor-section">
-            <div className="group-editor-section-title">基本信息</div>
-            <label className="group-field">
-              <span>群名<em>*</em></span>
-              <input
-                ref={nameRef}
-                value={name}
-                maxLength={MAX_GROUP_NAME_CHARS}
-                placeholder="例如：星澄学园·宿舍夜谈"
-                onChange={(event) => { setName(event.target.value); if (error) setError(''); }}
-              />
-            </label>
-            <label className="group-field">
-              <span>群公告（可选）</span>
-              <textarea
-                value={announcement}
-                maxLength={MAX_ANNOUNCEMENT_CHARS}
-                rows={3}
-                placeholder="群规、世界观总则、当前剧情背景等；以后可在顶部「群公告」查看。"
-                onChange={(event) => setAnnouncement(event.target.value)}
-              />
-              <small>{announcement.length} / {MAX_ANNOUNCEMENT_CHARS}</small>
-            </label>
-            <small className="group-editor-hint">群头像会自动使用首位成员的角色卡头像；没有头像时显示群名首字。</small>
-          </section>
 
-          <GroupChatModesPanel
-            settings={modeSettings}
-            onChange={(nextSettings) => setModeSettings(nextSettings)}
-            onStop={onStop}
-            running={running}
-            stopping={stopping}
-            activeSpeakerName={activeSpeakerName}
-            remainingTurns={remainingTurns}
-          />
+          {tab === 'basic' && (
+            <>
+              <section className="group-editor-section">
+                <div className="group-editor-section-title">基本信息</div>
+                <label className="group-field">
+                  <span>群名<em>*</em></span>
+                  <input
+                    ref={nameRef}
+                    value={name}
+                    maxLength={MAX_GROUP_NAME_CHARS}
+                    placeholder="例如：星澄学园·宿舍夜谈"
+                    onChange={(event) => { setName(event.target.value); if (error) setError(''); }}
+                  />
+                </label>
+                <label className="group-field">
+                  <span>群公告（可选）</span>
+                  <textarea
+                    value={announcement}
+                    maxLength={MAX_ANNOUNCEMENT_CHARS}
+                    rows={3}
+                    placeholder="群规、世界观总则、当前剧情背景等；以后可在聊天页顶部「群公告」查看。"
+                    onChange={(event) => setAnnouncement(event.target.value)}
+                  />
+                  <small>{announcement.length} / {MAX_ANNOUNCEMENT_CHARS}</small>
+                </label>
+              </section>
 
-          <section className="group-editor-section">
-            <div className="group-editor-section-title">
-              <Users size={14} aria-hidden="true" />
-              <b>AI 成员</b>
-              <span>已选 {rows.length} / {MAX_GROUP_MEMBERS}</span>
-              {personas.length > 0 && (
-                <button type="button" className="group-link-btn" title="添加一个 AI 成员" onClick={addRow} disabled={rows.length >= MAX_GROUP_MEMBERS}>
-                  <UserPlus size={13} aria-hidden="true" />添加成员
-                </button>
-              )}
-            </div>
-            {!personas.length ? (
-              <div className="group-editor-empty">
-                <span className="group-editor-empty-icon"><Bot size={22} aria-hidden="true" /></span>
-                <b>还没有角色卡</b>
-                <span>群成员只能来自角色卡。先去「角色中心」新建或导入角色卡，再回来建群。</span>
-                <button type="button" className="group-secondary-btn" onClick={() => onOpenCharacters?.()}>去角色中心</button>
-              </div>
-            ) : rows.length === 0 ? (
-              <div className="group-editor-empty">
-                <span>这个群还没有 AI 成员，点击右上角「添加成员」。</span>
-                {mode === 'edit' && <small>也可以保存为空群，之后再加成员。</small>}
-              </div>
-            ) : (
-              <div className="group-member-edit-list">
-                {rows.map((row) => {
-                  const persona = personaById.get(row.personaId) || null;
-                  const provider = chatProviders.find((item) => item.id === row.providerId) || null;
-                  const providerMissing = Boolean(row.providerId) && !provider;
-                  return (
-                    <div className="group-member-edit" key={row.key}>
-                      <div className="group-member-edit-head">
-                        <MemberAvatar member={{ name: row.name || persona?.name, color: persona?.color, avatar: '' }} persona={persona} size={26} />
-                        <b>{String(row.name || '').trim() || persona?.name || '未命名成员'}</b>
-                        <button type="button" className="group-icon-btn danger" title="移除成员" aria-label="移除成员" onClick={() => removeRow(row.key)}>
-                          <Trash2 size={14} aria-hidden="true" />
-                        </button>
+              <section className="group-editor-section">
+                <div className="group-editor-section-title">
+                  <Users size={14} aria-hidden="true" />
+                  <b>角色卡与成员</b>
+                  <span>自动识别 {detectedCharacters.length} 位角色</span>
+                </div>
+                {!personas.length ? (
+                  <div className="group-editor-empty">
+                    <span className="group-editor-empty-icon"><Bot size={22} aria-hidden="true" /></span>
+                    <b>还没有角色卡</b>
+                    <span>群成员只能来自角色卡与自动识别角色。先去「角色中心」新建或导入角色卡，再回来建群。</span>
+                    <button type="button" className="group-secondary-btn" onClick={() => onOpenCharacters?.()}>去角色中心</button>
+                  </div>
+                ) : (
+                  <>
+                    <label className="group-field group-rolecard-field">
+                      <span>角色卡（群共享）</span>
+                      <select
+                        value={sharedPersonaId}
+                        onChange={(event) => changeSharedPersona(event.target.value)}
+                      >
+                        {mode === 'edit' && legacyGroup && !sharedMode ? (
+                          <option value="">保持旧版多角色卡（不重新识别）</option>
+                        ) : null}
+                        {sharedPersonaId && !personaById.has(sharedPersonaId) ? (
+                          <option value={sharedPersonaId}>角色卡已删除</option>
+                        ) : null}
+                        {personas.map((persona) => (
+                          <option key={persona.id} value={persona.id}>{persona.name || '未命名角色'}</option>
+                        ))}
+                      </select>
+                      <small>选一张角色卡作为群的世界观/主持卡；群成员由软件从已启用的世界书自动识别，不再逐个添加角色卡。</small>
+                    </label>
+                    {detectNote ? <p className="group-detect-note" role="status">{detectNote}</p> : null}
+                    {detectedCharacters.length > MAX_GROUP_MEMBERS ? (
+                      <p className="group-detect-note">识别到 {detectedCharacters.length} 位角色，最多显示前 {MAX_GROUP_MEMBERS} 位。</p>
+                    ) : null}
+                    {rows.length === 0 ? (
+                      <div className="group-editor-empty">
+                        <span className="group-editor-empty-icon"><Bot size={22} aria-hidden="true" /></span>
+                        <b>{sharedMode ? '没有识别到角色' : '这个群还没有 AI 成员'}</b>
+                        <span>
+                          {sharedMode
+                            ? '已启用的世界书里没有带角色外观/资料的角色。请检查世界书是否启用、角色条目是否包含外观标签；也可以先到世界书补充。'
+                            : '请选择一张角色卡，软件会自动识别角色。'}
+                        </span>
+                        {sharedMode ? (
+                          <button type="button" className="group-secondary-btn" onClick={() => onOpenSettings?.('worldbooks')}>去世界书</button>
+                        ) : null}
                       </div>
-                      <div className="group-member-edit-grid">
-                        <label className="group-field">
-                          <span>角色卡</span>
-                          <select value={row.personaId} onChange={(event) => changePersona(row, event.target.value)}>
-                            {!persona && row.personaId ? <option value={row.personaId}>角色卡已删除</option> : null}
-                            {personas.map((item) => <option key={item.id} value={item.id}>{item.name || '未命名角色'}</option>)}
-                          </select>
-                        </label>
-                        <label className="group-field">
-                          <span>群名片</span>
-                          <input
-                            value={row.name}
-                            maxLength={MAX_MEMBER_NAME_CHARS}
-                            placeholder={persona?.name || '群名片'}
-                            onChange={(event) => updateRow(row.key, { name: event.target.value })}
-                          />
-                        </label>
-                        <label className="group-field">
-                          <span>接口</span>
-                          <select value={row.providerId} onChange={(event) => changeProvider(row, event.target.value)}>
-                            <option value="">选择聊天接口</option>
-                            {providerMissing ? <option value={row.providerId}>已删除的接口</option> : null}
-                            {chatProviders.map((item) => (
-                              <option key={item.id} value={item.id}>{item.name || '未命名接口'}{item.model ? ` · ${item.model}` : ''}</option>
-                            ))}
-                          </select>
-                        </label>
-                        <label className="group-field">
-                          <span>模型</span>
-                          <input
-                            value={row.model}
-                            maxLength={200}
-                            placeholder={provider ? `留空用默认：${provider.model || '接口默认模型'}` : '先选择接口'}
-                            onChange={(event) => updateRow(row.key, { model: event.target.value })}
-                          />
-                        </label>
-                      </div>
-                      <div className="group-member-edit-checks">
-                        <label className="group-editor-check">
-                          <input type="checkbox" checked={row.enabled !== false} onChange={(event) => updateRow(row.key, { enabled: event.target.checked })} />
-                          启用
-                        </label>
-                        <label className="group-editor-check">
-                          <input type="checkbox" checked={row.muted === true} onChange={(event) => updateRow(row.key, { muted: event.target.checked })} />
-                          静音（不主动发言）
-                        </label>
-                        {providerMissing ? <em className="group-editor-note">接口已删除，请重新选择</em> : null}
-                        {!row.providerId && chatProviders.length === 0 ? <em className="group-editor-note">还没有聊天接口</em> : null}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-            {chatProviders.length === 0 && (
-              <div className="group-editor-notice">
-                <CircleAlert size={14} aria-hidden="true" />
-                <span>还没有可用的聊天接口。可以先建群，再到「设置 → 模型与服务」添加聊天接口和模型。</span>
-                <button type="button" className="group-link-btn" onClick={() => onOpenSettings?.('models', 'chat-api')}>配置接口</button>
-              </div>
-            )}
-          </section>
+                    ) : (
+                      <>
+                        <div className="group-member-edit-toolbar">
+                          <label className="group-editor-check group-select-all">
+                            <input type="checkbox" checked={allSelected} onChange={(event) => toggleAll(event.target.checked)} />
+                            全选
+                          </label>
+                          <span>已选 {selectedCount} / {MAX_GROUP_MEMBERS}</span>
+                          <small>不勾选的角色不会加入群聊；接口和模型可按角色单独设置。</small>
+                        </div>
+                        <div className="group-member-edit-list">
+                          {rows.map((row) => {
+                            const persona = personaById.get(row.personaId) || null;
+                            const provider = chatProviders.find((item) => item.id === row.providerId) || null;
+                            const providerMissing = Boolean(row.providerId) && !provider;
+                            const selected = row.selected !== false;
+                            const displayName = String(row.name || '').trim() || persona?.name || '未命名角色';
+                            return (
+                              <div className={`group-member-edit${selected ? '' : ' is-off'}`} key={row.key}>
+                                <div className="group-member-edit-head">
+                                  <label className="group-member-pick" title={selected ? '取消勾选' : '勾选加入群聊'}>
+                                    <input
+                                      type="checkbox"
+                                      checked={selected}
+                                      aria-label={`${selected ? '取消勾选' : '勾选'} ${displayName}`}
+                                      onChange={() => toggleRow(row.key)}
+                                    />
+                                  </label>
+                                  <MemberAvatar member={{ name: displayName, color: row.color, avatar: row.avatar }} persona={persona} size={26} />
+                                  <span className="group-member-edit-name">
+                                    <b>{displayName}</b>
+                                    {sharedMode ? <em className="group-member-edit-tag">自动识别</em> : null}
+                                    {sharedMode && !row.detected ? <em className="group-member-edit-tag is-muted">保留成员</em> : null}
+                                    {!sharedMode ? <em className="group-member-edit-tag is-muted">角色卡：{row.personaName || persona?.name || '已删除'}</em> : null}
+                                    {providerMissing ? <em className="group-member-edit-tag is-warn">接口已删除</em> : null}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className="group-icon-btn group-member-more"
+                                    title={row.expanded ? '收起更多设置' : '更多设置（启用 / 静音）'}
+                                    aria-label={`${displayName} 的更多设置`}
+                                    aria-expanded={row.expanded}
+                                    onClick={() => toggleRowExpand(row.key)}
+                                  >
+                                    <ChevronDown size={15} className={row.expanded ? 'is-open' : ''} aria-hidden="true" />
+                                  </button>
+                                </div>
+                                <div className="group-member-edit-grid">
+                                  <label className="group-field">
+                                    <span>接口</span>
+                                    <select
+                                      value={row.providerId}
+                                      disabled={!selected}
+                                      onChange={(event) => changeProvider(row, event.target.value)}
+                                    >
+                                      <option value="">选择聊天接口</option>
+                                      {providerMissing ? <option value={row.providerId}>已删除的接口</option> : null}
+                                      {chatProviders.map((item) => (
+                                        <option key={item.id} value={item.id}>{item.name || '未命名接口'}{item.model ? ` · ${item.model}` : ''}</option>
+                                      ))}
+                                    </select>
+                                  </label>
+                                  <label className="group-field">
+                                    <span>模型</span>
+                                    <input
+                                      value={row.model}
+                                      maxLength={200}
+                                      disabled={!selected}
+                                      placeholder={provider ? `留空用默认：${provider.model || '接口默认模型'}` : '先选择接口'}
+                                      onChange={(event) => updateRow(row.key, { model: event.target.value })}
+                                    />
+                                  </label>
+                                </div>
+                                {row.expanded ? (
+                                  <div className="group-member-edit-checks">
+                                    <label className="group-editor-check">
+                                      <input
+                                        type="checkbox"
+                                        checked={row.enabled !== false}
+                                        disabled={!selected}
+                                        onChange={(event) => updateRow(row.key, { enabled: event.target.checked })}
+                                      />
+                                      启用
+                                    </label>
+                                    <label className="group-editor-check">
+                                      <input
+                                        type="checkbox"
+                                        checked={row.muted === true}
+                                        disabled={!selected}
+                                        onChange={(event) => updateRow(row.key, { muted: event.target.checked })}
+                                      />
+                                      静音（不主动发言）
+                                    </label>
+                                    {providerMissing ? <em className="group-editor-note">接口已删除，请重新选择</em> : null}
+                                    {!row.providerId && chatProviders.length === 0 ? <em className="group-editor-note">还没有聊天接口</em> : null}
+                                  </div>
+                                ) : null}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </>
+                    )}
+                  </>
+                )}
+                {chatProviders.length === 0 && (
+                  <div className="group-editor-notice">
+                    <CircleAlert size={14} aria-hidden="true" />
+                    <span>还没有可用的聊天接口。可以先建群，再到「设置 → 模型与服务」添加聊天接口和模型。</span>
+                    <button type="button" className="group-link-btn" onClick={() => onOpenSettings?.('models', 'chat-api')}>配置接口</button>
+                  </div>
+                )}
+              </section>
+            </>
+          )}
+
+          {tab === 'interaction' && (
+            <section className="group-editor-section">
+              <p className="group-editor-hint">回复模式决定 AI 什么时候接话；保存后生效。正在生成时这里会出现「停止本轮」。</p>
+              <GroupChatModesPanel
+                settings={modeSettings}
+                onChange={(nextSettings) => setModeSettings(nextSettings)}
+                onStop={onStop}
+                running={running}
+                stopping={stopping}
+                activeSpeakerName={activeSpeakerName}
+                remainingTurns={remainingTurns}
+                part="interaction"
+              />
+            </section>
+          )}
+
+          {tab === 'advanced' && (
+            <section className="group-editor-section">
+              <GroupChatModesPanel
+                settings={modeSettings}
+                onChange={(nextSettings) => setModeSettings(nextSettings)}
+                onStop={onStop}
+                running={running}
+                stopping={stopping}
+                activeSpeakerName={activeSpeakerName}
+                remainingTurns={remainingTurns}
+                part="advanced"
+              />
+            </section>
+          )}
         </div>
         <footer className="group-editor-foot">
           {mode === 'edit' ? (
@@ -645,6 +986,9 @@ export default function GroupChat({
   const personaById = useMemo(() => new Map(personas.map((persona) => [persona.id, persona])), [personas]);
   const providerById = useMemo(() => new Map(providers.map((provider) => [provider.id, provider])), [providers]);
   const chatProviders = useMemo(() => providers.filter((provider) => provider && provider.type === 'chat'), [providers]);
+  const worldBooks = useMemo(() => (Array.isArray(state?.worldBooks) ? state.worldBooks : []), [state?.worldBooks]);
+  // 建群/改群用：从已启用的世界书自动识别角色（群共享角色卡自己的名字在弹窗内排除）。
+  const detectedCharacters = useMemo(() => detectCharactersFromWorldBooks(worldBooks, settings, null), [worldBooks, settings]);
   const safeGroups = Array.isArray(groups) ? groups : [];
   const group = safeGroups.find((item) => item.id === activeGroupId) || null;
   const members = Array.isArray(group?.members) ? group.members : [];
@@ -708,6 +1052,8 @@ export default function GroupChat({
     : (typingForGroup.name || '');
   const remainingTurns = group ? getRemainingBotTurns(group) : null;
 
+  const sharedCardMode = Boolean(group?.personaId) || group?.settings?.singleRoleCard === true;
+
   const mentionCandidates = useMemo(() => {
     if (!group || !mention) return [];
     const query = String(mention.query || '').trim().toLowerCase();
@@ -717,11 +1063,17 @@ export default function GroupChat({
     }
     for (const member of members) {
       const persona = personaById.get(member.personaId);
-      const names = [member.name, member.personaName, persona?.name, member.id, ...(Array.isArray(member.aliases) ? member.aliases : [])]
+      // 单张角色卡模式下，成员共享同一张 GM/主持卡；共享卡名不能作为 @ 匹配名，否则会列出所有成员。
+      const names = [
+        member.name,
+        ...(sharedCardMode ? [] : [member.personaName, persona?.name]),
+        member.id,
+        ...(Array.isArray(member.aliases) ? member.aliases : []),
+      ]
         .filter(Boolean)
         .map((item) => String(item).toLowerCase());
       if (query && !names.some((item) => item.includes(query))) continue;
-      const cardName = persona?.name && persona.name !== (member.name || '') ? `角色卡：${persona.name}` : '';
+      const cardName = !sharedCardMode && persona?.name && persona.name !== (member.name || '') ? `角色卡：${persona.name}` : '';
       let sub = cardName;
       if (member.muted) sub = '已静音';
       else if (member.enabled === false) sub = '已停用';
@@ -729,7 +1081,7 @@ export default function GroupChat({
       if (list.length >= 30) break;
     }
     return list.slice(0, MENTION_LIMIT);
-  }, [group?.id, mention, members, personaById]);
+  }, [group?.id, mention, members, personaById, sharedCardMode]);
 
   const mentionOpen = Boolean(mention && mentionCandidates.length > 0 && group);
   const safeMentionIndex = Math.min(mentionIndex, Math.max(0, mentionCandidates.length - 1));
@@ -740,11 +1092,11 @@ export default function GroupChat({
       : (!chatProviders.length
         ? '先配置聊天接口'
         : (!members.length
-          ? '先添加 AI 成员'
+          ? '先在群设置里勾选 AI 成员'
           : (!enabledMembers.length ? '所有成员都已停用或静音' : ''))));
   const sendDisabled = Boolean(sendBlockedReason);
   const composerPlaceholder = !members.length
-    ? '先添加 AI 成员，再开始群聊'
+    ? '先在群设置里勾选 AI 成员，再开始群聊'
     : (!chatProviders.length
       ? '先配置聊天接口'
       : (enabledMembers.length ? '说点什么… 输入 @ 可以 @ 成员，指定谁先回答' : '所有成员都已停用或静音，在群设置里启用成员'));
@@ -798,11 +1150,13 @@ export default function GroupChat({
       return;
     }
     if (draft.mode === 'create') {
+      // 单张角色卡建群：群级 personaId + settings.singleRoleCard=true；成员 personaId 同群。
       const created = createGroup({
         name: draft.name,
         announcement: announcementValidation.value,
+        personaId: draft.personaId || '',
         members: draft.members,
-        settings: draft.settings || {},
+        settings: { ...(draft.settings || {}), singleRoleCard: true },
       });
       if (!created) {
         notify('创建群聊失败：群数据无效。', 'error');
@@ -860,11 +1214,14 @@ export default function GroupChat({
       if (result.changed) working = result.group;
     }
 
+    const nextSettings = { ...(draft.settings || latest.settings || {}) };
+    if (draft.singleRoleCard === true || draft.personaId || latest.personaId) nextSettings.singleRoleCard = true;
     let updated = normalizeGroupChat({
       ...working,
       name: draft.name,
+      personaId: draft.personaId !== undefined ? (draft.personaId || '') : (working.personaId || ''),
       members: draftMembers,
-      settings: draft.settings || latest.settings,
+      settings: nextSettings,
       announcement: working.announcement,
       updatedAt: isoNow(),
     });
@@ -1144,7 +1501,7 @@ export default function GroupChat({
       return;
     }
     if (!members.length) {
-      notify('这个群还没有 AI 成员，请先在群设置里添加成员。', 'error');
+      notify('这个群还没有 AI 成员，请先在群设置里勾选自动识别的角色。', 'error');
       return;
     }
     if (!enabledMembers.length) {
@@ -1443,6 +1800,7 @@ export default function GroupChat({
                 onDelete={handleDeleteMessage}
                 busy={activeBusy || stopping}
                 compact
+                menu
               />
             </span>
           ) : null}
@@ -1478,6 +1836,7 @@ export default function GroupChat({
                 onPin={handlePinMessage}
                 onUnpin={handleUnpinMessage}
                 compact
+                menu
                 busy={activeBusy || stopping}
               />
             </div>
@@ -1489,6 +1848,12 @@ export default function GroupChat({
     const member = membersById.get(message.senderId);
     const persona = member ? personaById.get(member.personaId) : null;
     const senderName = message.senderName || member?.name || persona?.name || 'AI';
+    // 单张角色卡/自动识别成员共享 GM 卡：消息头不再显示“角色卡：星澄学园”，避免误以为成员是这张卡。
+    const showRoleCard = Boolean(persona?.name)
+      && persona.name !== senderName
+      && !sharedCardMode
+      && member?.autoDetected !== true
+      && member?.source !== 'worldbook';
     const modelLabel = message.meta?.model || member?.model || (member?.providerId ? providerById.get(member.providerId)?.model : '') || '';
     const provider = member?.providerId ? providerById.get(member.providerId) : null;
     const errorText = message.error ? chatErrorText(message.error) : '';
@@ -1502,7 +1867,7 @@ export default function GroupChat({
         <div className="group-msg-main">
           <div className="group-msg-meta">
             <b>{senderName}</b>
-            {persona && persona.name && persona.name !== senderName ? <span className="group-msg-rolecard">角色卡：{persona.name}</span> : null}
+            {showRoleCard ? <span className="group-msg-rolecard">角色卡：{persona.name}</span> : null}
             {time && <time>{time}</time>}
             {provider?.name ? <em className="group-msg-api" title={`接口：${provider.name}`}>{provider.name}{modelLabel ? ` · ${modelLabel}` : ''}</em> : (modelLabel ? <em className="group-msg-api">{modelLabel}</em> : null)}
             {streaming ? <em className="group-msg-flag streaming"><LoaderCircle className="spin" size={11} aria-hidden="true" />输入中</em> : null}
@@ -1552,6 +1917,7 @@ export default function GroupChat({
                 onPin={handlePinMessage}
                 onUnpin={handleUnpinMessage}
                 compact
+                menu
                 busy={activeBusy || stopping}
               />
             </div>
@@ -1575,10 +1941,13 @@ export default function GroupChat({
         </header>
         <div className="group-landing">
           <span className="group-landing-icon"><Users size={26} aria-hidden="true" /></span>
-          <h2>和 AI 角色们开个群聊</h2>
-          <p>选择 1~N 个角色卡作为 AI 成员，每个成员可以绑定不同的接口和模型。群里只有你是真人，AI 成员之间也可以互相聊天。</p>
+          <h2>选一张角色卡，开个群聊</h2>
+          <p>选一张角色卡作为群的世界观/主持卡，软件会自动从已启用的世界书里识别角色；勾选成员后，每个角色可以绑定不同的接口和模型。群里只有你是真人，AI 成员之间也可以互相聊天。</p>
           {!personas.length && (
-            <p className="group-landing-warn"><CircleAlert size={14} aria-hidden="true" />群成员只能来自角色卡；先到「角色中心」新建或导入角色卡吧。</p>
+            <p className="group-landing-warn"><CircleAlert size={14} aria-hidden="true" />群成员只能来自角色卡与自动识别角色；先到「角色中心」新建或导入角色卡吧。</p>
+          )}
+          {Boolean(personas.length) && detectedCharacters.length === 0 && (
+            <p className="group-landing-warn"><CircleAlert size={14} aria-hidden="true" />没有从已启用的世界书里识别到角色。请确认世界书已启用，且角色条目带有外观/角色资料。</p>
           )}
           {!chatProviders.length && (
             <p className="group-landing-warn"><CircleAlert size={14} aria-hidden="true" />还没有可用的聊天接口，建群后需要先配置接口才能收到 AI 回复。</p>
@@ -1591,6 +1960,9 @@ export default function GroupChat({
             {!personas.length && (
               <button type="button" className="group-secondary-btn" onClick={() => onOpenSettings?.('characters')}><Bot size={14} aria-hidden="true" />去角色中心</button>
             )}
+            {Boolean(personas.length) && detectedCharacters.length === 0 && (
+              <button type="button" className="group-secondary-btn" onClick={() => onOpenSettings?.('worldbooks')}><Settings2 size={14} aria-hidden="true" />去世界书</button>
+            )}
             <button type="button" className="group-secondary-btn" onClick={() => (onBackToChat || onBack)?.()}><ChevronLeft size={14} aria-hidden="true" />返回单聊</button>
           </div>
         </div>
@@ -1601,6 +1973,7 @@ export default function GroupChat({
             personas={personas}
             providers={providers}
             settings={settings}
+            worldBooks={worldBooks}
             onClose={() => setEditor(null)}
             onSave={handleSaveGroup}
             onOpenCharacters={() => onOpenSettings?.('characters')}
@@ -1617,7 +1990,7 @@ export default function GroupChat({
     <main className="group-chat-page tavo-group-chat" aria-label={`群聊：${group.name || '未命名群聊'}`}>
       <header className="group-chat-head">
         <button type="button" className="group-icon-btn" title="返回单聊" aria-label="返回单聊" onClick={() => (onBackToChat || onBack)?.()}><ChevronLeft size={18} aria-hidden="true" /></button>
-        <GroupAvatar group={group} members={members} personaById={personaById} size={40} />
+        <GroupAvatar group={group} members={members} personaById={personaById} size={36} />
         <div className="group-head-copy">
           <div className="group-head-title">
             <h1 title={group.name || '未命名群聊'}>{group.name || '未命名群聊'}</h1>
@@ -1625,20 +1998,9 @@ export default function GroupChat({
           </div>
           <span className="group-head-meta">
             <Users size={12} aria-hidden="true" />{members.length} 位成员
-            {group.announcement ? <span className="group-head-dot">· 有群公告</span> : null}
           </span>
         </div>
         <div className="group-head-actions">
-          <button
-            type="button"
-            className={`group-head-btn ${announcementOpen ? 'on' : ''}`}
-            title={announcementOpen ? '收起群公告' : '查看群公告'}
-            aria-label={announcementOpen ? '收起群公告' : '查看群公告'}
-            aria-expanded={announcementOpen}
-            onClick={() => setAnnouncementOpen((open) => !open)}
-          >
-            <Megaphone size={14} aria-hidden="true" /><span>群公告</span>
-          </button>
           <button
             type="button"
             className={`group-head-btn group-members-toggle ${membersOpen ? 'on' : ''}`}
@@ -1648,7 +2010,7 @@ export default function GroupChat({
             aria-controls="group-members-panel"
             onClick={() => setMembersOpen((open) => !open)}
           >
-            <Users size={14} aria-hidden="true" /><span>{membersOpen ? '收起成员' : '成员'}</span>
+            <Users size={14} aria-hidden="true" /><span>成员</span>
           </button>
           <button type="button" className="group-head-btn" title="群聊设置" aria-label="群聊设置" onClick={() => openEditor({ mode: 'edit', groupId: group.id })}>
             <Settings2 size={14} aria-hidden="true" /><span>群设置</span>
@@ -1656,17 +2018,34 @@ export default function GroupChat({
         </div>
       </header>
 
-      {announcementOpen && (
-        <div className="group-g07-announcement-wrap">
-          <GroupAnnouncementPanel
-            group={group}
-            actorId="user"
-            canEdit
-            onSaveAnnouncement={handleSaveAnnouncement}
-            onClose={() => setAnnouncementOpen(false)}
-          />
-        </div>
-      )}
+      {/* 群公告收成一条细条：有公告时显示摘要，点击展开查看/编辑；不再占用顶部按钮位。 */}
+      <div className={`group-announcement-bar${announcementOpen ? ' is-open' : ''}`}>
+        <button
+          type="button"
+          className="group-announcement-toggle"
+          title={announcementOpen ? '收起群公告' : '查看群公告'}
+          aria-expanded={announcementOpen}
+          aria-controls="group-announcement-panel"
+          onClick={() => setAnnouncementOpen((open) => !open)}
+        >
+          <Megaphone size={13} aria-hidden="true" />
+          <b>群公告</b>
+          <span className="group-announcement-preview">{group.announcement || '暂无公告，点击添加'}</span>
+          <ChevronDown size={14} className="group-announcement-chevron" aria-hidden="true" />
+        </button>
+        {announcementOpen && (
+          <div className="group-g07-announcement-wrap">
+            <GroupAnnouncementPanel
+              group={group}
+              actorId="user"
+              canEdit
+              panelId="group-announcement-panel"
+              onSaveAnnouncement={handleSaveAnnouncement}
+              onClose={() => setAnnouncementOpen(false)}
+            />
+          </div>
+        )}
+      </div>
 
       {!chatProviders.length && (
         <div className="group-chat-banner" role="status">
@@ -1717,9 +2096,9 @@ export default function GroupChat({
                     <>
                       <span className="group-chat-empty-icon"><Users size={24} aria-hidden="true" /></span>
                       <b>这个群还没有 AI 成员</b>
-                      <span>群成员只能来自角色卡。点击「群设置」添加 1 个或多个 AI 成员，再开始聊天。</span>
+                      <span>群成员只能来自角色卡与自动识别角色。打开「群设置」，选一张角色卡并勾选识别出的角色，再开始聊天。</span>
                       <button type="button" className="group-primary-btn" onClick={() => openEditor({ mode: 'edit', groupId: group.id })}>
-                        <UserPlus size={14} aria-hidden="true" />添加 AI 成员
+                        <Pencil size={14} aria-hidden="true" />编辑群与成员
                       </button>
                     </>
                   ) : (
@@ -1811,6 +2190,9 @@ export default function GroupChat({
           </div>
         </section>
 
+        {membersOpen ? (
+          <button type="button" className="group-members-scrim" aria-label="关闭成员面板" onClick={() => setMembersOpen(false)} />
+        ) : null}
         <aside id="group-members-panel" className={`group-members-panel ${membersOpen ? 'is-open' : ''}`} aria-label="群成员">
           <div className="group-members-head">
             <Users size={14} aria-hidden="true" />
@@ -1823,21 +2205,27 @@ export default function GroupChat({
               const persona = personaById.get(member.personaId);
               const provider = providerById.get(member.providerId);
               const thinking = thinkingMemberIds.has(member.id);
+              const memberName = member.name || persona?.name || '未命名成员';
+              const showRoleCard = Boolean(persona)
+                && member.personaId !== group.personaId
+                && member.autoDetected !== true
+                && member.source !== 'worldbook'
+                && persona.name !== memberName;
               const providerText = provider
-                ? `${provider.name || '未命名接口'}${provider.kind ? ` · ${kindLabels[provider.kind] || provider.kind}` : ''} · ${member.model || provider.model || '默认模型'}`
+                ? `${provider.name || '未命名接口'} · ${member.model || provider.model || '默认模型'}`
                 : (member.providerId ? '接口已删除' : '接口未配置');
               return (
                 <div className={`group-member-row ${member.enabled === false ? 'is-disabled' : ''} ${member.muted ? 'is-muted' : ''}`} key={member.id}>
-                  <button type="button" className="group-member-main" title={`点击 @${member.name || persona?.name || '成员'}`} onClick={() => insertMemberMention(member)}>
-                    <MemberAvatar member={member} persona={persona} size={32} />
+                  <button type="button" className="group-member-main" title={`点击 @${memberName}`} onClick={() => insertMemberMention(member)}>
+                    <MemberAvatar member={member} persona={persona} size={30} />
                     <span className="group-member-copy">
                       <span className="group-member-name">
-                        <b>{member.name || persona?.name || '未命名成员'}</b>
+                        <b>{memberName}</b>
                         {thinking ? <em className="group-badge thinking"><LoaderCircle className="spin" size={10} aria-hidden="true" />思考中</em> : null}
                         {member.muted ? <em className="group-badge muted">已静音</em> : null}
                         {member.enabled === false ? <em className="group-badge off">已停用</em> : null}
                       </span>
-                      <span className="group-member-card">{persona ? `角色卡：${persona.name}` : '角色卡缺失'}</span>
+                      {showRoleCard ? <span className="group-member-card">角色卡：{persona.name}</span> : null}
                       <span className={`group-member-api ${provider ? '' : 'warn'}`} title={providerText}>{providerText}</span>
                     </span>
                   </button>
@@ -1848,6 +2236,7 @@ export default function GroupChat({
                     canManage
                     busy={activeBusy || stopping}
                     showPat
+                    menu
                     onToggleMute={handleToggleMemberMute}
                     onKick={handleKickMember}
                     onPat={handlePatMember}
@@ -1857,7 +2246,7 @@ export default function GroupChat({
             }) : (
               <div className="group-members-empty">
                 <span>还没有 AI 成员</span>
-                <button type="button" className="group-link-btn" onClick={() => openEditor({ mode: 'edit', groupId: group.id })}><UserPlus size={12} aria-hidden="true" />添加成员</button>
+                <button type="button" className="group-link-btn" onClick={() => openEditor({ mode: 'edit', groupId: group.id })}><Pencil size={12} aria-hidden="true" />编辑群与成员</button>
               </div>
             )}
           </div>
@@ -1874,6 +2263,7 @@ export default function GroupChat({
           personas={personas}
           providers={providers}
           settings={settings}
+          worldBooks={worldBooks}
           onClose={() => setEditor(null)}
           onSave={handleSaveGroup}
           onOpenCharacters={() => onOpenSettings?.('characters')}
@@ -1887,6 +2277,7 @@ export default function GroupChat({
           personas={personas}
           providers={providers}
           settings={settings}
+          worldBooks={worldBooks}
           onClose={() => setEditor(null)}
           onSave={handleSaveGroup}
           onDelete={handleDeleteGroup}

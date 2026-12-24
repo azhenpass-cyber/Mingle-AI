@@ -1,4 +1,4 @@
-# TASKS.md — 并行任务板
+﻿# TASKS.md — 并行任务板
 
 最后更新：2026-12-24
 
@@ -106,12 +106,19 @@
   - 真实测试（主 Agent）：独立数据目录、适配 v2 新格式、本地 ComfyUI、固定 6 张。弱甲 3.8 出现一次 `terminated` 流中断（上游断开；重跑正常）、拒绝/空回复；按用户要求换 3.6 后完成日常/明确/无衣物/事后/冲突 5 类场景，均 6/6；无衣物场景档案记 `nude`、提示词无衣物、识图确认；冲突场景修复后衣服更新为白衬衫、无 sex/插入标签。修复：拒绝后不再自动补图（防“补图中…”卡住）、换场景必须重写衣服、世界书非成人场景禁 sex/插入、无衣物标签插在写实前缀后。详见 T35 记录。
   - 风险：弱甲 3.8 存在上游 `terminated`/拒绝/空回复，未做自动重试；拒绝后补图保护未再用真实拒绝复测；archive 与 faceless male/无外貌角色可能冲突；T29 设置 UI 在 worldbook 默认下不生效；`imageRuleSource` 无 UI 开关；主数据暂未切换、发布包未更新。
 
-## 群聊功能（G01–G07 MVP 已完成，G08 基础准备）
+## 群聊功能（G01–G07 + 单张角色卡/UI 已完成，G08 基础准备）
 
 - 详细任务清单：[群聊功能任务清单.md](群聊功能任务清单.md)（G01~G17；含数据模型、导演/AI 互聊控制、多 API 执行器、QQ 基础互动、事件卡/投票、幕后采访、私聊密语、多模型圆桌、关系图/群记忆、表情包/相册、隐藏身份/游戏、平行世界/模板、语音/跨群等）。
 - **已完成（2026-12-24，主 Agent 提交 `069ac49`）**：G01 群聊数据模型与纯逻辑（`src/groupChatCore.js`，39 项）、G02 导演/调度（`src/groupDirector.js`，37 项）、G03 成员提示词/上下文（`src/groupPrompt.js`，37 项）、G04 多 API 顺序执行器（`src/groupRunner.js`，23 项）、G05 MVP 界面/App 接线（`src/GroupChat.jsx`、`groupChat.css`、App/main；16 项源码检查）、G06 回复模式/互聊控制（`src/groupModes.js`、`GroupChatModesPanel.jsx`，35 项）、G07 QQ 互动/群管理（`src/groupQQ.js`、`GroupChatInteractions.jsx`，18 项，已接入群聊页）。测试已加入 `package.json` 的 `test` 链；`npm test` 551 项 / 33 脚本。
 - **G08 基础准备（未接入界面）**：`src/groupUsage.js`、`GroupCostPanel.jsx`、`groupCost.css`、`scripts/test-group-settings.mjs`（28 项）已完成；成本面板、成本设置白名单、预算硬停、失败统计持久化尚未接入，G08 不算完成。
-- **验收（2026-12-24，主 Agent）**：G01–G07 基本通过，G08 不通过，G09–G17 未开始；真实测试用 2 个不同接口/模型（次 3.8 high + 量 3.6）跑通建群、@、AI 互聊、结束、落盘/重启恢复。发现 P1：苏惜妍真实回复替阿振/秦书瑶写动作对白（疑似星澄学园 GM 世界书与群成员身份锁冲突）；多成员依赖多张角色卡；G08 未接线。详见 `改动记录/2026-12-24 群聊MVP-验收.md`。
+- **单张角色卡 + 自动识别角色 + UI 简洁化（2026-12-24，已完成，待提交）**：
+  - 群级 `personaId`、`settings.singleRoleCard`；`detectGroupCharacters` 从世界书自动识别角色（星澄学园识别 苏惜妍/林兰馨/秦书瑶/秋月爱莉，过滤用户阿振）；成员 `source:'worldbook'`、`autoDetected:true`、`personaId` 同群；每成员独立接口/模型。
+  - 提示词：共享 GM 角色卡只作世界观背景，成员只扮演自己；禁止 GM/旁白/替群主或其他成员写动作对白；世界书角色专属条目作自己的角色参考；旧多角色卡群兼容。
+  - UI：新建群只选一张角色卡 + 自动识别成员勾选/接口模型；群聊页顶部精简、成员栏默认收起、成员/消息操作收进“…”菜单、设置分基础/互动/高级；@ 候选/消息头/成员面板不再显示共享 GM 卡名。
+  - 测试：group-core 44、group-prompt 51、group-ui 21；全量 `npm test` 595 项 / 34 脚本通过；build 通过。
+  - 真实测试（`星澄学园` 单卡；秦书瑶 量 3.6 + 苏惜妍 次 3.8 flash）：自动识别 4 角色、建群、@、AI 互聊、结束、落盘正常；3.8 flash 回复干净；**3.6 秦书瑶仍出现 GM 式 `【…】/【推进·前往食堂】` 段落**（角色越界风险仍在，提示词已禁止但模型未完全遵守）。
+  - 记录：`改动记录/2026-12-24 群聊单张角色卡-核心与提示词.md`、`...界面与简洁化.md`、`...验收与整合.md`。
+- **验收（2026-12-24，主 Agent）**：G01–G07 基本通过，G08 不通过，G09–G17 未开始；真实测试用 2 个不同接口/模型（次 3.8 high + 量 3.6）跑通建群、@、AI 互聊、结束、落盘/重启恢复。单张角色卡/UI 改造后已用单卡 + 自动识别重测。剩余 P1：3.6 角色越界/GM 结构；G08 未接线；G09–G17 未开始。详见 `改动记录/2026-12-24 群聊MVP-验收.md` 与 `...验收与整合.md`。
 - 验收：隔离 Electron（两个 mock provider）验证了群列表、@Alpha/@Beta 分别由不同接口/模型回复、消息落盘/刷新恢复、群设置模式面板；另验证新建群并绑定两个不同接口。未调真实 API/ComfyUI、未改正式数据。
 - 记录：`改动记录/2026-12-24 群聊MVP-G01-G07集成.md` 及 `群聊G01`–`群聊G08` 独立记录。
 - 未开始：G09–G17（事件卡/投票/待办、幕后采访/日报、私聊密语、多模型圆桌/评审团、关系图/群记忆/群文件、表情包/相册、隐藏身份/游戏、平行世界/模板、语音/跨群）。
@@ -128,10 +135,11 @@
   - 未做：F03 标签数不足（用户否决自动重试模型，另行决定）。
   - 记录：`改动记录/2026-12-24 T36-外观冲突修复.md`。
 
-## 调试工具（D01–D04 已实现，待主 Agent 验收；D05 可选）
+## 调试工具（D01–D05 已验收，待提交）
 
 - 详细任务清单：[调试工具任务清单.md](调试工具任务清单.md)
-- 已完成（2026-12-24，未 commit/push）：
+- **验收（debug-review，2026-12-24）**：可提交；`test:dev-tools` 14、`test-security` 17、全量 `npm test` 595、`test:workflows` 1、build 均通过；修复了 dry-run 被改词重画绕过、wait 忽略 --data/误认旧轮次、dev-scenarios 缺 --data、prepare-test-data 的 keep-images/大小写/非法参数/目标保护、提示词 personaNames 未接线、close/eval/stop 正式数据保护、文档计数 572→571 等问题。剩余风险：未重跑完整 GUI/真实模型；选择器依赖类名；`eval` 可执行页面 JS。
+- 已完成（2026-12-24，待提交）：
   - D01 统一 CDP 脚本 `scripts/dev-cdp.mjs`（launch/attach/state/send/wait/prompts/set-model/stop/screenshot/eval/close；事件轮询代替固定等待；只关自己启动的 PID；不输出 Key）+ `scripts/dev-cdp.md` + 纯逻辑测试 `scripts/test-dev-tools.mjs`。
   - D02 提示词测试模式 `settings.imageDryRun`：仅 `MINGLE_DEV_TOOLS=1` 启动时生效，只保留 img 块/提示词，不创建生图任务、不弹确认、不自动补图；图片卡显示“提示词测试模式”。
   - D04 `scripts/prepare-test-data.mjs`：一键准备隔离测试数据（清空会话/图片/任务/档案，保留接口/角色/世界书，可注入 v2 世界书、指定接口/模型/张数）。
@@ -247,7 +255,7 @@ T1–T5 已由其他对话的智能体完成并报告，主 Agent 已验收、�
 
 ## 当前基线（供领取任务时参考）
 
-- `npm test`：572 项（34 个测试脚本：chat-images 12、models 14、image-prompt 18、import-compat 6、app-core 15、session-model 9、chat-meta 10、image-presets 10、texttools 9、provider-url 5、workflows-extra 12、workflow-open 14、security 17、role-guard 8、content-pack 13、worldinfo-extra 16、prompt-slots 5、prompt-budget 6、structured-memory 3、image-rule 15、data-root 16、user-identity 10、story-state 27、appearance-archive 33、worldbook-image 18、dev-tools 14、group-core 39、group-director 37、group-prompt 37、group-runner 23、group-modes 35、group-qq 18、group-settings 28、group-ui 16）
+- `npm test`：595 项（34 个测试脚本：chat-images 12、models 14、image-prompt 18、import-compat 6、app-core 15、session-model 9、chat-meta 10、image-presets 10、texttools 9、provider-url 5、workflows-extra 12、workflow-open 14、security 17、role-guard 8、content-pack 13、worldinfo-extra 16、prompt-slots 5、prompt-budget 6、structured-memory 3、image-rule 15、data-root 16、user-identity 10、story-state 27、appearance-archive 36、worldbook-image 18、dev-tools 14、group-core 39、group-director 37、group-prompt 37、group-runner 23、group-modes 35、group-qq 18、group-settings 28、group-ui 16）
 - `npm run test:workflows`：1 项
 - `npm run build`：通过
 - 便携包：`release-package/Mingle AI-0.1.0-win.zip`（本地构建，不入库）

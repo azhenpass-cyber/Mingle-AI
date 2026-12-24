@@ -17,6 +17,7 @@ import {
   createGroupMessage,
   deleteGroup,
   deleteMessage,
+  detectGroupCharacters,
   estimateGroupUsage,
   isPassText,
   markMessageDone,
@@ -70,6 +71,7 @@ const DEFAULT_SETTINGS = {
   eventCardsEnabled: false,
   privateChatEnabled: false,
   costTracking: true,
+  singleRoleCard: true,
 };
 const clone = (value) => JSON.parse(JSON.stringify(value));
 const freeze = (value) => {
@@ -948,6 +950,288 @@ test('groupCore: appCore 复用 groupChats 默认值与 normalizeGroupChats', ()
   assert.equal('apiKey' in list[0].members[0], false);
   assert.deepEqual(appCoreNormalizeGroupChats(undefined), []);
   assert.deepEqual(appCoreNormalizeGroupChats(null), []);
+});
+
+// ---------------------------------------------------------------------------
+// 单张角色卡 + 自动识别角色（task-13）
+// ---------------------------------------------------------------------------
+
+const detectBook = () => ({
+  id: 'wb-xingcheng',
+  name: '星澄学园世界书',
+  enabled: true,
+  apiKey: 'sk-book-secret',
+  entries: [
+    {
+      id: 'e-su', name: 'NPC｜苏惜妍｜核心卡（完整）', keywords: ['苏惜妍', '惜妍', '苏老师', '班主任', '你'],
+      appearanceTags: '1woman, teacher, dark low ponytail, glasses, white blouse, beige blazer, calm',
+      content: 'SU_CORE：苏惜妍是班主任。', enabled: true,
+    },
+    {
+      id: 'e-lin', name: 'NPC｜林兰馨｜核心卡（完整）', keywords: ['林兰馨', '兰馨', '会长'],
+      appearanceTags: '1girl, tall, black high ponytail, violet eyes, glasses',
+      content: 'LIN_CORE：林兰馨是学生会会长。', enabled: true,
+    },
+    {
+      id: 'e-qin', name: 'NPC｜秦书瑶｜核心卡（完整）', keywords: ['秦书瑶', '书瑶'],
+      appearanceTags: '1girl, long dark hair, cream knit cardigan',
+      content: 'QIN_CORE：秦书瑶温柔细腻。', enabled: true,
+    },
+    {
+      id: 'e-aili', name: 'NPC｜秋月爱莉｜核心卡（完整）', keywords: ['秋月爱莉', '爱莉'],
+      appearanceTags: '1girl, petite, golden blonde twin tails, blue eyes',
+      content: 'AILI_CORE：秋月爱莉嘴硬心软。', enabled: true,
+    },
+    {
+      id: 'e-user', name: 'NPC｜阿振｜核心卡（完整）', keywords: ['阿振', '主角'],
+      appearanceTags: '1boy, short black hair, dark hoodie',
+      content: 'USER_CARD：阿振是群主。', enabled: true,
+    },
+    {
+      id: 'e-gm', name: 'NPC｜星澄学园｜核心卡（完整）', keywords: ['星澄学园', 'GM'],
+      appearanceTags: 'stage, school',
+      content: 'GM_CARD：星澄学园是 GM。', enabled: true,
+    },
+    {
+      id: 'e-disabled', name: 'NPC｜停用角色｜核心卡（完整）', keywords: ['停用角色'],
+      appearanceTags: '1girl, pink dress', content: 'DISABLED_CARD', enabled: false,
+    },
+    {
+      id: 'e-noappearance', name: 'NPC｜无外观角色｜核心卡（完整）', keywords: ['无外观角色'],
+      content: 'NO_APPEARANCE_CARD', enabled: true,
+    },
+  ],
+});
+
+const detectSettings = () => ({
+  userName: '阿振',
+  userAppearanceTags: '1boy, male, short black hair, dark hoodie',
+  apiKey: 'sk-settings-secret',
+});
+
+test('groupCore: 单张角色卡字段 personaId/singleRoleCard/source/autoDetected 归一与保留', () => {
+  const group = createGroup({
+    name: '星澄学园·宿舍夜谈',
+    personaId: 'persona-gm',
+    settings: { singleRoleCard: true, replyMode: 'smart' },
+    members: [
+      {
+        name: '苏惜妍', aliases: ['苏老师', '惜妍'], personaId: 'persona-gm', personaName: '星澄学园',
+        source: 'worldbook', autoDetected: true, worldBookIds: ['wb-1'], providerId: 'prov-a', model: 'm-a',
+      },
+      { name: '林兰馨', personaId: 'persona-gm', personaName: '星澄学园', source: 'worldbook', autoDetected: true },
+    ],
+  });
+  assert.equal(group.personaId, 'persona-gm');
+  assert.equal(group.settings.singleRoleCard, true);
+  assert.equal(group.settings.replyMode, 'smart');
+  assert.equal(group.members[0].source, 'worldbook');
+  assert.equal(group.members[0].autoDetected, true);
+  assert.deepEqual(group.members[0].aliases, ['苏老师', '惜妍']);
+  assert.equal(group.members[0].personaId, 'persona-gm');
+  assert.deepEqual(group.members[0].worldBookIds, ['wb-1']);
+
+  // 新群默认单张角色卡；未传 personaId 时为空。
+  const plain = createGroup({ name: '新群' });
+  assert.equal(plain.personaId, '');
+  assert.equal(plain.settings.singleRoleCard, true);
+  assert.equal(createDefaultGroupSettings().singleRoleCard, true);
+
+  // 成员归一：旧成员缺省为 ''/false；source 非法回退；autoDetected=true 时 source 补 worldbook。
+  const legacy = createGroupMember({ name: '旧成员', personaId: 'p-old', personaName: '旧卡' });
+  assert.equal(legacy.source, '');
+  assert.equal(legacy.autoDetected, false);
+  const auto = createGroupMember({ name: '自动成员', autoDetected: 'true', source: 'bad-source' });
+  assert.equal(auto.autoDetected, true);
+  assert.equal(auto.source, 'worldbook');
+  const manual = createGroupMember({ name: '手动成员', source: 'manual' });
+  assert.equal(manual.source, 'manual');
+  assert.equal(manual.autoDetected, false);
+
+  // updateGroup 可改群 personaId；updateMember 保留来源标记并可改别名。
+  const moved = updateGroup(group, { personaId: 'persona-2' });
+  assert.equal(moved.personaId, 'persona-2');
+  assert.equal(moved.members[0].source, 'worldbook');
+  const renamed = updateMember(moved, moved.members[0].id, { aliases: ['苏老师'], name: '苏惜妍' });
+  assert.equal(renamed.members[0].source, 'worldbook');
+  assert.equal(renamed.members[0].autoDetected, true);
+  assert.deepEqual(renamed.members[0].aliases, ['苏老师']);
+  assert.equal(renamed.members[0].personaName, '星澄学园');
+});
+
+test('groupCore: 旧群缺失 singleRoleCard 时按成员角色卡分布推断，旧多角色卡群继续可用', () => {
+  // 旧多角色卡群：成员各自绑定不同角色卡 => false，group.personaId 保持空。
+  const legacyMulti = normalizeGroupChat({
+    id: 'g-legacy', name: '旧多角色卡群',
+    members: [
+      { id: 'gm-1', name: '秦书瑶', personaId: 'p-qin', personaName: '秦书瑶' },
+      { id: 'gm-2', name: '林兰馨', personaId: 'p-lin', personaName: '林兰馨' },
+    ],
+  });
+  assert.equal(legacyMulti.settings.singleRoleCard, false);
+  assert.equal(legacyMulti.personaId, '');
+  assert.deepEqual(legacyMulti.members.map((member) => member.personaId), ['p-qin', 'p-lin']);
+
+  // 旧共享卡群：成员共享同一张卡但群级没写 personaId => true，并补 personaId。
+  const legacyShared = normalizeGroupChat({
+    id: 'g-shared', name: '旧共享卡群',
+    members: [
+      { id: 'gm-1', name: '苏惜妍', personaId: 'p-gm', source: 'worldbook', autoDetected: true },
+      { id: 'gm-2', name: '林兰馨', personaId: 'p-gm', source: 'worldbook', autoDetected: true },
+    ],
+  });
+  assert.equal(legacyShared.settings.singleRoleCard, true);
+  assert.equal(legacyShared.personaId, 'p-gm');
+
+  // 旧群完全没有 personaId：按单角色卡处理，personaId 为空。
+  const noPersona = normalizeGroupChat({ id: 'g-none', name: '无卡旧群', members: [{ id: 'gm-1', name: 'A' }] });
+  assert.equal(noPersona.settings.singleRoleCard, true);
+  assert.equal(noPersona.personaId, '');
+
+  // 显式值优先；显式 true 不会被成员分布改写。
+  const explicitTrue = normalizeGroupChat({
+    id: 'g-true', name: '显式单卡',
+    settings: { singleRoleCard: true },
+    members: [{ id: 'gm-1', name: 'A', personaId: 'p1' }, { id: 'gm-2', name: 'B', personaId: 'p2' }],
+  });
+  assert.equal(explicitTrue.settings.singleRoleCard, true);
+  const explicitFalse = normalizeGroupChat({
+    id: 'g-false', name: '显式多卡',
+    settings: { singleRoleCard: false },
+    members: [{ id: 'gm-1', name: 'A', personaId: 'p-gm' }, { id: 'gm-2', name: 'B', personaId: 'p-gm' }],
+  });
+  assert.equal(explicitFalse.settings.singleRoleCard, false);
+
+  // createGroup 同理：成员各自不同角色卡 => false；无成员/共享卡 => true。
+  const createdMulti = createGroup({
+    name: '多卡', members: [{ name: 'A', personaId: 'p1' }, { name: 'B', personaId: 'p2' }],
+  });
+  assert.equal(createdMulti.settings.singleRoleCard, false);
+  const createdShared = createGroup({
+    name: '单卡', personaId: 'p-gm', members: [{ name: 'A', personaId: 'p-gm' }, { name: 'B', personaId: 'p-gm' }],
+  });
+  assert.equal(createdShared.settings.singleRoleCard, true);
+  assert.equal(createdShared.personaId, 'p-gm');
+
+  // 归一幂等。
+  assert.deepEqual(normalizeGroupChat(legacyMulti), legacyMulti);
+  assert.deepEqual(normalizeGroupChat(legacyShared), legacyShared);
+});
+
+test('groupCore: detectGroupCharacters 从世界书识别角色，过滤 isUser/群主/共享卡/停用/无外观', () => {
+  const book = freeze(detectBook());
+  const settings = freeze(detectSettings());
+  const persona = freeze({ id: 'persona-gm', name: '星澄学园', systemPrompt: '你是 GM，扮演所有 NPC。' });
+  const snapshot = JSON.stringify({ book, settings, persona });
+  const detected = detectGroupCharacters({ persona, worldBooks: [book], settings });
+  assert.equal(JSON.stringify({ book, settings, persona }), snapshot, '不得修改入参');
+  assert.deepEqual(detected.map((item) => item.name), ['苏惜妍', '林兰馨', '秦书瑶', '秋月爱莉']);
+
+  const su = detected[0];
+  assert.deepEqual(su.aliases, ['惜妍', '苏老师', '班主任']);
+  assert.match(su.appearanceTags, /^1woman, teacher/);
+  assert.equal('NPC｜苏惜妍｜核心卡（完整）' in su, false);
+  assert.equal(su.aliases.includes('NPC｜苏惜妍｜核心卡（完整）'), false, '长条目名不作为别名');
+  assert.equal(su.aliases.includes('你'), false, '通用用户别名不混入成员别名');
+  assert.equal(detected.some((item) => item.name === '阿振'), false, '用户/群主不应被识别为成员');
+  assert.equal(detected.some((item) => item.name === '星澄学园'), false, '共享角色卡本身不作为成员');
+  assert.equal(detected.some((item) => item.name === '停用角色'), false);
+  assert.equal(detected.some((item) => item.name === '无外观角色'), false);
+
+  // 传 persona: null 时不按共享卡名排除。
+  const withoutPersona = detectGroupCharacters({ persona: null, worldBooks: [book], settings });
+  assert.equal(withoutPersona.some((item) => item.name === '星澄学园'), true);
+
+  // 不读 key：结果与输入不含任何密钥。
+  const json = JSON.stringify(detected);
+  assert.ok(!/sk-|apiKey|secret/i.test(json));
+
+  // 无世界书/无角色返回 []。
+  assert.deepEqual(detectGroupCharacters({ persona, worldBooks: [], settings }), []);
+  assert.deepEqual(detectGroupCharacters({}), []);
+  assert.deepEqual(detectGroupCharacters(null), []);
+  assert.deepEqual(
+    detectGroupCharacters({ persona, worldBooks: [{ id: 'b', name: '空', entries: [] }], settings }),
+    [],
+  );
+});
+
+test('groupCore: detectGroupCharacters 支持 existing 去重、同名合并与群主同名过滤', () => {
+  const book = detectBook();
+  const settings = detectSettings();
+  const persona = { id: 'persona-gm', name: '星澄学园' };
+  const all = detectGroupCharacters({ persona, worldBooks: [book], settings });
+
+  // existing 传成员数组：已存在的不再返回。
+  const existingMembers = [{ id: 'gm-1', name: '苏惜妍', aliases: ['苏老师'] }, { id: 'gm-2', name: '林兰馨', aliases: [] }];
+  const remaining = detectGroupCharacters({ persona, worldBooks: [book], settings, existing: existingMembers });
+  assert.deepEqual(remaining.map((item) => item.name), ['秦书瑶', '秋月爱莉']);
+
+  // existing 传名称数组/群对象也支持。
+  assert.deepEqual(
+    detectGroupCharacters({ persona, worldBooks: [book], settings, existing: ['秦书瑶'] }).map((item) => item.name),
+    ['苏惜妍', '林兰馨', '秋月爱莉'],
+  );
+  assert.deepEqual(
+    detectGroupCharacters({ persona, worldBooks: [book], settings, existing: { members: existingMembers } }).map((item) => item.name),
+    ['秦书瑶', '秋月爱莉'],
+  );
+
+  // 同名角色跨世界书合并 aliases，appearanceTags 取第一个非空值。
+  const duplicateBooks = [
+    { id: 'b1', name: '书一', entries: [{ id: 'a', name: 'NPC｜苏惜妍｜核心卡', keywords: ['苏惜妍', '苏老师'], appearanceTags: 'legacy-tags', content: 'A' }] },
+    { id: 'b2', name: '书二', entries: [{ id: 'b', name: 'NPC｜苏惜妍｜外观', keywords: ['苏惜妍', '惜妍'], appearanceTags: 'teacher, glasses', content: 'B' }] },
+  ];
+  const merged = detectGroupCharacters({ persona, worldBooks: duplicateBooks, settings: { userName: '阿振' } });
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].name, '苏惜妍');
+  assert.deepEqual(merged[0].aliases, ['苏老师', '惜妍']);
+  assert.equal(merged[0].appearanceTags, 'legacy-tags');
+
+  // 世界书里与群主同名、带外观的条目也要过滤。
+  const withUserEntry = [{
+    id: 'b-user', name: '书', entries: [
+      { id: 'u', name: '阿振', keywords: ['阿振'], appearanceTags: '1boy, short hair' },
+      { id: 's', name: '苏惜妍', keywords: ['苏惜妍'], appearanceTags: '1woman, glasses' },
+    ],
+  }];
+  const filtered = detectGroupCharacters({ persona: null, worldBooks: withUserEntry, settings: { userName: '阿振' } });
+  assert.deepEqual(filtered.map((item) => item.name), ['苏惜妍']);
+  assert.equal(all.length, 4);
+});
+
+test('groupCore: 自动识别成员的 @ 与名单兼容，不把共享角色卡名当成员别名', () => {
+  const group = createGroup({
+    id: 'g-auto', name: '星澄学园群', personaId: 'persona-gm', settings: { singleRoleCard: true },
+    members: [
+      {
+        id: 'gm-su', name: '苏惜妍', aliases: ['苏老师', '惜妍'], personaId: 'persona-gm', personaName: '星澄学园',
+        source: 'worldbook', autoDetected: true,
+      },
+      {
+        id: 'gm-lin', name: '林兰馨', aliases: ['兰馨', '会长'], personaId: 'persona-gm', personaName: '星澄学园',
+        source: 'worldbook', autoDetected: true,
+      },
+    ],
+  });
+  // 别名可 @ 到本人。
+  assert.deepEqual(parseMentions('@苏老师 在吗', group.members).memberIds, ['gm-su']);
+  assert.deepEqual(parseMentions('@会长 在吗', group.members).memberIds, ['gm-lin']);
+  assert.deepEqual(parseMentions('@苏惜妍 在吗', group.members).memberIds, ['gm-su']);
+  // 共享角色卡名（星澄学园）不是任何成员的别名，不误 @ 全员。
+  assert.deepEqual(parseMentions('@星澄学园 在吗', group.members).memberIds, []);
+
+  const roster = buildGroupRoster(group);
+  assert.match(roster, /苏惜妍/);
+  assert.match(roster, /林兰馨/);
+  assert.equal(roster.includes('角色卡：星澄学园'), false, '共享卡名不应作为个人角色卡展示');
+
+  // 旧多角色卡成员的“角色卡：X”展示保持兼容。
+  const legacy = createGroup({
+    id: 'g-old', name: '旧群',
+    members: [{ id: 'gm-1', name: '秦书瑶', personaName: '书瑶', personaId: 'p-qin' }],
+  });
+  assert.match(buildGroupRoster(legacy), /角色卡：书瑶/);
 });
 
 console.log(`\n${passed} group-core tests passed.`);

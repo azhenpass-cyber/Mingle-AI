@@ -1,0 +1,5 @@
+[
+  { "name": "日常对话", "prompt": "继续写一段日常聊天，推进一点剧情。", "until": "prompt", "images": 6 },
+  { "name": "暧昧场景", "prompt": "写一段气氛暧昧、但还没有挑明的对话。", "until": "prompt", "images": 6 },
+  { "name": "冲突场景", "prompt": "写一段两个人意见冲突、气氛紧张的对话。", "until": "prompt", "images": 6 }
+]

@@ -15,10 +15,49 @@ function normalizePathForCompare(value) {
 }
 
 /**
+ * 规范化开发服务器地址（D03）：只接受带端口的本机回环 http(s) 地址，其它一律返回空串。
+ * 仅用于 MINGLE_DEV_URL 的开发模式；正式运行时该环境变量不应设置。
+ */
+function normalizeDevUrl(raw) {
+  try {
+    const text = String(raw || '').trim();
+    if (!text) return '';
+    const url = new URL(text);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
+    const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (!['127.0.0.1', 'localhost', '::1'].includes(host)) return '';
+    if (!url.port) return '';
+    return `${url.origin}${url.pathname || '/'}`;
+  } catch {
+    return '';
+  }
+}
+
+/** 页面 URL 是否落在指定的开发服务器地址（同源、同路径；忽略 hash/query）。 */
+function isAllowedDevUrl(rawUrl, devUrl) {
+  const dev = normalizeDevUrl(devUrl);
+  if (!dev) return false;
+  try {
+    const target = new URL(String(rawUrl || ''));
+    if (target.protocol !== 'http:' && target.protocol !== 'https:') return false;
+    const host = target.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (!['127.0.0.1', 'localhost', '::1'].includes(host)) return false;
+    const base = new URL(dev);
+    if (target.origin !== base.origin) return false;
+    const strip = (value) => String(value || '/').replace(/\/+$/, '') || '/';
+    return strip(target.pathname) === strip(base.pathname);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * 只允许应用自己的 dist/index.html（file://，允许 hash/query；拒绝 UNC、其它 file 路径与自定义协议）。
+ * 传入 devUrl（D03 开发模式）时，也允许该回环开发地址本身；devUrl 为空时行为与之前完全一致。
  * 任何解析异常一律返回 false（失败关闭）。
  */
-function isAllowedAppUrl(rawUrl, appIndexPath) {
+function isAllowedAppUrl(rawUrl, appIndexPath, devUrl = '') {
+  if (devUrl && isAllowedDevUrl(rawUrl, devUrl)) return true;
   try {
     if (typeof appIndexPath !== 'string' || !appIndexPath.trim()) return false;
     const url = new URL(String(rawUrl || ''));
@@ -46,10 +85,11 @@ function sameWebFrame(frame, mainFrame) {
 }
 
 /**
- * IPC 来源校验：必须来自当前主窗口 webContents 的主 frame，且该 frame 的 URL 是应用自己的 dist/index.html。
+ * IPC 来源校验：必须来自当前主窗口 webContents 的主 frame，且该 frame 的 URL 是应用自己的 dist/index.html
+ * （或开发模式下配置的 MINGLE_DEV_URL 本机地址）。
  * 窗口为空/已销毁、sender 不是主窗口、senderFrame 为空/不是主 frame、URL 不在允许范围或任何异常，均返回 false。
  */
-function isTrustedIpcSender(event, mainWindow, appIndexPath) {
+function isTrustedIpcSender(event, mainWindow, appIndexPath, devUrl = '') {
   try {
     if (!event || !mainWindow) return false;
     if (typeof mainWindow.isDestroyed === 'function' && mainWindow.isDestroyed()) return false;
@@ -63,7 +103,7 @@ function isTrustedIpcSender(event, mainWindow, appIndexPath) {
     if (typeof frame.isDestroyed === 'function' && frame.isDestroyed()) return false;
     if (typeof mainFrame.isDestroyed === 'function' && mainFrame.isDestroyed()) return false;
     if (!sameWebFrame(frame, mainFrame)) return false;
-    return isAllowedAppUrl(frame.url, appIndexPath);
+    return isAllowedAppUrl(frame.url, appIndexPath, devUrl);
   } catch {
     return false;
   }
@@ -159,6 +199,8 @@ function readZipEntries(buffer, { maxEntries = MAX_ZIP_ENTRIES, maxBytes = MAX_Z
 
 module.exports = {
   isAllowedAppUrl,
+  normalizeDevUrl,
+  isAllowedDevUrl,
   isTrustedIpcSender,
   safeZipRelPath,
   readZipEntries,

@@ -218,6 +218,96 @@
   gap: 6px;
 }
 
+/* ---------- “…”收纳菜单（成员操作 / 消息操作） ---------- */
+
+.gqi-menu {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+.gqi-menu-trigger {
+  color: var(--gqi-muted);
+}
+
+.gqi-menu-pop {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 132px;
+  padding: 4px;
+  border: 1px solid var(--gqi-line);
+  border-radius: 10px;
+  background: var(--gqi-surface);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .16);
+  text-align: left;
+}
+
+.group-msg-user .gqi-menu-pop,
+.gqi-member-menu .gqi-menu-pop {
+  right: 0;
+  left: auto;
+}
+
+.gqi-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 32px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--gqi-ink-2);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.35;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.gqi-menu-item > svg {
+  flex: none;
+  color: var(--gqi-muted);
+}
+
+.gqi-menu-item:hover:not(:disabled),
+.gqi-menu-item:focus-visible {
+  background: var(--gqi-surface-3);
+  color: var(--gqi-ink);
+  outline: none;
+}
+
+.gqi-menu-item:hover:not(:disabled) > svg,
+.gqi-menu-item:focus-visible > svg {
+  color: var(--gqi-ink-2);
+}
+
+.gqi-menu-item.danger {
+  color: var(--gqi-danger);
+}
+
+.gqi-menu-item.danger > svg {
+  color: var(--gqi-danger);
+}
+
+.gqi-menu-item.danger:hover:not(:disabled),
+.gqi-menu-item.danger:focus-visible {
+  background: var(--gqi-danger-soft);
+  color: var(--gqi-danger);
+}
+
+.gqi-menu-item:disabled {
+  opacity: .5;
+  cursor: not-allowed;
+}
+
 /* ---------- 群公告 ---------- */
 
 .gqi-announcement-view {
@@ -754,7 +844,7 @@ button.gqi-system-text:hover {
 
 .group-g07-announcement-wrap {
   flex: 0 0 auto;
-  padding: 10px 16px 0;
+  padding: 8px 16px 10px;
 }
 
 .group-g07-announcement-wrap .gqi-panel {
@@ -781,18 +871,20 @@ button.gqi-system-text:hover {
   margin-bottom: 6px;
 }
 
+/* 消息操作默认隐藏，悬停/聚焦或打开“…”菜单时才出现，避免每行常驻一排按钮。 */
 .group-g07-msg-tools {
   display: flex;
   justify-content: flex-start;
   max-width: 100%;
-  opacity: .68;
+  opacity: 0;
+  pointer-events: none;
   transition: opacity .15s ease;
 }
 
 .group-msg:hover .group-g07-msg-tools,
-.group-msg:focus-within .group-g07-msg-tools,
-.group-msg-user .group-g07-msg-tools {
+.group-msg:focus-within .group-g07-msg-tools {
   opacity: 1;
+  pointer-events: auto;
 }
 
 .group-msg-user .group-g07-msg-tools {
@@ -810,16 +902,33 @@ button.gqi-system-text:hover {
   padding: 2px 6px;
 }
 
+.group-g07-msg-tools .gqi-icon-btn,
+.group-g07-system-tools .gqi-icon-btn {
+  width: 26px;
+  height: 24px;
+}
+
 .group-g07-system-tools {
   display: inline-flex;
   align-items: center;
-  opacity: .58;
+  opacity: 0;
+  pointer-events: none;
   transition: opacity .15s ease;
 }
 
 .group-msg-system:hover .group-g07-system-tools,
 .group-msg-system:focus-within .group-g07-system-tools {
   opacity: 1;
+  pointer-events: auto;
+}
+
+/* 触屏没有 hover：操作入口常显，点开“…”再操作。 */
+@media (hover: none) {
+  .group-g07-msg-tools,
+  .group-g07-system-tools {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 
 /* G05 的引用条放在输入框上方 */
@@ -855,7 +964,7 @@ button.gqi-system-text:hover {
   }
 }
 
-/* 成员栏里的 G07 操作按钮 */
+/* 成员栏里的 G07 操作：默认收进“…”菜单；旧的内联按钮布局保留兼容。 */
 .group-member-row .gqi-member-actions {
   width: auto;
   margin-left: 0;
@@ -866,6 +975,21 @@ button.gqi-system-text:hover {
 .group-member-row .gqi-member-actions .gqi-btn {
   min-height: 24px;
   padding: 2px 6px;
+}
+
+.group-member-row .gqi-member-menu {
+  flex: none;
+  margin: 0 4px 0 0;
+}
+
+.group-member-row .gqi-member-menu .gqi-menu-trigger {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+}
+
+.group-member-row .gqi-member-menu .gqi-menu-pop {
+  top: calc(100% + 2px);
 }
 
 /* 侧栏未读沿用 G05 位置，但使用 G07 徽标（含 @ 提示） */
@@ -892,6 +1016,10 @@ button.gqi-system-text:hover {
 
   .group-member-row .gqi-member-actions {
     padding-left: 6px;
+  }
+
+  .gqi-menu-pop {
+    min-width: 124px;
   }
 }
 

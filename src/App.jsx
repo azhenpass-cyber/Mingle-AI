@@ -1471,6 +1471,9 @@ export default function App() {
         if (parsedBlocks.length && imageWorkflowPromptProblem) setToast(imageWorkflowPromptProblem, 'warning');
         const fixedExpected = parseFixedImageCount(stNow.settings.chatImageCount);
         const expectedImages = fixedExpected && canImage ? fixedExpected : 0;
+        // D02（仅开发/测试）：MINGLE_DEV_TOOLS 启动且 state 里 settings.imageDryRun=true 时，
+        // 只解析 img 块/提示词，不创建生图任务、不弹提示词确认，正式环境永远不会命中。
+        const imageDryRun = Boolean(window.mingle?.devTools) && stNow.settings.imageDryRun === true;
         if (parsedBlocks.length && canImage) {
           {
             const [width, height] = normalizeImageSizeForProvider(imageProvider, stNow.settings.defaultImageSize || '1024x1024').split('x').map(Number);
@@ -1497,7 +1500,7 @@ export default function App() {
               const cacheScope = `${sid}:${mid}:${blockId}`;
               blocks.push({
                 id: blockId, messageId: mid, versionIndex: doneVersionIndex, blockIndex, cacheScope,
-                title: item.title, think: item.think, prompt: item.prompt, taskId, status: 'queued',
+                title: item.title, think: item.think, prompt: item.prompt, taskId: imageDryRun ? '' : taskId, status: imageDryRun ? 'dry-run' : 'queued',
                 characters: Array.isArray(item.characters) ? item.characters : [], promptMode: item.promptMode || 'tags',
                 ...(item.storyStage ? { storyStage: item.storyStage } : {}),
                 ...(item.appearanceNames ? { appearanceNames: item.appearanceNames } : {}),
@@ -1509,7 +1512,7 @@ export default function App() {
                 negativePrompt: itemParams.negativePrompt,
                 ...(itemParams.seed !== undefined ? { seed: itemParams.seed } : {}),
               });
-              tasks.push({
+              if (!imageDryRun) tasks.push({
                 id: taskId, prompt: item.prompt, negativePrompt: itemParams.negativePrompt,
                 characters: Array.isArray(item.characters) ? item.characters : [], promptMode: item.promptMode || 'tags',
                 ...(item.storyStage ? { storyStage: item.storyStage } : {}),
@@ -1576,7 +1579,7 @@ export default function App() {
                 ...m, content, ...(finalReasoning ? { reasoning: finalReasoning } : {}),
                 truncated: truncated || undefined, filtered: filtered || undefined, stopped: undefined,
                 imageExpected: expectedImages || undefined,
-                imageShortfall: expectedImages && parsedBlocks.length < expectedImages ? { expected: expectedImages, actual: parsedBlocks.length, at: stamp() } : undefined,
+                imageShortfall: expectedImages && !imageDryRun && parsedBlocks.length < expectedImages ? { expected: expectedImages, actual: parsedBlocks.length, at: stamp() } : undefined,
                 ...(hasAppearanceBlock ? {} : { appearanceStale: true }),
                 versions, versionIndex: index, streaming: undefined, error: undefined,
               };
@@ -1601,7 +1604,7 @@ export default function App() {
         }));
         setAppearanceBarOpen(false);
         const shortfallCount = expectedImages && parsedBlocks.length < expectedImages ? expectedImages - parsedBlocks.length : 0;
-        if (!needImageReview && shortfallCount > 0) {
+        if (!needImageReview && !imageDryRun && shortfallCount > 0) {
           // 数量不足自动补图，不再等用户手动点“补足剩余 N 张”
           const autoKey = `${mid}:${parsedBlocks.length}`;
           if (!autoImageFillRef.current.has(autoKey)) {
@@ -1733,6 +1736,8 @@ export default function App() {
     if (!ready || !current) return;
     const stNow = stateRef.current;
     if (stNow.settings.imagePromptConfirm !== false) return;
+    // D02：提示词测试模式不提前生图（等 done 后也只保留 img 块/提示词，不建任务）。
+    if (Boolean(window.mingle?.devTools) && stNow.settings.imageDryRun === true) return;
     if (activeRef.current?.roleGuard?.suppressUi) return;
     const streamingMessage = current.messages.find((m) => m.streaming);
     if (!streamingMessage || streamingMessage.role !== 'assistant') return;
@@ -2810,6 +2815,11 @@ export default function App() {
     const session = currentRef.current;
     if (!session || !message) return;
     const stNow = stateRef.current;
+    // D02：提示词测试模式下“补图”也只会白等图片，直接提示先关掉 dryRun。
+    if (Boolean(window.mingle?.devTools) && stNow.settings.imageDryRun === true) {
+      setToast('提示词测试模式（imageDryRun）下不出图；要真出图请先关掉 dryRun。', 'info');
+      return;
+    }
     const provider = resolveChatProvider(stNow, session);
     if (!provider) { openSettings('models', 'chat-api'); setToast('先添加一个对话模型接口，再补图。', 'error'); return; }
     const imageProvider = resolveImageProvider(stNow);
@@ -4867,6 +4877,11 @@ export default function App() {
     const st = stateRef.current;
     const session = currentRef.current;
     if (!session || !block?.id) return;
+    // D02：提示词测试模式不创建生图任务；重试/改词重画入口与补图入口一样拦截。
+    if (Boolean(window.mingle?.devTools) && st.settings.imageDryRun === true) {
+      setToast('提示词测试模式（imageDryRun）下不出图；要真出图请先关掉 dryRun。', 'info');
+      return;
+    }
     if (block.status === 'queued' || block.status === 'running') return;
     const hasOriginalProvider = Boolean(block.providerId);
     let provider = hasOriginalProvider

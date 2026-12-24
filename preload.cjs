@@ -3,7 +3,12 @@ const { contextBridge, ipcRenderer } = require('electron');
 const chatListeners = new WeakMap();
 const imageListeners = new WeakMap();
 
+// D02：仅开发工具启动（MINGLE_DEV_TOOLS=1）时为 true；正式运行始终 false。
+// 沙盒 preload 不能直接读 process.env，主进程通过 webPreferences.additionalArguments 传进来。
+const devToolsEnabled = Array.isArray(process.argv) && process.argv.includes('--mingle-dev-tools=1');
+
 contextBridge.exposeInMainWorld('mingle', Object.freeze({
+  devTools: devToolsEnabled,
   loadState: () => ipcRenderer.invoke('state:load'),
   saveState: (state) => ipcRenderer.invoke('state:save', state),
   testProvider: (provider, mode) => ipcRenderer.invoke('provider:test', provider, mode),

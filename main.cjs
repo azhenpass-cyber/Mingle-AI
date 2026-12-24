@@ -2,10 +2,17 @@ const { app, BrowserWindow, ipcMain, safeStorage, shell, dialog, clipboard, Menu
 const fs = require('node:fs/promises');
 const fsSync = require('node:fs');
 const path = require('node:path');
-const { isAllowedAppUrl, isTrustedIpcSender, readZipEntries, safeZipRelPath, MAX_ZIP_FILE_BYTES } = require('./security.cjs');
+const { isAllowedAppUrl, isTrustedIpcSender, normalizeDevUrl, readZipEntries, safeZipRelPath, MAX_ZIP_FILE_BYTES } = require('./security.cjs');
 const { applyPromptMapping } = require('./workflowPrompt.cjs');
 const dataPaths = require('./dataPaths.cjs');
 const APP_INDEX_PATH = path.join(__dirname, 'dist', 'index.html');
+// D03：仅开发模式使用。MINGLE_DEV_URL 必须是本机回环地址（vite dev server），否则忽略并回退 file://。
+const DEV_URL = normalizeDevUrl(process.env.MINGLE_DEV_URL);
+if (process.env.MINGLE_DEV_URL && !DEV_URL) {
+  console.warn('[dev] MINGLE_DEV_URL 不是本机回环 http(s) 地址，已忽略并回退到 dist/index.html。');
+}
+const DEV_TOOLS = process.env.MINGLE_DEV_TOOLS === '1';
+const DEV_MINIMIZED = process.env.MINGLE_DEV_MINIMIZED === '1';
 const crypto = require('node:crypto');
 const zlib = require('node:zlib');
 const os = require('node:os');
@@ -130,7 +137,7 @@ function pushConsoleLog(entry) {
 // 所有 IPC 注册统一走 trustedHandle / trustedOn：只接受当前主窗口主 frame（URL 必须是应用自己的 dist/index.html）。
 function trustedHandle(channel, handler) {
   ipcMain.handle(channel, (event, ...args) => {
-    if (!isTrustedIpcSender(event, mainWindow, APP_INDEX_PATH)) {
+    if (!isTrustedIpcSender(event, mainWindow, APP_INDEX_PATH, DEV_URL)) {
       throw new Error('IPC 来源不受信任。');
     }
     return handler(event, ...args);
@@ -138,7 +145,7 @@ function trustedHandle(channel, handler) {
 }
 function trustedOn(channel, handler) {
   ipcMain.on(channel, (event, ...args) => {
-    if (!isTrustedIpcSender(event, mainWindow, APP_INDEX_PATH)) {
+    if (!isTrustedIpcSender(event, mainWindow, APP_INDEX_PATH, DEV_URL)) {
       console.warn(`[security] dropped untrusted IPC: ${channel}`);
       return;
     }
@@ -151,10 +158,10 @@ app.on('web-contents-created', (_event, contents) => {
   if (!contents || typeof contents.on !== 'function') return;
   contents.on('will-attach-webview', (event) => { event.preventDefault(); });
   contents.on('will-navigate', (event, url) => {
-    if (!isAllowedAppUrl(url, APP_INDEX_PATH)) event.preventDefault();
+    if (!isAllowedAppUrl(url, APP_INDEX_PATH, DEV_URL)) event.preventDefault();
   });
   contents.on('will-redirect', (event, url) => {
-    if (!isAllowedAppUrl(url, APP_INDEX_PATH)) event.preventDefault();
+    if (!isAllowedAppUrl(url, APP_INDEX_PATH, DEV_URL)) event.preventDefault();
   });
 });
 
@@ -2647,7 +2654,14 @@ function createWindow() {
     minHeight: MIN_WINDOW_HEIGHT,
     backgroundColor: '#f2f4f7',
     title: 'Mingle AI',
-    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      // D02/D03：把“开发工具”标记交给 preload（沙盒 preload 不能直接读 process.env），正式环境为 0。
+      additionalArguments: [`--mingle-dev-tools=${DEV_TOOLS ? '1' : '0'}`],
+    },
   };
   if (Number.isFinite(restored.x) && Number.isFinite(restored.y)) { windowOptions.x = restored.x; windowOptions.y = restored.y; }
   const window = new BrowserWindow(windowOptions);
@@ -2696,13 +2710,13 @@ function createWindow() {
   window.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:\/\//i.test(url)) shell.openExternal(url); return { action: 'deny' }; });
   // 只允许主窗口停留在应用自己的 dist/index.html；外链仍由 window.open → setWindowOpenHandler → 系统浏览器处理。
   window.webContents.on('will-navigate', (event, url) => {
-    if (!isAllowedAppUrl(url, APP_INDEX_PATH)) {
+    if (!isAllowedAppUrl(url, APP_INDEX_PATH, DEV_URL)) {
       event.preventDefault();
       console.warn(`[security] blocked main-frame navigation: ${String(url).slice(0, 200)}`);
     }
   });
   window.webContents.on('will-redirect', (event, url) => {
-    if (!isAllowedAppUrl(url, APP_INDEX_PATH)) {
+    if (!isAllowedAppUrl(url, APP_INDEX_PATH, DEV_URL)) {
       event.preventDefault();
       console.warn(`[security] blocked redirect: ${String(url).slice(0, 200)}`);
     }
@@ -2734,9 +2748,16 @@ function createWindow() {
     });
     if (choice === 0) event.preventDefault();
   });
-  window.loadFile(APP_INDEX_PATH);
+  if (DEV_URL) {
+    // D03：开发模式下加载 Vite dev server（React/CSS 改动 HMR，不用每次 build + 重启）。
+    window.loadURL(DEV_URL).catch((error) => console.warn(`[dev] 加载 ${DEV_URL} 失败：${error?.message || error}`));
+  } else {
+    window.loadFile(APP_INDEX_PATH);
+  }
   try { window.webContents.setZoomFactor(1.15); } catch { /* ignore */ }
   if (restored.isMaximized) { try { window.maximize(); } catch { /* ignore */ } }
+  // D01：测试实例可最小化启动，避免抢用户窗口；仍可通过 CDP 调试。
+  if (DEV_MINIMIZED) setTimeout(() => { try { window.minimize(); } catch { /* ignore */ } }, 500);
 }
 
 app.on('second-instance', () => {

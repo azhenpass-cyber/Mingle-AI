@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AtSign, Bell, CircleAlert, Hand, Info, Megaphone, Mic, MicOff, Pencil, Pin, PinOff, Reply, Save,
+  AtSign, Bell, CircleAlert, Hand, Info, Megaphone, Mic, MicOff, MoreHorizontal, Pencil, Pin, PinOff, Reply, Save,
   Trash2, Undo2, UserMinus, Users, X,
 } from 'lucide-react';
 import { confirmDialog } from './confirm.js';
@@ -31,8 +31,8 @@ import './groupChatInteractions.css';
  *   GroupPinnedPanel        置顶消息列表与取消置顶
  *   GroupReplyBar           输入框上方的引用提示条
  *   GroupReplyQuote         消息气泡上方的引用摘要
- *   GroupMemberActions      单个成员的禁言/解除、拍一拍、移除（移除前确认）
- *   GroupMessageActions     单条消息的回复/撤回/删除/置顶按钮
+ *   GroupMemberActions      单个成员的禁言/解除、拍一拍、移除（移除前确认；menu 模式收进“…”菜单）
+ *   GroupMessageActions     单条消息的回复/撤回/删除/置顶按钮（menu 模式收进“…”菜单，悬停/聚焦时出现）
  *   GroupSystemNotice       单条系统消息样式
  *   GroupSystemNoticeList   最近系统消息列表
  *   GroupUnreadBadge        未读/@ 计数徽标
@@ -75,6 +75,35 @@ function MemberAvatar({ member, size = 28 }) {
       {initial}
     </span>
   );
+}
+
+/**
+ * “…”菜单的统一点击外部/按 Esc 关闭逻辑。
+ * 用 capture 监听，Esc 先关菜单，不连带关闭外层群设置弹窗。
+ */
+function useMenuDismiss(open, onClose, ref) {
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    if (!open) return undefined;
+    const handlePointer = (event) => {
+      if (ref.current && !ref.current.contains(event.target)) closeRef.current?.();
+    };
+    const handleKey = (event) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      closeRef.current?.();
+    };
+    document.addEventListener('mousedown', handlePointer, true);
+    document.addEventListener('touchstart', handlePointer, true);
+    document.addEventListener('keydown', handleKey, true);
+    return () => {
+      document.removeEventListener('mousedown', handlePointer, true);
+      document.removeEventListener('touchstart', handlePointer, true);
+      document.removeEventListener('keydown', handleKey, true);
+    };
+  }, [open, ref]);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -447,9 +476,13 @@ export function GroupMemberActions({
   onToggleMute,
   onKick,
   onPat,
+  menu = false,
   className = '',
 }) {
   const allowed = typeof canManage === 'boolean' ? canManage : (group ? isGroupOwner(group, actorId) : true);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const rootRef = useRef(null);
+  useMenuDismiss(menuOpen, () => setMenuOpen(false), rootRef);
   if (!member || !allowed) return null;
   const hasMute = typeof onToggleMute === 'function';
   const hasKick = typeof onKick === 'function';
@@ -458,8 +491,10 @@ export function GroupMemberActions({
 
   const muted = member.muted === true;
   const name = memberDisplayName(member);
+  const closeMenu = () => setMenuOpen(false);
 
   async function handleKick() {
+    closeMenu();
     if (busy || !hasKick) return;
     if (confirmKick) {
       const confirmed = await confirmDialog({
@@ -474,47 +509,85 @@ export function GroupMemberActions({
     onKick(member.id);
   }
 
+  const actions = [
+    hasMute ? {
+      key: 'mute',
+      label: muted ? '解除禁言' : '禁言',
+      title: muted ? `解除 ${name} 的禁言` : `禁言 ${name}`,
+      icon: muted ? <Mic size={13} aria-hidden="true" /> : <MicOff size={13} aria-hidden="true" />,
+      danger: false,
+      run: () => { closeMenu(); onToggleMute(member.id, !muted); },
+    } : null,
+    hasPat ? {
+      key: 'pat',
+      label: '拍一拍',
+      title: `拍一拍 ${name}`,
+      icon: <Hand size={13} aria-hidden="true" />,
+      danger: false,
+      run: () => { closeMenu(); onPat(member.id); },
+    } : null,
+    hasKick ? {
+      key: 'kick',
+      label: '移除',
+      title: `移除 ${name}`,
+      icon: <UserMinus size={13} aria-hidden="true" />,
+      danger: true,
+      run: handleKick,
+    } : null,
+  ].filter(Boolean);
+
+  if (menu) {
+    return (
+      <div className={`gqi-menu gqi-member-menu${className ? ` ${className}` : ''}`} ref={rootRef}>
+        <button
+          type="button"
+          className="gqi-icon-btn gqi-menu-trigger"
+          title={`${name} 的更多操作`}
+          aria-label={`${name} 的更多操作`}
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          onClick={(event) => { event.stopPropagation(); setMenuOpen((open) => !open); }}
+        >
+          <MoreHorizontal size={16} aria-hidden="true" />
+        </button>
+        {menuOpen ? (
+          <div className="gqi-menu-pop" role="menu" aria-label={`${name} 的管理操作`}>
+            {actions.map((action) => (
+              <button
+                key={action.key}
+                type="button"
+                role="menuitem"
+                className={`gqi-menu-item${action.danger ? ' danger' : ''}`}
+                disabled={busy}
+                title={action.title}
+                onClick={(event) => { event.stopPropagation(); action.run(); }}
+              >
+                {action.icon}
+                <span>{action.label}</span>
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+
   return (
     <div className={`gqi-member-actions${className ? ` ${className}` : ''}`} role="toolbar" aria-label={`${name} 的管理操作`}>
-      {hasMute ? (
+      {actions.map((action) => (
         <button
+          key={action.key}
           type="button"
-          className="gqi-btn gqi-btn-quiet"
+          className={`gqi-btn ${action.danger ? 'gqi-btn-danger' : 'gqi-btn-quiet'}`}
           disabled={busy}
-          title={muted ? `解除 ${name} 的禁言` : `禁言 ${name}`}
-          aria-label={muted ? `解除 ${name} 的禁言` : `禁言 ${name}`}
-          onClick={() => onToggleMute(member.id, !muted)}
+          title={action.title}
+          aria-label={action.title}
+          onClick={(event) => { event.stopPropagation(); action.run(); }}
         >
-          {muted ? <Mic size={13} aria-hidden="true" /> : <MicOff size={13} aria-hidden="true" />}
-          <span className="gqi-btn-label">{muted ? '解除禁言' : '禁言'}</span>
+          {action.icon}
+          <span className="gqi-btn-label">{action.label}</span>
         </button>
-      ) : null}
-      {hasPat ? (
-        <button
-          type="button"
-          className="gqi-btn gqi-btn-quiet"
-          disabled={busy}
-          title={`拍一拍 ${name}`}
-          aria-label={`拍一拍 ${name}`}
-          onClick={() => onPat(member.id)}
-        >
-          <Hand size={13} aria-hidden="true" />
-          <span className="gqi-btn-label">拍一拍</span>
-        </button>
-      ) : null}
-      {hasKick ? (
-        <button
-          type="button"
-          className="gqi-btn gqi-btn-danger"
-          disabled={busy}
-          title={`移除 ${name}`}
-          aria-label={`移除 ${name}`}
-          onClick={handleKick}
-        >
-          <UserMinus size={13} aria-hidden="true" />
-          <span className="gqi-btn-label">移除</span>
-        </button>
-      ) : null}
+      ))}
     </div>
   );
 }
@@ -538,10 +611,14 @@ export function GroupMessageActions({
   compact = false,
   confirmDelete = true,
   busy = false,
+  menu = false,
   className = '',
 }) {
   const messageId = typeof message === 'string' ? message : (message?.id || '');
   const perms = permissions || (group && messageId ? getMessagePermissions(group, messageId, actorId) : null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const rootRef = useRef(null);
+  useMenuDismiss(menuOpen, () => setMenuOpen(false), rootRef);
   if (!messageId || !perms) return null;
   const allowPin = perms.canPin === true && canManage !== false;
   const showReply = perms.canReply === true && typeof onReply === 'function';
@@ -549,8 +626,10 @@ export function GroupMessageActions({
   const showDelete = perms.canDelete === true && typeof onDelete === 'function';
   const showPin = allowPin && (pinned ? typeof onUnpin === 'function' : typeof onPin === 'function');
   if (!showReply && !showRecall && !showDelete && !showPin) return null;
+  const closeMenu = () => setMenuOpen(false);
 
   async function handleDelete() {
+    closeMenu();
     if (!showDelete || busy) return;
     if (confirmDelete) {
       const confirmed = await confirmDialog({
@@ -565,66 +644,108 @@ export function GroupMessageActions({
     onDelete(messageId);
   }
 
+  const actions = [
+    showReply ? {
+      key: 'reply',
+      label: '回复',
+      title: '回复这条消息',
+      icon: <Reply size={13} aria-hidden="true" />,
+      danger: false,
+      disabled: false,
+      run: () => onReply(messageId),
+    } : null,
+    showPin ? {
+      key: 'pin',
+      label: pinned ? '取消置顶' : '置顶',
+      title: pinned ? '取消置顶' : '置顶这条消息',
+      icon: pinned ? <PinOff size={13} aria-hidden="true" /> : <Pin size={13} aria-hidden="true" />,
+      danger: false,
+      disabled: false,
+      run: () => { if (pinned) onUnpin(messageId); else onPin(messageId); },
+    } : null,
+    showRecall ? {
+      key: 'recall',
+      label: '撤回',
+      title: busy ? 'AI 正在回复，稍后再撤回' : '撤回这条消息',
+      icon: <Undo2 size={13} aria-hidden="true" />,
+      danger: false,
+      disabled: busy,
+      run: () => { if (!busy) onRecall(messageId); },
+    } : null,
+    showDelete ? {
+      key: 'delete',
+      label: '删除',
+      title: busy ? 'AI 正在回复，稍后再删除' : '删除这条消息',
+      icon: <Trash2 size={13} aria-hidden="true" />,
+      danger: true,
+      disabled: busy,
+      run: handleDelete,
+    } : null,
+  ].filter(Boolean);
+
+  if (menu) {
+    return (
+      <div
+        className={`gqi-menu gqi-msg-menu${compact ? ' is-compact' : ''}${className ? ` ${className}` : ''}`}
+        ref={rootRef}
+      >
+        <button
+          type="button"
+          className="gqi-icon-btn gqi-menu-trigger"
+          title="消息操作"
+          aria-label="消息操作"
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          onClick={(event) => { event.stopPropagation(); setMenuOpen((open) => !open); }}
+        >
+          <MoreHorizontal size={16} aria-hidden="true" />
+        </button>
+        {menuOpen ? (
+          <div className="gqi-menu-pop" role="menu" aria-label="消息操作">
+            {actions.map((action) => (
+              <button
+                key={action.key}
+                type="button"
+                role="menuitem"
+                className={`gqi-menu-item${action.danger ? ' danger' : ''}`}
+                disabled={action.disabled}
+                title={action.title}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  closeMenu();
+                  action.run();
+                }}
+              >
+                {action.icon}
+                <span>{action.label}</span>
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+
   return (
     <div
       className={`gqi-msg-actions${compact ? ' is-compact' : ''}${className ? ` ${className}` : ''}`}
       role="toolbar"
       aria-label="消息操作"
     >
-      {showReply ? (
+      {actions.map((action) => (
         <button
+          key={action.key}
           type="button"
-          className="gqi-btn gqi-btn-quiet"
-          title="回复这条消息"
-          aria-label="回复这条消息"
-          onClick={(event) => { event.stopPropagation(); onReply(messageId); }}
+          className={`gqi-btn ${action.danger ? 'gqi-btn-danger' : 'gqi-btn-quiet'}`}
+          title={action.title}
+          aria-label={action.title}
+          disabled={action.disabled}
+          onClick={(event) => { event.stopPropagation(); action.run(); }}
         >
-          <Reply size={13} aria-hidden="true" />
-          <span className="gqi-btn-label">回复</span>
+          {action.icon}
+          <span className="gqi-btn-label">{action.label}</span>
         </button>
-      ) : null}
-      {showPin ? (
-        <button
-          type="button"
-          className="gqi-btn gqi-btn-quiet"
-          title={pinned ? '取消置顶' : '置顶这条消息'}
-          aria-label={pinned ? '取消置顶这条消息' : '置顶这条消息'}
-          onClick={(event) => {
-            event.stopPropagation();
-            if (pinned) onUnpin(messageId);
-            else onPin(messageId);
-          }}
-        >
-          {pinned ? <PinOff size={13} aria-hidden="true" /> : <Pin size={13} aria-hidden="true" />}
-          <span className="gqi-btn-label">{pinned ? '取消置顶' : '置顶'}</span>
-        </button>
-      ) : null}
-      {showRecall ? (
-        <button
-          type="button"
-          className="gqi-btn gqi-btn-quiet"
-          title={busy ? 'AI 正在回复，稍后再撤回' : '撤回这条消息'}
-          aria-label="撤回这条消息"
-          disabled={busy}
-          onClick={(event) => { event.stopPropagation(); if (!busy) onRecall(messageId); }}
-        >
-          <Undo2 size={13} aria-hidden="true" />
-          <span className="gqi-btn-label">撤回</span>
-        </button>
-      ) : null}
-      {showDelete ? (
-        <button
-          type="button"
-          className="gqi-btn gqi-btn-danger"
-          title={busy ? 'AI 正在回复，稍后再删除' : '删除这条消息'}
-          aria-label="删除这条消息"
-          disabled={busy}
-          onClick={(event) => { event.stopPropagation(); handleDelete(); }}
-        >
-          <Trash2 size={13} aria-hidden="true" />
-          <span className="gqi-btn-label">删除</span>
-        </button>
-      ) : null}
+      ))}
     </div>
   );
 }
