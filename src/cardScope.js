@@ -158,3 +158,17 @@ export function migrateCardScopes({ personas = [], worldBooks = [], regexRules =
   });
   return { personas: personaList, worldBooks: nextBooks, regexRules: nextRules };
 }
+
+/**
+ * 按当前聊天所属角色卡同步世界书启用状态：
+ * - 当前角色卡绑定的世界书启用；
+ * - 其它角色卡绑定的世界书停用（切回那张卡的聊天时会被重新启用）；
+ * - 无 personaId 的共享世界书（如生图词库）保持用户原来的启用状态，不受切换影响。
+ */
+export function activeWorldBooksForPersona(worldBooks, personaId = '') {
+  return (Array.isArray(worldBooks) ? worldBooks : []).map((book) => {
+    if (!book || typeof book !== 'object' || !book.personaId) return book;
+    const shouldEnable = Boolean(personaId) && book.personaId === personaId;
+    return book.enabled === shouldEnable ? book : { ...book, enabled: shouldEnable };
+  });
+}

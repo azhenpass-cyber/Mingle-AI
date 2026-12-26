@@ -14,7 +14,7 @@ import {
   stripVariableDataTags,
 } from '../src/statusVariables.js';
 import { toSimplifiedChinese, simplifyDeep, simplifyPersona, simplifyWorldBook, simplifyRegexRule, simplifyRegexRules } from '../src/chineseConvert.js';
-import { migrateCardScopes, regexRulesForPersona, scopedWorldBooksForPersona, inferWorldBookOwnerId } from '../src/cardScope.js';
+import { migrateCardScopes, regexRulesForPersona, scopedWorldBooksForPersona, inferWorldBookOwnerId, activeWorldBooksForPersona } from '../src/cardScope.js';
 import { applyRegexRules } from '../src/texttools.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -248,6 +248,30 @@ test('源码检查：按角色卡隔离正则/世界书/状态变量（不串卡
   assert.match(characters, /onImportRegex\?\.\(card, imported\?\.id\)/);
   assert.match(cardImport, /simplifyPersona/);
   assert.ok(scope.includes('promptOnly: true'));
+});
+
+test('切换聊天自动切换世界书：当前卡绑定书启用、其它卡绑定书停用、共享书保持原状态', () => {
+  const books = [
+    { id: 'hu', personaId: 'p-hu', enabled: false },
+    { id: 'sis', personaId: 'p-sis', enabled: true },
+    { id: 'shared-on', personaId: '', enabled: true },
+    { id: 'shared-off', personaId: '', enabled: false },
+  ];
+  const forHu = activeWorldBooksForPersona(books, 'p-hu');
+  assert.equal(forHu.find((b) => b.id === 'hu').enabled, true);
+  assert.equal(forHu.find((b) => b.id === 'sis').enabled, false);
+  assert.equal(forHu.find((b) => b.id === 'shared-on').enabled, true);
+  assert.equal(forHu.find((b) => b.id === 'shared-off').enabled, false);
+  const forSis = activeWorldBooksForPersona(forHu, 'p-sis');
+  assert.equal(forSis.find((b) => b.id === 'hu').enabled, false);
+  assert.equal(forSis.find((b) => b.id === 'sis').enabled, true);
+  assert.equal(forSis.find((b) => b.id === 'shared-on').enabled, true);
+  const backHu = activeWorldBooksForPersona(forSis, 'p-hu');
+  assert.equal(backHu.find((b) => b.id === 'hu').enabled, true);
+  assert.equal(backHu.find((b) => b.id === 'sis').enabled, false);
+  const app = read('src/App.jsx');
+  assert.match(app, /activeWorldBooksForPersona\(worldBooks, activePersonaId\)/);
+  assert.match(app, /current\?\.personaId \|\| persona\?\.id/);
 });
 
 for (const [name, fn] of tests) {

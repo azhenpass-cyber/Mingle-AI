@@ -8,7 +8,7 @@ const SettingsPage = lazy(() => import('./settings.jsx').then((module) => ({ def
 import { applyRegexRules, buildMemoryInfo, normalizeMemory, normalizeRegexImport, normalizeRegexRule } from './texttools.js';
 import { buildStatusVariables, usesStatusPlaceholder } from './statusVariables.js';
 import { simplifyPersona, simplifyWorldBook, simplifyRegexRules } from './chineseConvert.js';
-import { migrateCardScopes, regexRulesForPersona, scopedWorldBooksForPersona } from './cardScope.js';
+import { activeWorldBooksForPersona, migrateCardScopes, regexRulesForPersona, scopedWorldBooksForPersona } from './cardScope.js';
 import { Markdown, stripMarkdown } from './markdown.jsx';
 import { buildChatMessagesWithMeta, mergePersonas, normalizePersona, toCharacterCardV2, toCharacterCardV3 } from './characters.js';
 import { buildRoleGuardRetryMessage, detectReasoningIdentityLeak, detectRoleIdentityLeak, isIdentityMetaQuery } from './roleGuard.js';
@@ -1843,6 +1843,18 @@ export default function App() {
 
   // 切换角色 / 会话时收起外观小条与输入区辅助面板。
   useEffect(() => { setAppearanceBarOpen(false); setComposerPanel(''); }, [persona?.id, sessionId]);
+  // 世界书自动跟随当前聊天：当前角色卡的绑定书启用，其它角色卡的绑定书停用；共享世界书保持不变。
+  useEffect(() => {
+    if (!ready) return;
+    const activePersonaId = current?.personaId || persona?.id || '';
+    if (!activePersonaId) return;
+    setState((old) => {
+      const worldBooks = old.worldBooks || [];
+      const nextBooks = activeWorldBooksForPersona(worldBooks, activePersonaId);
+      if (nextBooks.every((book, index) => book === worldBooks[index])) return old;
+      return { ...old, worldBooks: nextBooks };
+    });
+  }, [ready, current?.id, current?.personaId, persona?.id, state.worldBooks]);
 
   // 输入框高度自适应：默认 38px 单行，随内容增长最高 160px（避免 rows=2 常驻占高）。
   useEffect(() => {
