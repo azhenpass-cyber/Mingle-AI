@@ -328,6 +328,15 @@ test('离线库替换：卡片 HTML 的 Tailwind/js-yaml/jQuery/FontAwesome CDN 
   assert.match(md, /replaceExternalLibsOffline\(source, libs\)/);
 });
 
+test('沙箱 Storage 兼容：iframe 无 allow-same-origin 时注入内存 localStorage/sessionStorage', () => {
+  const md = read('src/markdown.jsx');
+  assert.match(md, /function buildSandboxStorageShim/);
+  assert.match(md, /Object\.defineProperty\(window,name,\{configurable:true,get:function\(\)\{return s;\}\}\)/);
+  assert.match(md, /install\('localStorage'\);install\('sessionStorage'\)/);
+  assert.match(md, /\$\{buildSandboxStorageShim\(\)\}\$\{buildHtmlContextBridge\(context\)\}/);
+  assert.ok(md.includes("iframe.setAttribute('sandbox', 'allow-scripts')"), '仍只授予 allow-scripts');
+});
+
 for (const [name, fn] of tests) {
   try {
     await fn();

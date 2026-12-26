@@ -71,6 +71,11 @@ function escapeJsonForInlineScript(value) {
     .replace(/\u2029/g, '\\u2029');
 }
 
+/** 沙箱 iframe 处于隔离源，直接访问 localStorage/sessionStorage 会抛 SecurityError；注入内存版 Storage 兼容卡片脚本。 */
+function buildSandboxStorageShim() {
+  return `<script>(function(){function make(){var d=Object.create(null);var api={getItem:function(k){k=String(k);return k in d?d[k]:null;},setItem:function(k,v){d[String(k)]=String(v);},removeItem:function(k){delete d[String(k)];},clear:function(){d=Object.create(null);},key:function(i){var ks=Object.keys(d);return i>=0&&i<ks.length?ks[i]:null;}};Object.defineProperty(api,'length',{get:function(){return Object.keys(d).length;}});try{return new Proxy(api,{get:function(t,p){if(p in t)return t[p];return typeof p==='string'&&p in d?d[p]:undefined;},set:function(t,p,v){if(p in t){t[p]=v;return true;}d[String(p)]=String(v);return true;},deleteProperty:function(t,p){delete d[String(p)];return true;}});}catch(e){return api;}}function install(name){try{window[name].getItem('__probe__');return;}catch(e){}try{var s=make();Object.defineProperty(window,name,{configurable:true,get:function(){return s;}});}catch(e){}}install('localStorage');install('sessionStorage');})();<\/script>`;
+}
+
 /** 给 HTML 卡片 iframe 注入 Mingle 上下文桥：状态栏卡常用 getChatMessages / getCurrentMessageId 读取 stat_data。 */
 function buildHtmlContextBridge(context) {
   const safe = {
@@ -85,7 +90,7 @@ function buildHtmlContextBridge(context) {
 /** 状态栏 iframe 内部去掉滚动条并统一盒模型，避免卡片出现双滚动条；再注入高度上报脚本。 */
 function withHtmlFrameSetup(source, frameId, context) {
   let out = String(source ?? '');
-  const headInject = `<style>html,body{overflow:hidden!important}*,*::before,*::after{box-sizing:border-box!important}</style>${buildHtmlContextBridge(context)}`;
+  const headInject = `<style>html,body{overflow:hidden!important}*,*::before,*::after{box-sizing:border-box!important}</style>${buildSandboxStorageShim()}${buildHtmlContextBridge(context)}`;
   if (/<head[^>]*>/i.test(out)) out = out.replace(/<head[^>]*>/i, (m) => `${m}${headInject}`);
   else if (/<html[^>]*>/i.test(out)) out = out.replace(/<html[^>]*>/i, (m) => `${m}<head>${headInject}</head>`);
   else out = `${headInject}${out}`;
