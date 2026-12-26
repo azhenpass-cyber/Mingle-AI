@@ -42,7 +42,7 @@ html[data-theme="ink"]{
 
 /* ---------- 基础 ---------- */
 html[data-theme]:not([data-theme="classic"]) body{background:var(--t-bg);color:var(--t-ink)}
-html[data-theme]:not([data-theme="classic"]) ::selection{background:var(--t-accent-soft);color:var(--t-ink)}
+html[data-theme]:not([data-theme="classic"]) ::selection{background:var(--p-seal,var(--t-accent));color:var(--p-seal-ink,var(--t-accent-ink))}
 html[data-theme]:not([data-theme="classic"]) ::-webkit-scrollbar{width:8px;height:8px}
 html[data-theme]:not([data-theme="classic"]) ::-webkit-scrollbar-thumb{background:var(--t-line-strong);border-radius:4px}
 html[data-theme]:not([data-theme="classic"]) ::-webkit-scrollbar-track{background:transparent}

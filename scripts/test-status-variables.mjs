@@ -13,6 +13,7 @@ import {
   usesStatusPlaceholder,
   stripVariableDataTags,
 } from '../src/statusVariables.js';
+import { toSimplifiedChinese, simplifyDeep, simplifyPersona, simplifyWorldBook, simplifyRegexRule } from '../src/chineseConvert.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
@@ -45,13 +46,13 @@ test('extractVariableCalls：引号内括号与 // 注释不干扰', () => {
 });
 
 test('applyVariableCall：set 取第三参数为最新值，支持 add/insert/remove', () => {
-  const state = { 世界: { 時間: '09:15' }, 心之所向: { 好感度: 200 }, 列表: ['a'], 物品: {} };
+  const state = { 世界: { 时间: '09:15' }, 心之所向: { 好感度: 200 }, 列表: ['a'], 物品: {} };
   applyVariableCall(state, { name: 'set', args: ['世界.時間', '09:15', '09:35'] });
   applyVariableCall(state, { name: 'add', args: ['心之所向.好感度', 5] });
   applyVariableCall(state, { name: 'insert', args: ['列表', 'b'] });
   applyVariableCall(state, { name: 'insert', args: ['物品', '鑰匙', 'x'] });
   applyVariableCall(state, { name: 'remove', args: ['列表', 'a'] });
-  assert.equal(state.世界.時間, '09:35');
+  assert.equal(state.世界.时间, '09:35');
   assert.equal(state.心之所向.好感度, 205);
   assert.deepEqual(state.列表, ['b']);
   assert.equal(state.物品.鑰匙, 'x');
@@ -65,7 +66,7 @@ test('applyUpdateVariableText：兼容直接 set(path,value) 与 stat_data. 前�
     _.set('stat_data.世界.時間', '09:15', '09:25');
     _.add('心之所向.好感度', 3);
   </UpdateVariable>`);
-  assert.equal(state.世界.時間, '09:25');
+  assert.equal(state.世界.时间, '09:25');
   assert.equal(state.心之所向.好感度, 3);
 });
 
@@ -79,8 +80,8 @@ test('collectInitialStatData：读取启用世界书的 [InitVar] 停用条目�
   };
   const disabledBook = { enabled: false, entries: [{ name: '[InitVar]', enabled: true, content: '{"bad":1}' }] };
   const init = collectInitialStatData([disabledBook, book]);
-  assert.equal(init.世界.時間, '09:15');
-  assert.equal(init.狐咲.心聲, '初始');
+  assert.equal(init.世界.时间, '09:15');
+  assert.equal(init.狐咲.心声, '初始');
   assert.equal(init.bad, undefined);
   assert.equal(parseInitVarContent('```json\n{"a":1}\n```').a, 1);
 });
@@ -94,8 +95,8 @@ test('buildStatusVariables：合并 InitVar 与多轮 UpdateVariable，得到当
   ];
   const data = buildStatusVariables({ messages, worldBooks, messageId: 'm3' });
   assert.equal(data.messageId, 'm3');
-  assert.equal(data.stat_data.世界.時間, '09:35');
-  assert.equal(data.stat_data.狐咲.當前打扮, '睡衣');
+  assert.equal(data.stat_data.世界.时间, '09:35');
+  assert.equal(data.stat_data.狐咲.当前打扮, '睡衣');
   assert.equal(data.stat_data.心之所向.好感度, 205);
   assert.equal(buildStatusVariables({ messages: [{ role: 'assistant', content: '普通文本' }], worldBooks: [] }), null);
 });
@@ -144,6 +145,41 @@ test('源码检查：角色扮演正文美化（【标签】/“台词”/（动
   assert.match(css, /\.md-rp-quote\{/);
   assert.match(css, /\.message:not\(\.user\) \.message-content\{/);
   assert.match(paper, /html\[data-theme\] \.message:not\(\.user\) \.message-content/);
+});
+
+test('角色卡繁转简：转换卡文本/世界书/正则，保留 id/时间戳/dataURL，状态变量旧繁体路径兼容', () => {
+  assert.equal(toSimplifiedChinese('狀態: 發情中 約三個月後 無 濃烈甜膩'), '状态: 发情中 约三个月后 无 浓烈甜腻');
+  assert.equal(toSimplifiedChinese('狐咲 English 123'), '狐咲 English 123');
+  assert.deepEqual(simplifyDeep({ id: 'id-狀態', createdAt: '狀態', name: '發情期', nested: ['狀態'], avatar: 'data:狀態' }), { id: 'id-狀態', createdAt: '狀態', name: '发情期', nested: ['状态'], avatar: 'data:狀態' });
+  assert.equal(simplifyPersona({ name: '狐咲', systemPrompt: '狀態', id: 'x' }).systemPrompt, '状态');
+  assert.equal(simplifyWorldBook({ entries: [{ content: '{"世界":{"時間":"09:15"}}' }] }).entries[0].content, '{"世界":{"时间":"09:15"}}');
+  assert.equal(simplifyRegexRule({ pattern: '<StatusPlaceHolderImpl/>', replacement: "狀態: '發情中'" }).replacement, "状态: '发情中'");
+  // 旧世界书 [InitVar] 仍是繁体 + 旧消息里的繁体路径/值，也应解析成简体并保持同一套 key
+  const data = buildStatusVariables({
+    worldBooks: [{ enabled: true, entries: [{ name: '[InitVar]', enabled: false, content: '{"世界":{"時間":"09:15"},"狐咲":{"當前打扮":"睡衣"},"心之所向":{"好感度":200}}' }] }],
+    messages: [{ role: 'assistant', content: "<UpdateVariable>_.set('世界.時間','09:15','09:35'); _.add('心之所向.好感度',5);</UpdateVariable>" }],
+  });
+  assert.equal(data.stat_data.世界.时间, '09:35');
+  assert.equal(data.stat_data.狐咲.当前打扮, '睡衣');
+  assert.equal(data.stat_data.心之所向.好感度, 205);
+  assert.equal(data.stat_data.世界.時間, undefined);
+});
+
+test('源码检查：导入/加载时对角色卡/世界书/正则做简体转换（而非仅状态栏渲染时转换）', () => {
+  const app = read('src/App.jsx');
+  const cardimport = read('src/cardimport.js');
+  const status = read('src/statusVariables.js');
+  const paper = read('src/paper.css');
+  const themes = read('src/themes.css');
+  assert.match(cardimport, /simplifyPersona\(rawPersona\)/);
+  assert.match(cardimport, /simplifyWorldBook\(rawWorldBook\)/);
+  assert.match(app, /mergePersonas\(saved\.personas\)\.map\(simplifyPersona\)/);
+  assert.match(app, /normalizeWorldBook\)\.map\(simplifyWorldBook\)/);
+  assert.match(app, /simplifyRegexRules\(saved\.regexRules/);
+  assert.match(app, /simplifyRegexRules\(normalizeRegexImport\(rawCard\)\)/);
+  assert.match(status, /toSimplifiedChinese\(args\[0\]\)/);
+  assert.match(paper, /::selection \{ background: var\(--p-seal\); color: var\(--p-seal-ink\); \}/);
+  assert.ok(!themes.includes('::selection{background:var(--t-accent-soft)'), '选中背景不能继续用 accent-soft');
 });
 
 for (const [name, fn] of tests) {

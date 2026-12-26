@@ -7,6 +7,7 @@ const LibraryCenter = lazy(() => import('./library.jsx').then((module) => ({ def
 const SettingsPage = lazy(() => import('./settings.jsx').then((module) => ({ default: module.SettingsPage })));
 import { applyRegexRules, buildMemoryInfo, normalizeMemory, normalizeRegexImport, normalizeRegexRule } from './texttools.js';
 import { buildStatusVariables, usesStatusPlaceholder } from './statusVariables.js';
+import { simplifyPersona, simplifyWorldBook, simplifyRegexRules } from './chineseConvert.js';
 import { Markdown, stripMarkdown } from './markdown.jsx';
 import { buildChatMessagesWithMeta, mergePersonas, normalizePersona, toCharacterCardV2, toCharacterCardV3 } from './characters.js';
 import { buildRoleGuardRetryMessage, detectReasoningIdentityLeak, detectRoleIdentityLeak, isIdentityMetaQuery } from './roleGuard.js';
@@ -1586,12 +1587,12 @@ export default function App() {
       next.settings.recentImagePresets = Array.isArray(next.settings.recentImagePresets) ? next.settings.recentImagePresets.map(String).filter(Boolean).slice(0, 20) : [];
       next.settings.recentPrompts = Array.isArray(next.settings.recentPrompts) ? next.settings.recentPrompts.map(String).filter(Boolean).slice(0, 10) : [];
       next.settings.promptSnippets = Array.isArray(next.settings.promptSnippets) ? next.settings.promptSnippets : [];
-      next.personas = mergePersonas(saved.personas);
+      next.personas = mergePersonas(saved.personas).map(simplifyPersona);
       next.presets = mergePresets(saved.presets);
       next.settings.defaultPresetId = resolveSessionPreset(next.presets, next.settings.defaultPresetId)?.id || DEFAULT_PRESET_ID;
       next.memories = Array.isArray(saved.memories) ? saved.memories.filter((item) => item && typeof item === 'object').map(normalizeMemory) : [];
-      next.regexRules = Array.isArray(saved.regexRules) ? saved.regexRules.filter((item) => item && typeof item === 'object').map(normalizeRegexRule) : [];
-      next.worldBooks = Array.isArray(saved.worldBooks) ? saved.worldBooks.filter((item) => item && typeof item === 'object').map(normalizeWorldBook) : [];
+      next.regexRules = Array.isArray(saved.regexRules) ? simplifyRegexRules(saved.regexRules.filter((item) => item && typeof item === 'object').map(normalizeRegexRule)) : [];
+      next.worldBooks = Array.isArray(saved.worldBooks) ? saved.worldBooks.filter((item) => item && typeof item === 'object').map(normalizeWorldBook).map(simplifyWorldBook) : [];
       next.appearanceArchives = normalizeAppearanceArchives(saved.appearanceArchives);
       next.workflows = Array.isArray(saved.workflows) ? saved.workflows.map(normalizeWorkflow) : [];
       // 图片缓存：图片文件已持久化，按提示词索引；重启后先对齐聊天图片块，避免重复生图
@@ -3409,7 +3410,7 @@ export default function App() {
     return imported;
   }
   function importRegexRulesFromCard(rawCard) {
-    const rules = normalizeRegexImport(rawCard);
+    const rules = simplifyRegexRules(normalizeRegexImport(rawCard));
     if (!rules.length) return 0;
     const oldRules = stateRef.current.regexRules || [];
     const keys = new Set(oldRules.map((rule) => `${rule.pattern}\u0000${rule.flags}\u0000${rule.replacement}`));

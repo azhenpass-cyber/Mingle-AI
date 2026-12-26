@@ -1,3 +1,4 @@
+import { simplifyPersona, simplifyWorldBook } from './chineseConvert.js';
 import { CHARACTER_COLORS, MAX_EMOTIONS, pickDefaultEmotion } from './characters.js';
 
 /* 解析 SillyTavern / Character Card V2、V3 的 PNG 角色卡：
@@ -838,8 +839,11 @@ export async function normalizeEmotionAssets(persona, options = {}) {
  */
 export async function prepareCardPersona(card, avatarDataUrl = '') {
   const base = cardToPersona(card, avatarDataUrl);
-  const { persona, warnings: assetWarnings } = await normalizeEmotionAssets(base);
-  const worldBook = cardToWorldBook(card, persona.name);
+  const { persona: rawPersona, warnings: assetWarnings } = await normalizeEmotionAssets(base);
+  const rawWorldBook = cardToWorldBook(card, rawPersona.name);
+  // 角色卡统一按简体导入（界面为简体中文；避免卡自带的繁体模板/提示词导致整段回复繁体）。
+  const persona = simplifyPersona(rawPersona);
+  const worldBook = rawWorldBook ? simplifyWorldBook(rawWorldBook) : rawWorldBook;
   const report = describeCardImport(card, persona, worldBook);
   report.warnings = trimReportList([...report.warnings, ...assetWarnings]);
   persona.importReport = report;

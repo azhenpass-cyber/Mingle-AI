@@ -1,3 +1,5 @@
+import { toSimplifiedChinese, simplifyDeep } from './chineseConvert.js';
+
 /**
  * 兼容 SillyTavern 变量卡（MVU）的状态变量解析：
  * - 从世界书 [InitVar] 条目读取初始 stat_data（即使该条目在提示词中停用）；
@@ -210,11 +212,11 @@ function setPath(root, path, value) {
 export function applyVariableCall(state, call) {
   const name = String(call?.name || '').toLowerCase();
   const args = Array.isArray(call?.args) ? call.args : [];
-  const path = typeof args[0] === 'string' ? args[0] : '';
+  const path = typeof args[0] === 'string' ? toSimplifiedChinese(args[0]) : '';
   if (!path) return state;
   if (name === 'set') {
     // 变量卡常见写法：_.set('path', 'old', 'new')；也兼容 _.set('path', value)。
-    const value = args.length >= 3 ? args[2] : args[1];
+    const value = simplifyDeep(args.length >= 3 ? args[2] : args[1]);
     setPath(state, path, value);
     return state;
   }
@@ -230,21 +232,22 @@ export function applyVariableCall(state, call) {
       const current = getPath(state, path);
       const target = current && typeof current === 'object' && !Array.isArray(current) ? current : {};
       if (target !== current) setPath(state, path, target);
-      target[String(args[1])] = args[2];
+      target[toSimplifiedChinese(String(args[1]))] = simplifyDeep(args[2]);
       return state;
     }
     const current = getPath(state, path);
-    if (Array.isArray(current)) current.push(args[1]);
-    else setPath(state, path, [args[1]]);
+    if (Array.isArray(current)) current.push(simplifyDeep(args[1]));
+    else setPath(state, path, [simplifyDeep(args[1])]);
     return state;
   }
   if (name === 'remove' || name === 'delete') {
     const current = getPath(state, path);
     if (Array.isArray(current)) {
-      const index = current.findIndex((item) => item === args[1] || String(item) === String(args[1]));
+      const targetItem = simplifyDeep(args[1]);
+      const index = current.findIndex((item) => item === targetItem || String(item) === String(targetItem));
       if (index >= 0) current.splice(index, 1);
     } else if (current && typeof current === 'object') {
-      delete current[String(args[1])];
+      delete current[toSimplifiedChinese(String(args[1]))];
     }
     return state;
   }
@@ -321,7 +324,7 @@ export function collectInitialStatData(worldBooks) {
       if (!isInitVarEntry(entry)) continue;
       const parsed = parseInitVarContent(entry.content);
       if (!parsed) continue;
-      state = deepMerge(state, parsed);
+      state = deepMerge(state, simplifyDeep(parsed));
       found = true;
     }
   }
@@ -345,7 +348,7 @@ export function buildStatusVariables({ messages = [], worldBooks = [], messageId
     if (JSON.stringify(state) !== before) hasOps = true;
   }
   const hasData = Boolean(initial) || hasOps;
-  return hasData ? { stat_data: state, messageId: String(messageId || '') } : null;
+  return hasData ? { stat_data: simplifyDeep(state), messageId: String(messageId || '') } : null;
 }
 
 /** 判断会话/角色是否使用 MVU 变量卡状态栏占位符（仅这类卡才注入变量数据与补状态栏）。 */
