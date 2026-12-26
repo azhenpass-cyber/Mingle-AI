@@ -336,7 +336,7 @@ export function collectInitialStatData(worldBooks) {
  * 初始值来自 [InitVar]，再按消息顺序应用所有 <UpdateVariable>。
  * 返回值直接作为 iframe 的 stat_data；没有任何变量数据时返回 null。
  */
-export function buildStatusVariables({ messages = [], worldBooks = [], messageId = '' } = {}) {
+export function buildStatusVariables({ messages = [], worldBooks = [], messageId = '', userName = '', charName = '' } = {}) {
   const initial = collectInitialStatData(worldBooks);
   let state = initial ? cloneJsonValue(initial) : {};
   let hasOps = false;
@@ -348,7 +348,25 @@ export function buildStatusVariables({ messages = [], worldBooks = [], messageId
     if (JSON.stringify(state) !== before) hasOps = true;
   }
   const hasData = Boolean(initial) || hasOps;
-  return hasData ? { stat_data: simplifyDeep(state), messageId: String(messageId || '') } : null;
+  let finalState = simplifyDeep(state);
+  if (userName || charName) {
+    const replaceMacros = (value) => {
+      if (typeof value === 'string') {
+        return value
+          .replace(/\{\{\s*user\s*\}\}/gi, () => String(userName || '你'))
+          .replace(/\{\{\s*char\s*\}\}/gi, () => String(charName || '角色'));
+      }
+      if (Array.isArray(value)) return value.map(replaceMacros);
+      if (value && typeof value === 'object') {
+        const out = {};
+        for (const [key, item] of Object.entries(value)) out[key] = replaceMacros(item);
+        return out;
+      }
+      return value;
+    };
+    finalState = replaceMacros(finalState);
+  }
+  return hasData ? { stat_data: finalState, messageId: String(messageId || '') } : null;
 }
 
 /** 判断会话/角色是否使用 MVU 变量卡状态栏占位符（仅这类卡才注入变量数据与补状态栏）。 */

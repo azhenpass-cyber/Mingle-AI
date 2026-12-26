@@ -8,6 +8,7 @@ const SettingsPage = lazy(() => import('./settings.jsx').then((module) => ({ def
 import { applyRegexRules, buildMemoryInfo, normalizeMemory, normalizeRegexImport, normalizeRegexRule } from './texttools.js';
 import { buildStatusVariables, usesStatusPlaceholder } from './statusVariables.js';
 import { simplifyPersona, simplifyWorldBook, simplifyRegexRules } from './chineseConvert.js';
+import { migrateCardScopes, regexRulesForPersona, scopedWorldBooksForPersona } from './cardScope.js';
 import { Markdown, stripMarkdown } from './markdown.jsx';
 import { buildChatMessagesWithMeta, mergePersonas, normalizePersona, toCharacterCardV2, toCharacterCardV3 } from './characters.js';
 import { buildRoleGuardRetryMessage, detectReasoningIdentityLeak, detectRoleIdentityLeak, isIdentityMetaQuery } from './roleGuard.js';
@@ -154,8 +155,9 @@ function buildChatPromptProjection({ st, session, persona, history, draftText, a
   }
   const preset = resolveSessionPreset(st.presets, session.presetId);
   const worldbookOptions = worldbookOptionsOf(st);
+  const projectionWorldBooks = scopedWorldBooksForPersona(st.worldBooks, persona, st.personas);
   const worldbookDetail = buildWorldInfoDetailed(
-    st.worldBooks,
+    projectionWorldBooks,
     effectiveHistory,
     { charName: persona.name, userName: st.settings.userName || '你' },
     { ...worldbookOptions, charName: persona.name || '角色', userName: st.settings.userName || '你' },
@@ -402,6 +404,8 @@ export default function App() {
   const current = state.sessions.find((item) => item.id === sessionId) || null;
   currentRef.current = current;
   const persona = state.personas.find((item) => item.id === (current?.personaId || personaId)) || state.personas[0] || null;
+  // 世界书按角色卡隔离：只显示/使用当前角色卡绑定世界书与共享世界书，避免上一张卡的世界书串进来。
+  const conversationWorldBooks = scopedWorldBooksForPersona(state.worldBooks || [], persona, state.personas || []);
   const activeProvider = resolveChatProvider(state, current);
   const activeImageProvider = resolveImageProvider(state);
 
@@ -1593,6 +1597,12 @@ export default function App() {
       next.memories = Array.isArray(saved.memories) ? saved.memories.filter((item) => item && typeof item === 'object').map(normalizeMemory) : [];
       next.regexRules = Array.isArray(saved.regexRules) ? simplifyRegexRules(saved.regexRules.filter((item) => item && typeof item === 'object').map(normalizeRegexRule)) : [];
       next.worldBooks = Array.isArray(saved.worldBooks) ? saved.worldBooks.filter((item) => item && typeof item === 'object').map(normalizeWorldBook).map(simplifyWorldBook) : [];
+      {
+        const scoped = migrateCardScopes({ personas: next.personas, worldBooks: next.worldBooks, regexRules: next.regexRules });
+        next.personas = scoped.personas;
+        next.worldBooks = scoped.worldBooks;
+        next.regexRules = scoped.regexRules;
+      }
       next.appearanceArchives = normalizeAppearanceArchives(saved.appearanceArchives);
       next.workflows = Array.isArray(saved.workflows) ? saved.workflows.map(normalizeWorkflow) : [];
       // 图片缓存：图片文件已持久化，按提示词索引；重启后先对齐聊天图片块，避免重复生图
@@ -3409,13 +3419,13 @@ export default function App() {
     setToast(`已导入角色「${imported.name}」。`);
     return imported;
   }
-  function importRegexRulesFromCard(rawCard) {
-    const rules = simplifyRegexRules(normalizeRegexImport(rawCard));
+  function importRegexRulesFromCard(rawCard, personaId = '') {
+    const rules = simplifyRegexRules(normalizeRegexImport(rawCard)).map((rule) => (personaId ? { ...rule, personaId } : rule));
     if (!rules.length) return 0;
     const oldRules = stateRef.current.regexRules || [];
-    const keys = new Set(oldRules.map((rule) => `${rule.pattern}\u0000${rule.flags}\u0000${rule.replacement}`));
+    const keys = new Set(oldRules.map((rule) => `${rule.personaId || ''}\u0000${rule.pattern}\u0000${rule.flags}\u0000${rule.replacement}`));
     const fresh = rules.filter((rule) => {
-      const key = `${rule.pattern}\u0000${rule.flags}\u0000${rule.replacement}`;
+      const key = `${rule.personaId || ''}\u0000${rule.pattern}\u0000${rule.flags}\u0000${rule.replacement}`;
       if (keys.has(key)) return false;
       keys.add(key);
       return true;
@@ -3487,7 +3497,7 @@ export default function App() {
       worldBooks: old.worldBooks.map((book) => (book.id === bookId ? { ...book, enabled: Boolean(enabled) } : book)),
     }));
   }
-  function importWorldBook(raw, filename = '') {
+  function importWorldBook(raw, filename = '', personaId = '') {
     if (!raw || typeof raw !== 'object') throw new Error('世界书文件格式不正确。');
     const fallbackName = String(filename || '').replace(/\.json$/i, '').trim();
     const hasEntries = Array.isArray(raw.entries) || (raw.entries && typeof raw.entries === 'object') || Array.isArray(raw);
@@ -3499,9 +3509,11 @@ export default function App() {
     const baseBook = Array.isArray(raw)
       ? { name: fallbackName || '导入的世界书', entries: raw }
       : { ...raw, ...(raw.name ? {} : { name: fallbackName || '导入的世界书' }) };
-    const imported = normalizeWorldBook({ ...baseBook, id: id(), builtin: false, createdAt: stamp(), updatedAt: stamp() });
+    const imported = simplifyWorldBook(normalizeWorldBook({ ...baseBook, ...(personaId ? { personaId } : {}), id: id(), builtin: false, createdAt: stamp(), updatedAt: stamp() }));
     // 角色卡自带世界书/带明确 enabled 的书按文件状态；普通世界书文件默认仍不启用
     if (explicitEnabled !== null) imported.enabled = explicitEnabled;
+    // 角色卡自带世界书是绑定本卡的，导入时自动帮用户挂上启用；其它卡的世界书不会自动挂到新卡。
+    if (personaId) imported.enabled = true;
     setState((old) => ({ ...old, worldBooks: [...old.worldBooks, imported] }));
     const size = summarizeWorldBookSize(imported);
     const sizeNote = size.overWarn
@@ -3603,8 +3615,9 @@ export default function App() {
       // 会话必须带有有效预设；缺失时顺手写回默认预设，确保后续界面一致
       setTimeout(() => updateSession(sessionNow.id, { presetId: preset.id }), 0);
     }
+    const scopedWorldBooks = scopedWorldBooksForPersona(stNow.worldBooks, personaObj || resolvePersona(stNow, sessionNow), stNow.personas);
     const worldbookDetail = buildWorldInfoDetailed(
-      stNow.worldBooks,
+      scopedWorldBooks,
       effectiveHistory,
       { charName: personaObj?.name, userName: stNow.settings.userName || '你' },
       {
@@ -3621,7 +3634,7 @@ export default function App() {
       : null;
     const canGenerateImages = Boolean(imageProvider) && (imageProvider.kind !== 'comfyui' || Boolean(imageWorkflow) || Boolean(imageProvider.workflow));
     const chatImageCount = stNow.settings.chatImageCount ?? 'auto';
-    const imageAppearances = collectCharacterAppearances(stNow.worldBooks, stNow.settings);
+    const imageAppearances = collectCharacterAppearances(scopedWorldBooks, stNow.settings);
     // T34：当前 persona 的角色外观档案；聊天系统块与配图指令都使用它（旧外观前缀不再拼进 prompt）。
     const archivePersona = resolvePersona(stNow, sessionNow);
     const appearanceArchive = archivePersona?.id ? (stNow.appearanceArchives?.[archivePersona.id] || null) : null;
@@ -3719,7 +3732,7 @@ export default function App() {
           scanDepthMixed: Boolean(worldbookDetail.scanDepthMixed),
           budgetMixed: Boolean(worldbookDetail.budgetMixed),
         },
-        worldBooks: (stNow.worldBooks || []).map((book) => ({ name: book.name || '未命名世界书', enabled: book.enabled !== false, entries: (book.entries || []).filter((entry) => entry.enabled !== false).length })),
+        worldBooks: scopedWorldBooks.map((book) => ({ name: book.name || '未命名世界书', enabled: book.enabled !== false, entries: (book.entries || []).filter((entry) => entry.enabled !== false).length })),
         memories: memories || '',
         longMemory,
         regexRules: (stNow.regexRules || []).map((rule) => ({ name: rule.name || '未命名规则', enabled: rule.enabled !== false })),
@@ -4857,15 +4870,15 @@ export default function App() {
     let worldBooks = Array.isArray(st.worldBooks) ? st.worldBooks.slice() : [];
     let regexRules = Array.isArray(st.regexRules) ? st.regexRules.slice() : [];
     if (payload?.worldBook && typeof payload.worldBook === 'object') {
-      const wb = normalizeWorldBook({ ...payload.worldBook, id: id(), builtin: false, createdAt: stamp(), updatedAt: stamp() });
+      const wb = simplifyWorldBook(normalizeWorldBook({ ...payload.worldBook, personaId: targetPersona.id, enabled: true, id: id(), builtin: false, createdAt: stamp(), updatedAt: stamp() }));
       worldBooks = [...worldBooks, wb];
     }
     if (payload?.card && typeof payload.card === 'object') {
-      const rules = normalizeRegexImport(payload.card) || [];
+      const rules = (simplifyRegexRules(normalizeRegexImport(payload.card) || [])).map((rule) => ({ ...rule, personaId: targetPersona.id }));
       if (rules.length) {
-        const keys = new Set(regexRules.map((rule) => `${rule.pattern}\u0000${rule.flags}\u0000${rule.replacement}`));
+        const keys = new Set(regexRules.map((rule) => `${rule.personaId || ''}\u0000${rule.pattern}\u0000${rule.flags}\u0000${rule.replacement}`));
         const fresh = rules.filter((rule) => {
-          const key = `${rule.pattern}\u0000${rule.flags}\u0000${rule.replacement}`;
+          const key = `${rule.personaId || ''}\u0000${rule.pattern}\u0000${rule.flags}\u0000${rule.replacement}`;
           if (keys.has(key)) return false;
           keys.add(key);
           return true;
@@ -6315,9 +6328,10 @@ export default function App() {
       return statusVarsCacheRef.current.sessionId === current.id ? statusVarsCacheRef.current.data : null;
     }
     const last = messages[messages.length - 1];
-    const key = `${current.id}:${messages.length}:${last?.id || ''}:${String(last?.content || '').length}:${state.worldBooks?.length || 0}`;
+    const scopedBooks = scopedWorldBooksForPersona(state.worldBooks || [], persona, state.personas || []);
+    const key = `${current.id}:${persona?.id || ''}:${messages.length}:${last?.id || ''}:${String(last?.content || '').length}:${scopedBooks.length}`;
     if (statusVarsCacheRef.current.key !== key) {
-      const data = buildStatusVariables({ messages, worldBooks: state.worldBooks || [], messageId: last?.id || '' });
+      const data = buildStatusVariables({ messages, worldBooks: scopedBooks, messageId: last?.id || '', userName: state.settings.userName || '你', charName: persona?.name || '' });
       statusVarsCacheRef.current = { sessionId: current.id, key, data };
     }
     return statusVarsCacheRef.current.data;
@@ -6359,7 +6373,7 @@ export default function App() {
       {segments.map((segment, i) => {
         if (segment.type === 'text') {
           if (!segment.text.trim()) return null;
-          return <Markdown key={`${message.id}-t-${i}`} content={applyRegexRules(segment.text, state.regexRules)} renderHtml={state.settings.renderHtmlBlocks !== false && !message.streaming} htmlContext={statusVars ? { messageId: message.id, stat_data: statusVars.stat_data } : null} />;
+          return <Markdown key={`${message.id}-t-${i}`} content={applyRegexRules(segment.text, regexRulesForPersona(state.regexRules, persona?.id))} renderHtml={state.settings.renderHtmlBlocks !== false && !message.streaming} htmlContext={statusVars ? { messageId: message.id, stat_data: statusVars.stat_data } : null} />;
         }
         return renderChatImageBlock(message, i, segment.block, blocks[segment.index]);
       })}
@@ -6383,7 +6397,7 @@ export default function App() {
       {showLatestPanels && <div className="msg-preset-panels">
         {visiblePanels.map((panel, index) => <details className="msg-preset-panel" key={`${message.id}-panel-${index}`}>
           <summary>{panel.title}{panel.partial ? '（未完成）' : ''}</summary>
-          <div className="msg-preset-panel-body">{applyRegexRules(panel.body, state.regexRules)}</div>
+          <div className="msg-preset-panel-body">{applyRegexRules(panel.body, regexRulesForPersona(state.regexRules, persona?.id))}</div>
         </details>)}
       </div>}
       {showInlineContinue && <div className="inline-continue-row">

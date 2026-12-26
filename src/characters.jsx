@@ -182,8 +182,8 @@ export function CharacterCenter({ personas, providers, currentPersonaId, userNam
         const imported = await onImport(persona);
         if (imported?.id) setSelectedId(imported.id);
         let savedBook = null;
-        if (worldBook && onImportWorldBook) savedBook = await onImportWorldBook(worldBook);
-        const regexCount = onImportRegex?.(card) || 0;
+        if (worldBook && onImportWorldBook) savedBook = await onImportWorldBook(worldBook, '', imported?.id);
+        const regexCount = onImportRegex?.(card, imported?.id) || 0;
         onToast?.(importToastMessage(persona, report, worldBook, savedBook) + (regexCount ? ` 同时导入 ${regexCount} 条角色卡正则规则。` : ''));
         return;
       }
@@ -193,8 +193,8 @@ export function CharacterCenter({ personas, providers, currentPersonaId, userNam
         const imported = await onImport(persona);
         if (imported?.id) setSelectedId(imported.id);
         let savedBook = null;
-        if (worldBook && onImportWorldBook) savedBook = await onImportWorldBook(worldBook);
-        const regexCount = onImportRegex?.(card) || 0;
+        if (worldBook && onImportWorldBook) savedBook = await onImportWorldBook(worldBook, '', imported?.id);
+        const regexCount = onImportRegex?.(card, imported?.id) || 0;
         onToast?.(importToastMessage(persona, report, worldBook, savedBook) + (regexCount ? ` 同时导入 ${regexCount} 条角色卡正则规则。` : ''));
         return;
       }
@@ -212,8 +212,8 @@ export function CharacterCenter({ personas, providers, currentPersonaId, userNam
           const imported = await onImport(persona);
           if (imported?.id) setSelectedId(imported.id);
           let savedBook = null;
-          if (worldBook && onImportWorldBook) savedBook = await onImportWorldBook(worldBook);
-          const regexCount = onImportRegex?.(entry) || 0;
+          if (worldBook && onImportWorldBook) savedBook = await onImportWorldBook(worldBook, '', imported?.id);
+          const regexCount = onImportRegex?.(entry, imported?.id) || 0;
           lastImported = imported;
           lastToast = importToastMessage(persona, report, worldBook, savedBook) + (regexCount ? ` 同时导入 ${regexCount} 条角色卡正则规则。` : '');
         } else if (entry.name) {

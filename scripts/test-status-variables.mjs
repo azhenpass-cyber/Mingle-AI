@@ -13,7 +13,9 @@ import {
   usesStatusPlaceholder,
   stripVariableDataTags,
 } from '../src/statusVariables.js';
-import { toSimplifiedChinese, simplifyDeep, simplifyPersona, simplifyWorldBook, simplifyRegexRule } from '../src/chineseConvert.js';
+import { toSimplifiedChinese, simplifyDeep, simplifyPersona, simplifyWorldBook, simplifyRegexRule, simplifyRegexRules } from '../src/chineseConvert.js';
+import { migrateCardScopes, regexRulesForPersona, scopedWorldBooksForPersona, inferWorldBookOwnerId } from '../src/cardScope.js';
+import { applyRegexRules } from '../src/texttools.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
@@ -55,7 +57,7 @@ test('applyVariableCall：set 取第三参数为最新值，支持 add/insert/re
   assert.equal(state.世界.时间, '09:35');
   assert.equal(state.心之所向.好感度, 205);
   assert.deepEqual(state.列表, ['b']);
-  assert.equal(state.物品.鑰匙, 'x');
+  assert.equal(state.物品.钥匙, 'x');
   assert.equal(applyVariableCall(state, { name: 'set', args: ['简单', 'v'] }).简单, 'v');
 });
 
@@ -180,6 +182,69 @@ test('源码检查：导入/加载时对角色卡/世界书/正则做简体转�
   assert.match(status, /toSimplifiedChinese\(args\[0\]\)/);
   assert.match(paper, /::selection \{ background: var\(--p-seal\); color: var\(--p-seal-ink\); \}/);
   assert.ok(!themes.includes('::selection{background:var(--t-accent-soft)'), '选中背景不能继续用 accent-soft');
+});
+
+test('角色卡隔离：世界书/正则按卡归属，其它卡的模板与 InitVar 不串入当前会话', () => {
+  const personas = [
+    { id: 'p-hu', name: '我的狐狸美母' },
+    { id: 'p-sis', name: '姊姊与她的女儿' },
+    { id: 'p-star', name: '星澄学园' },
+  ];
+  const worldBooks = [
+    { id: 'w-hu', name: '-狐狸美母2', enabled: true, entries: [{ name: '[InitVar]', enabled: false, content: JSON.stringify({ 世界: { 时间: '09:15' }, 狐咲: { 心声: '狐' } }) }] },
+    { id: 'w-sis', name: '-姊姊与她的女儿', enabled: true, entries: [{ name: '[InitVar]', enabled: false, content: JSON.stringify({ 世界: { 时间: '09:00' }, 彩音: { 心声: '姊' } }) }] },
+    { id: 'w-star', name: '星澄学园_世界书_核心卡合并优化版', enabled: true, entries: [] },
+    { id: 'w-shared', name: '生图词库', enabled: true, entries: [] },
+  ];
+  assert.equal(inferWorldBookOwnerId(worldBooks[0], personas), 'p-hu');
+  assert.equal(inferWorldBookOwnerId(worldBooks[1], personas), 'p-sis');
+  assert.equal(inferWorldBookOwnerId(worldBooks[3], personas), '');
+  const sisBooks = scopedWorldBooksForPersona(worldBooks, personas[1], personas);
+  assert.ok(sisBooks.some((b) => b.id === 'w-sis'));
+  assert.ok(sisBooks.some((b) => b.id === 'w-shared'));
+  assert.ok(!sisBooks.some((b) => b.id === 'w-hu'));
+  assert.ok(!sisBooks.some((b) => b.id === 'w-star'));
+
+  const rules = simplifyRegexRules([
+    { id: 'r1', name: '状态栏', pattern: '<StatusPlaceHolderImpl/>', replacement: '<div>狐咲状态</div>', flags: 'g', enabled: true },
+    { id: 'r2', name: '对 AI 隐藏状态栏', pattern: '<StatusPlaceHolderImpl/>', replacement: '', flags: 'g', enabled: true },
+    { id: 'r3', name: '去除变量更新', pattern: '<UpdateVariable>[\s\S]*?</UpdateVariable>', replacement: '', flags: 'gm', enabled: true },
+    { id: 'r4', name: '状态栏', pattern: '<StatusPlaceHolderImpl/>', replacement: '<div>彩音状态</div>', flags: 'g', enabled: true },
+  ]);
+  const migrated = migrateCardScopes({ personas, worldBooks, regexRules: rules });
+  const huRule = migrated.regexRules.find((r) => r.id === 'r1');
+  const sisRule = migrated.regexRules.find((r) => r.id === 'r4');
+  const hideRule = migrated.regexRules.find((r) => r.id === 'r2');
+  assert.equal(huRule.personaId, 'p-hu');
+  assert.equal(sisRule.personaId, 'p-sis');
+  assert.equal(hideRule.promptOnly, true);
+  const sisActive = regexRulesForPersona(migrated.regexRules, 'p-sis');
+  assert.ok(!sisActive.some((r) => r.id === 'r1'));
+  assert.ok(sisActive.some((r) => r.id === 'r4'));
+  assert.equal(applyRegexRules('正文<StatusPlaceHolderImpl/>', sisActive).includes('彩音'), true);
+  assert.equal(applyRegexRules('正文<StatusPlaceHolderImpl/>', sisActive).includes('狐咲'), false);
+  assert.equal(applyRegexRules('<StatusPlaceHolderImpl/>', sisActive).includes('<div>彩音状态</div>'), true);
+  const sisStatus = buildStatusVariables({ messages: [{ role: 'assistant', content: '开场<StatusPlaceHolderImpl/>' }], worldBooks: sisBooks });
+  assert.equal(sisStatus.stat_data.彩音.心声, '姊');
+  assert.equal(sisStatus.stat_data.狐咲, undefined);
+});
+
+test('源码检查：按角色卡隔离正则/世界书/状态变量（不串卡）', () => {
+  const app = read('src/App.jsx');
+  const characters = read('src/characters.jsx');
+  const cardImport = read('src/cardimport.js');
+  const scope = read('src/cardScope.js');
+  assert.match(app, /migrateCardScopes\(\{ personas: next\.personas/);
+  assert.match(app, /scopedWorldBooksForPersona\(st\.worldBooks, persona, st\.personas\)/);
+  assert.match(app, /scopedWorldBooksForPersona\(stNow\.worldBooks/);
+  assert.match(app, /scopedWorldBooksForPersona\(state\.worldBooks \|\| \[\], persona/);
+  assert.match(app, /applyRegexRules\(segment\.text, regexRulesForPersona\(state\.regexRules, persona\?\.id\)\)/);
+  assert.match(app, /function importRegexRulesFromCard\(rawCard, personaId = ''\)/);
+  assert.match(app, /function importWorldBook\(raw, filename = '', personaId = ''\)/);
+  assert.match(characters, /onImportWorldBook\(worldBook, '', imported\?\.id\)/);
+  assert.match(characters, /onImportRegex\?\.\(card, imported\?\.id\)/);
+  assert.match(cardImport, /simplifyPersona/);
+  assert.ok(scope.includes('promptOnly: true'));
 });
 
 for (const [name, fn] of tests) {

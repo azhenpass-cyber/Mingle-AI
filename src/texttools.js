@@ -18,6 +18,9 @@ export function normalizeRegexRule(raw) {
     replacement: String(r.replacement ?? ''),
     flags: cleanFlags(r.flags),
     enabled: r.enabled === undefined ? true : Boolean(r.enabled),
+    ...(typeof r.personaId === 'string' && r.personaId ? { personaId: r.personaId } : {}),
+    ...(r.markdownOnly === true ? { markdownOnly: true } : {}),
+    ...(r.promptOnly === true ? { promptOnly: true } : {}),
   };
 }
 
@@ -82,6 +85,9 @@ export function normalizeRegexImport(raw) {
         replacement: item.replacement ?? item.replaceString ?? item.replace_string ?? item.replace ?? '',
         flags,
         enabled,
+        ...(typeof item.personaId === 'string' && item.personaId ? { personaId: item.personaId } : {}),
+        ...(item.markdownOnly === true ? { markdownOnly: true } : {}),
+        ...(item.promptOnly === true ? { promptOnly: true } : {}),
       }));
     }
   }
@@ -101,6 +107,7 @@ export function applyRegexRules(text, rules) {
   if (!out || !Array.isArray(rules) || !rules.length) return out;
   for (const rule of rules) {
     if (!rule || rule.enabled === false || !rule.pattern) continue;
+    if (rule.promptOnly === true && rule.markdownOnly !== true) continue;
     if (regexRuleError(rule)) continue;
     try { out = out.replace(new RegExp(rule.pattern, cleanFlags(rule.flags)), String(rule.replacement ?? '')); }
     catch { /* 无效规则直接跳过，不影响消息显示 */ }
