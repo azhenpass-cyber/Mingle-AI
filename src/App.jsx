@@ -305,7 +305,6 @@ export default function App() {
   // 输入区辅助面板：'' | 'appearance' | 'quick'（默认收起，从输入框底栏图标点开，给聊天区腾出高度）。
   const [composerPanel, setComposerPanel] = useState('');
   const composerTextareaRef = useRef(null);
-  const autoImageFillRef = useRef(new Set());
   const [requestPreview, setRequestPreview] = useState(null);
   const [selectionTool, setSelectionTool] = useState(null);
   const [rewriteDialog, setRewriteDialog] = useState(null);
@@ -2792,25 +2791,6 @@ export default function App() {
           ...(archiveAfter && archiveKey ? { appearanceArchives: { ...(old.appearanceArchives || {}), [archiveKey]: archiveAfter } } : {}),
         }));
         setAppearanceBarOpen(false);
-        const shortfallCount = expectedImages && parsedBlocks.length < expectedImages ? expectedImages - parsedBlocks.length : 0;
-        if (!needImageReview && !imageDryRun && shortfallCount > 0) {
-          // 数量不足自动补图，不再等用户手动点“补足剩余 N 张”
-          const autoKey = `${mid}:${parsedBlocks.length}`;
-          if (!autoImageFillRef.current.has(autoKey)) {
-            autoImageFillRef.current.add(autoKey);
-            setTimeout(() => {
-              if (currentRef.current?.id !== sid) return;
-              const stLatest = stateRef.current;
-              const sessionLatest = stLatest.sessions.find((item) => item.id === sid);
-              const msgLatest = sessionLatest?.messages.find((item) => item.id === mid);
-              if (!msgLatest?.imageShortfall) return;
-              // T36：本轮没有外观块（过滤/截断/漏块）时不自动补图，避免继续用旧服装档案生成冲突图片。
-              if (msgLatest.appearanceStale) return;
-              if (looksLikeImageRefusal(stripAppearanceBlock(String(msgLatest.content || '')))) return;
-              fillMissingImages(msgLatest);
-            }, 900);
-          }
-        }
         if (needImageReview) {
           setImagePromptDialog({
             kind: 'pending',
@@ -4153,7 +4133,7 @@ export default function App() {
           continue;
         }
         if (looksLikeImageRefusal(String(res.content))) {
-          lastError = '模型拒绝补图，已停止自动补图。';
+          lastError = '模型拒绝补图，已停止补图。';
           break;
         }
         const found = parseImageFillBlocks(String(res.content))
@@ -6390,7 +6370,8 @@ export default function App() {
     const consumedImageIndexes = new Set(segments.filter((segment) => segment.type === 'image').map((segment) => segment.index));
     const expectedImages = Math.max(0, Number(message.imageExpected || message.imageShortfall?.expected || 0));
     const missingImages = Math.max(0, expectedImages - blocks.length);
-    const showInlineContinue = message.role === 'assistant' && !message.streaming && (message.stopped || message.truncated) && regenerableId === message.id;
+    // 截断/停止的回复始终显示续写入口（不限制是否为最后一条，可反复续写）。
+    const showInlineContinue = message.role === 'assistant' && !message.streaming && (message.stopped || message.truncated);
     const auxBreak = showInlineContinue ? unclosedAuxTag(rawContent) : null;
     const visiblePanels = consumeOptionsPanel ? panels.filter((panel) => panel.tag !== 'options') : panels;
     const showLatestPanels = visiblePanels.length > 0 && (regenerableId === message.id || message.streaming);
@@ -6904,7 +6885,7 @@ export default function App() {
                   return snapshot ? <button title="查看本轮发送给模型的内容" onClick={() => setRequestPreview(snapshot)}><FileText size={14} /></button> : null;
                 })()}
                 {(message.role === 'assistant' || message.role === 'error') && !message.greeting && regenerableId === message.id && <button title="重新生成" onClick={() => regenerate(message)}><WandSparkles size={14} /></button>}
-                {message.role === 'assistant' && !message.greeting && regenerableId === message.id && (message.stopped || message.truncated) && <button title="继续生成" onClick={() => continueGeneration(message)}><Play size={14} /></button>}
+                {message.role === 'assistant' && !message.greeting && (message.stopped || message.truncated) && <button title="继续生成" onClick={() => continueGeneration(message)}><Play size={14} /></button>}
                 {message.role === 'assistant' && <button title={speakingId === message.id ? '停止朗读' : '朗读'} onClick={() => speak(message)}>{speakingId === message.id ? <VolumeX size={14} /> : <Volume2 size={14} />}</button>}
                 {message.role === 'user' && <button title="编辑并重发" onClick={() => beginEditMessage(message)}><Pencil size={14} /></button>}
                 {message.role !== 'error' && !message.greeting && <button title="从此消息分支新对话" onClick={() => branchFromMessage(message)}><GitBranch size={14} /></button>}

@@ -337,6 +337,16 @@ test('沙箱 Storage 兼容：iframe 无 allow-same-origin 时注入内存 local
   assert.ok(md.includes("iframe.setAttribute('sandbox', 'allow-scripts')"), '仍只授予 allow-scripts');
 });
 
+test('回归检查：取消自动补图（仅手动按钮触发），截断/停止消息始终显示续写', () => {
+  const app = read('src/App.jsx');
+  assert.equal(/if \(!msgLatest\?\.imageShortfall\) return;[\s\S]{0,120}fillMissingImages\(msgLatest\)/.test(app), false, '不应再自动调用 fillMissingImages');
+  assert.equal(app.includes('数量不足自动补图'), false);
+  assert.match(app, /onClick=\{\(\) => fillMissingImages\(message\)\}/);
+  // 续写入口不依赖 regenerableId（最后一条消息）限制
+  assert.match(app, /const showInlineContinue = message\.role === 'assistant' && !message\.streaming && \(message\.stopped \|\| message\.truncated\);/);
+  assert.match(app, /message\.role === 'assistant' && !message\.greeting && \(message\.stopped \|\| message\.truncated\) && <button title="继续生成"/);
+});
+
 for (const [name, fn] of tests) {
   try {
     await fn();
