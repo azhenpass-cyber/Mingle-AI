@@ -475,7 +475,7 @@ test('appCore: 正则 HTML 开关与预设「设为默认」菜单接入检查',
   assert.ok(drawer.includes('renderHtml={state?.settings?.renderHtmlBlocks !== false && !streaming}'));
 
   // markdown 支持按 html 代码块渲染；内容/开关变化时从原始 HTML 重建 DOM。
-  assert.ok(markdown.includes('export function Markdown({ content, renderHtml = true })'));
+  assert.ok(markdown.includes('export function Markdown({ content, renderHtml = true, htmlContext = null })'));
   assert.ok(markdown.includes('/^(html|htm)$/i.test(lang)'));
   assert.ok(markdown.includes('root.innerHTML = html;'));
 });

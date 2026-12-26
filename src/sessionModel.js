@@ -1,3 +1,5 @@
+import { stripVariableDataTags } from './statusVariables.js';
+
 /** 会话 / 消息相关的纯函数：归一化、摘要、预览等，不依赖 React，不读写持久化状态。 */
 
 export const newSessionId = () => (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : `id-${Date.now()}-${Math.random().toString(16).slice(2)}`);
@@ -129,7 +131,7 @@ export function sessionPreviewOf(session, queryText = '') {
   const q = String(queryText || '').trim().toLowerCase();
   if (q) {
     for (const message of messages) {
-      const raw = String(message.content || '');
+      const raw = stripVariableDataTags(String(message.content || ''));
       const index = raw.toLowerCase().indexOf(q);
       if (index < 0) continue;
       const start = Math.max(0, index - 20);
@@ -142,5 +144,5 @@ export function sessionPreviewOf(session, queryText = '') {
       };
     }
   }
-  return { hit: false, text: String(messages.at(-1)?.content || '').replace(/\s+/g, ' ').trim() || '开始一段新对话' };
+  return { hit: false, text: stripVariableDataTags(String(messages.at(-1)?.content || '')).replace(/\s+/g, ' ').trim() || '开始一段新对话' };
 }

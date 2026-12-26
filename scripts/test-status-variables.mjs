@@ -1,0 +1,145 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  parseVariableLiteral,
+  extractVariableCalls,
+  applyVariableCall,
+  applyUpdateVariableText,
+  parseInitVarContent,
+  collectInitialStatData,
+  buildStatusVariables,
+  usesStatusPlaceholder,
+  stripVariableDataTags,
+} from '../src/statusVariables.js';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
+let passed = 0;
+const tests = [];
+const test = (name, fn) => tests.push([name, fn]);
+
+test('parseVariableLiteral：字符串/数字/布尔/数组/对象安全解析，不执行 JS', () => {
+  assert.equal(parseVariableLiteral("'你好\n世界'"), '你好\n世界');
+  assert.equal(parseVariableLiteral('"a\\"b"'), 'a"b');
+  assert.equal(parseVariableLiteral('42'), 42);
+  assert.equal(parseVariableLiteral('-3.5'), -3.5);
+  assert.equal(parseVariableLiteral('true'), true);
+  assert.equal(parseVariableLiteral('null'), null);
+  assert.deepEqual(parseVariableLiteral("['a', 2, true]"), ['a', 2, true]);
+  assert.deepEqual(parseVariableLiteral("{name: '阿振', level: 2}"), { name: '阿振', level: 2 });
+});
+
+test('extractVariableCalls：引号内括号与 // 注释不干扰', () => {
+  const calls = extractVariableCalls(`
+    _.set('世界.時間', '09:15', '09:20'); // 注释 _.add('x', 99)
+    _.add('心之所向.好感度', 5);
+    _.set('狐咲.心聲', 'a(b)c', '新(值)'); // 带括号
+  `);
+  assert.equal(calls.length, 3);
+  assert.equal(calls[0].name, 'set');
+  assert.deepEqual(calls[0].args, ['世界.時間', '09:15', '09:20']);
+  assert.deepEqual(calls[1].args, ['心之所向.好感度', 5]);
+  assert.deepEqual(calls[2].args, ['狐咲.心聲', 'a(b)c', '新(值)']);
+});
+
+test('applyVariableCall：set 取第三参数为最新值，支持 add/insert/remove', () => {
+  const state = { 世界: { 時間: '09:15' }, 心之所向: { 好感度: 200 }, 列表: ['a'], 物品: {} };
+  applyVariableCall(state, { name: 'set', args: ['世界.時間', '09:15', '09:35'] });
+  applyVariableCall(state, { name: 'add', args: ['心之所向.好感度', 5] });
+  applyVariableCall(state, { name: 'insert', args: ['列表', 'b'] });
+  applyVariableCall(state, { name: 'insert', args: ['物品', '鑰匙', 'x'] });
+  applyVariableCall(state, { name: 'remove', args: ['列表', 'a'] });
+  assert.equal(state.世界.時間, '09:35');
+  assert.equal(state.心之所向.好感度, 205);
+  assert.deepEqual(state.列表, ['b']);
+  assert.equal(state.物品.鑰匙, 'x');
+  assert.equal(applyVariableCall(state, { name: 'set', args: ['简单', 'v'] }).简单, 'v');
+});
+
+test('applyUpdateVariableText：兼容直接 set(path,value) 与 stat_data. 前缀', () => {
+  const state = {};
+  applyUpdateVariableText(state, `<UpdateVariable>
+    <Analysis>世界.時間: Yes</Analysis>
+    _.set('stat_data.世界.時間', '09:15', '09:25');
+    _.add('心之所向.好感度', 3);
+  </UpdateVariable>`);
+  assert.equal(state.世界.時間, '09:25');
+  assert.equal(state.心之所向.好感度, 3);
+});
+
+test('collectInitialStatData：读取启用世界书的 [InitVar] 停用条目，忽略停用世界书', () => {
+  const book = {
+    enabled: true,
+    entries: [
+      { name: '[InitVar]', enabled: false, content: JSON.stringify({ 世界: { 時間: '09:15' }, 心之所向: { 好感度: 200 } }) },
+      { name: '[InitVar]', enabled: true, content: JSON.stringify({ 狐咲: { 心聲: '初始' } }) },
+    ],
+  };
+  const disabledBook = { enabled: false, entries: [{ name: '[InitVar]', enabled: true, content: '{"bad":1}' }] };
+  const init = collectInitialStatData([disabledBook, book]);
+  assert.equal(init.世界.時間, '09:15');
+  assert.equal(init.狐咲.心聲, '初始');
+  assert.equal(init.bad, undefined);
+  assert.equal(parseInitVarContent('```json\n{"a":1}\n```').a, 1);
+});
+
+test('buildStatusVariables：合并 InitVar 与多轮 UpdateVariable，得到当前 stat_data', () => {
+  const worldBooks = [{ enabled: true, entries: [{ name: '[InitVar]', enabled: false, content: '{"世界":{"時間":"09:15"},"狐咲":{"當前打扮":"睡衣"},"心之所向":{"好感度":200}}' }] }];
+  const messages = [
+    { role: 'assistant', content: '开场 <StatusPlaceHolderImpl/>' },
+    { role: 'user', content: '继续' },
+    { role: 'assistant', content: `<UpdateVariable>_.set('世界.時間','09:15','09:35'); _.add('心之所向.好感度',5);</UpdateVariable>` },
+  ];
+  const data = buildStatusVariables({ messages, worldBooks, messageId: 'm3' });
+  assert.equal(data.messageId, 'm3');
+  assert.equal(data.stat_data.世界.時間, '09:35');
+  assert.equal(data.stat_data.狐咲.當前打扮, '睡衣');
+  assert.equal(data.stat_data.心之所向.好感度, 205);
+  assert.equal(buildStatusVariables({ messages: [{ role: 'assistant', content: '普通文本' }], worldBooks: [] }), null);
+});
+
+test('卡格式隔离：只有带 <StatusPlaceHolderImpl/> 的卡才识别为变量状态栏卡', () => {
+  assert.equal(usesStatusPlaceholder([{ content: '开场\n<StatusPlaceHolderImpl/>' }]), true);
+  assert.equal(usesStatusPlaceholder([{ content: '▼ NPC状态栏\n```code\n【田中狐咲】\n- 好感A: 52/100\n```' }]), false);
+  assert.equal(usesStatusPlaceholder([{ content: '普通角色卡回复' }]), false);
+});
+
+test('预览清理：去掉 Slate/UpdateVariable/RoundSummary/占位符等元数据标签', () => {
+  const raw = '<Slate>Scene 009</Slate>正文本段<RoundSummary>摘要</RoundSummary><UpdateVariable>_.add("x",1)</UpdateVariable><arpg>选项</arpg><StatusPlaceHolderImpl/>';
+  assert.equal(stripVariableDataTags(raw).replace(/\s+/g, ' ').trim(), '正文本段');
+});
+
+test('源码检查：Markdown 注入 getChatMessages/getCurrentMessageId 与 stat_data，并隐藏 iframe 滚动条', () => {
+  const md = read('src/markdown.jsx');
+  assert.match(md, /window\.getCurrentMessageId/);
+  assert.match(md, /window\.getChatMessages/);
+  assert.match(md, /data:\{stat_data:c\.stat_data/);
+  assert.match(md, /overflow:hidden!important/);
+  assert.match(md, /box-sizing:border-box!important/);
+  assert.match(md, /htmlContextKey/);
+  assert.match(md, /sandbox', 'allow-scripts'/);
+});
+
+test('源码检查：仅在变量卡会话给最新 AI 回复补占位符，不套用到其它角色卡', () => {
+  const app = read('src/App.jsx');
+  assert.match(app, /usesStatusPlaceholder\(current\.messages \|\| \[\]\)/);
+  assert.match(app, /message\.id === latestAssistantId/);
+  assert.match(app, /StatusPlaceHolderImpl/);
+  assert.match(app, /htmlContext=\{statusVars \? \{ messageId: message\.id, stat_data: statusVars\.stat_data \} : null\}/);
+  const sessionModel = read('src/sessionModel.js');
+  assert.match(sessionModel, /stripVariableDataTags/);
+});
+
+for (const [name, fn] of tests) {
+  try {
+    await fn();
+    passed += 1;
+    console.log(`PASS  ${name}`);
+  } catch (error) {
+    console.error(`FAIL  ${name}`);
+    throw error;
+  }
+}
+console.log(`\n${passed} status variable tests passed.`);

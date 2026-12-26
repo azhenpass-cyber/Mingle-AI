@@ -108,7 +108,7 @@ AI 协作
 ### 测试与主要模块
 
 ```powershell
-npm test                 # 39 个脚本全部通过：聊天配图、模型、提示词、导入兼容、appCore、sessionModel、chatMeta、imagePresets、texttools、providerUrl、workflows-extra、workflow-open、security、role-guard、content-pack、worldinfo-extra、prompt-slots、prompt-budget、structured-memory、image-rule、data-root、user-identity、story-state、appearance-archive、worldbook-image、dev-tools、group-core、group-director、group-prompt、group-media、group-private、group-runner、group-modes、group-qq、group-settings、group-ui、first-run、theme-contrast、token-estimate
+npm test                 # 40 个脚本全部通过：聊天配图、模型、提示词、导入兼容、appCore、sessionModel、chatMeta、imagePresets、texttools、providerUrl、workflows-extra、workflow-open、security、role-guard、content-pack、worldinfo-extra、prompt-slots、prompt-budget、structured-memory、image-rule、data-root、user-identity、story-state、appearance-archive、worldbook-image、dev-tools、group-core、group-director、group-prompt、group-media、group-private、group-runner、group-modes、group-qq、group-settings、group-ui、first-run、theme-contrast、token-estimate
 npm run test:data-root   # 16 项数据目录/迁移/ComfyUI 探测纯逻辑测试（无 Electron）
 npm run test:story-state # 27 项剧情阶段判断/规则/解析测试（无 Electron）
 npm run test:appearance-archive # 36 项角色外观档案（种子/解析/合并/约束/无衣物清理）测试（无 Electron）

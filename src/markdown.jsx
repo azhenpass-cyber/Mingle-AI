@@ -54,18 +54,42 @@ function safeParse(content) {
 
 let htmlFrameSeq = 0;
 
-/** 给 html 代码块注入高度上报脚本，父页面据此自动调整 iframe 高度（沙箱内无法直接读取高度）。 */
-function withHeightBridge(source, frameId) {
+function escapeJsonForInlineScript(value) {
+  return JSON.stringify(value ?? null)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
+/** 给 HTML 卡片 iframe 注入 Mingle 上下文桥：状态栏卡常用 getChatMessages / getCurrentMessageId 读取 stat_data。 */
+function buildHtmlContextBridge(context) {
+  const safe = {
+    messageId: String(context?.messageId || ''),
+    stat_data: context?.stat_data && typeof context.stat_data === 'object' && !Array.isArray(context.stat_data) ? context.stat_data : {},
+  };
+  return `<script>(function(){var c=${escapeJsonForInlineScript(safe)};window.__MINGLE_HTML_CONTEXT__=c;window.getCurrentMessageId=function(){return c.messageId||'current';};window.getChatMessages=function(id){var msg={message_id:id||c.messageId||'current',data:{stat_data:c.stat_data||{}}};return Promise.resolve([msg]);};window.getVariables=function(){return c.stat_data||{};};})();<\/script>`;
+}
+
+/** 状态栏 iframe 内部去掉滚动条并统一盒模型，避免卡片出现双滚动条；再注入高度上报脚本。 */
+function withHtmlFrameSetup(source, frameId, context) {
+  let out = String(source ?? '');
+  const headInject = `<style>html,body{overflow:hidden!important}*,*::before,*::after{box-sizing:border-box!important}</style>${buildHtmlContextBridge(context)}`;
+  if (/<head[^>]*>/i.test(out)) out = out.replace(/<head[^>]*>/i, (m) => `${m}${headInject}`);
+  else if (/<html[^>]*>/i.test(out)) out = out.replace(/<html[^>]*>/i, (m) => `${m}<head>${headInject}</head>`);
+  else out = `${headInject}${out}`;
   const bridge = `<script>(function(){var id=${JSON.stringify(frameId)};function send(){try{var doc=document;var h=Math.max(doc.documentElement?doc.documentElement.scrollHeight:0,doc.body?doc.body.scrollHeight:0);parent.postMessage({type:'mingle-html-block-height',id:id,height:h},'*');}catch(e){}}window.addEventListener('load',function(){setTimeout(send,60);});document.addEventListener('DOMContentLoaded',function(){setTimeout(send,80);});setTimeout(send,350);setTimeout(send,900);if(window.ResizeObserver&&document.body){try{new ResizeObserver(send).observe(document.body);}catch(e){}}})();<\/script>`;
-  if (/<\/body\s*>/i.test(source)) return source.replace(/<\/body\s*>/i, `${bridge}</body>`);
-  if (/<\/html\s*>/i.test(source)) return source.replace(/<\/html\s*>/i, `${bridge}</html>`);
-  return `${source}
+  if (/<\/body\s*>/i.test(out)) return out.replace(/<\/body\s*>/i, `${bridge}</body>`);
+  if (/<\/html\s*>/i.test(out)) return out.replace(/<\/html\s*>/i, `${bridge}</html>`);
+  return `${out}
 ${bridge}`;
 }
 
-export function Markdown({ content, renderHtml = true }) {
+export function Markdown({ content, renderHtml = true, htmlContext = null }) {
   const ref = useRef(null);
   const html = useMemo(() => safeParse(content), [content]);
+  const htmlContextKey = useMemo(() => { try { return JSON.stringify(htmlContext ?? null); } catch { return ''; } }, [htmlContext]);
 
   useEffect(() => {
     function onMessage(event) {
@@ -109,7 +133,7 @@ export function Markdown({ content, renderHtml = true }) {
         iframe.setAttribute('loading', 'lazy');
         iframe.setAttribute('referrerpolicy', 'no-referrer');
         iframe.dataset.frameId = frameId;
-        iframe.srcdoc = withHeightBridge(source, frameId);
+        iframe.srcdoc = withHtmlFrameSetup(source, frameId, htmlContext);
         wrap.appendChild(iframe);
         pre.parentNode.insertBefore(wrap, pre);
         pre.remove();
@@ -137,7 +161,8 @@ export function Markdown({ content, renderHtml = true }) {
       wrap.appendChild(pre);
       if (code) { try { hljs.highlightElement(code); } catch { /* 高亮失败时保留纯文本 */ } }
     });
-  }, [html, renderHtml]);
+    // htmlContext 变化（例如新的 <UpdateVariable> 更新了 stat_data）时需要重建 iframe 刷新状态栏。
+  }, [html, renderHtml, htmlContextKey]);
 
   function handleClick(event) {
     const anchor = event.target.closest?.('a');

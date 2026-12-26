@@ -771,7 +771,7 @@ test('App 接线（源码检查）：旧外观前缀停用，档案链路与底�
   assert.match(appSource, /buildChatMessagesWithMeta\([\s\S]*?appearanceArchive/);
   assert.match(appSource, /buildImageFillInstruction\(\{[\s\S]*?appearanceArchive/);
   // 显示与流式：assistant 正文会去掉外观块
-  assert.match(appSource, /stripAppearanceBlock\(rawContent\)/);
+  assert.match(appSource, /stripAppearanceBlock\((?:rawContent|displayRaw)\)/);
   // 图片详情有“角色外观”行
   const dialogsSource = readFileSync(new URL('../src/dialogs.jsx', import.meta.url), 'utf8');
   assert.match(dialogsSource, /角色外观/);

@@ -6,6 +6,7 @@ const WorkflowCenter = lazy(() => import('./workflows.jsx').then((module) => ({ 
 const LibraryCenter = lazy(() => import('./library.jsx').then((module) => ({ default: module.LibraryCenter })));
 const SettingsPage = lazy(() => import('./settings.jsx').then((module) => ({ default: module.SettingsPage })));
 import { applyRegexRules, buildMemoryInfo, normalizeMemory, normalizeRegexImport, normalizeRegexRule } from './texttools.js';
+import { buildStatusVariables, usesStatusPlaceholder } from './statusVariables.js';
 import { Markdown, stripMarkdown } from './markdown.jsx';
 import { buildChatMessagesWithMeta, mergePersonas, normalizePersona, toCharacterCardV2, toCharacterCardV3 } from './characters.js';
 import { buildRoleGuardRetryMessage, detectReasoningIdentityLeak, detectRoleIdentityLeak, isIdentityMetaQuery } from './roleGuard.js';
@@ -377,6 +378,8 @@ export default function App() {
   const lastPluginErrorRef = useRef('');
   const firstRunChatActiveRef = useRef(false);
   const firstRunSessionIdRef = useRef('');
+  // MVU 变量卡状态栏：按会话缓存 stat_data，避免流式每帧重算。
+  const statusVarsCacheRef = useRef({ sessionId: '', key: '', data: null });
   firstRunChatActiveRef.current = firstRunChatActive;
 
   const groupReadMapRef = useRef(groupReadMap);
@@ -6303,10 +6306,38 @@ export default function App() {
     </div>;
   }
 
+  function resolveCurrentStatusData() {
+    if (!current) return null;
+    if (!usesStatusPlaceholder(current.messages || [])) return null;
+    const messages = current.messages || [];
+    if (messages.some((item) => item && item.streaming)) {
+      return statusVarsCacheRef.current.sessionId === current.id ? statusVarsCacheRef.current.data : null;
+    }
+    const last = messages[messages.length - 1];
+    const key = `${current.id}:${messages.length}:${last?.id || ''}:${String(last?.content || '').length}:${state.worldBooks?.length || 0}`;
+    if (statusVarsCacheRef.current.key !== key) {
+      const data = buildStatusVariables({ messages, worldBooks: state.worldBooks || [], messageId: last?.id || '' });
+      statusVarsCacheRef.current = { sessionId: current.id, key, data };
+    }
+    return statusVarsCacheRef.current.data;
+  }
+
   function renderAssistantBody(message) {
     const rawContent = message.content || (message.streaming && !message.reasoning ? '…' : '');
+    const statusVars = resolveCurrentStatusData();
+    const statusMessages = (current?.messages || []).filter((item) => item && item.role === 'assistant' && !item.hidden);
+    const latestAssistantId = statusMessages.length ? statusMessages[statusMessages.length - 1].id : '';
+    // 只对自带 <StatusPlaceHolderImpl/> 格式的卡（如狐狸美母）给最新 AI 回复补状态栏；其它角色卡保持各自格式，不套用。
+    const needsStatusPlaceholder = Boolean(statusVars)
+      && message.role === 'assistant'
+      && message.id === latestAssistantId
+      && !message.streaming
+      && !/<StatusPlaceHolderImpl\s*\/?>/i.test(rawContent);
+    const displayRaw = needsStatusPlaceholder ? `${rawContent}
+
+<StatusPlaceHolderImpl/>` : rawContent;
     // T34：<appearance> 数据块不显示；流式时未闭合块从 <appearance 到结尾隐藏。
-    const { text: content, panels } = extractPresetPanels(stripEmotionTagsForDisplay(stripAppearanceBlock(rawContent)));
+    const { text: content, panels } = extractPresetPanels(stripEmotionTagsForDisplay(stripAppearanceBlock(displayRaw)));
     const { text: bodyContent, options: chatOptions, consumeOptionsPanel } = extractChatOptions(content, panels);
     const segments = splitImageContent(bodyContent, message.streaming);
     const version = message.versions?.[message.versionIndex ?? 0];
@@ -6327,7 +6358,7 @@ export default function App() {
       {segments.map((segment, i) => {
         if (segment.type === 'text') {
           if (!segment.text.trim()) return null;
-          return <Markdown key={`${message.id}-t-${i}`} content={applyRegexRules(segment.text, state.regexRules)} renderHtml={state.settings.renderHtmlBlocks !== false && !message.streaming} />;
+          return <Markdown key={`${message.id}-t-${i}`} content={applyRegexRules(segment.text, state.regexRules)} renderHtml={state.settings.renderHtmlBlocks !== false && !message.streaming} htmlContext={statusVars ? { messageId: message.id, stat_data: statusVars.stat_data } : null} />;
         }
         return renderChatImageBlock(message, i, segment.block, blocks[segment.index]);
       })}
