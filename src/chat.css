@@ -42,6 +42,9 @@
 .md>*:first-child{margin-top:0}
 .md>*:last-child{margin-bottom:0}
 .md p{margin:0 0 9px}
+.md-rp-tag{display:inline-block;margin:0 2px;padding:1px 7px;border:1px solid var(--t-line,#e3e9e6);border-radius:4px;background:var(--t-accent-soft,#eef3f1);color:var(--t-ink,#2f3d41);font-family:var(--p-serif,"Noto Serif SC","Songti SC",serif);font-size:.92em;font-weight:600;line-height:1.55;white-space:nowrap;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+.md-rp-quote{color:var(--p-seal,#2f7f73);font-family:var(--p-serif,"Noto Serif SC","Songti SC",serif);font-weight:500;background:var(--t-surface-2,#f4f8f6);border-radius:3px;padding:0 3px;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+.md-rp-action{color:var(--t-muted-strong,#5f6e69)}
 .md h1,.md h2,.md h3,.md h4{margin:14px 0 8px;font-weight:600;line-height:1.35}
 .md h1{font-size:18px}
 .md h2{font-size:16px}
@@ -213,6 +216,7 @@
 
 /* ============ 聊天内嵌图片 ============ */
 .assistant-body{display:flex;flex-direction:column;gap:10px}
+.message:not(.user) .message-content{padding:12px 15px;border:1px solid var(--t-line,#e3e9e6);border-radius:8px;background:var(--t-surface,#fff)}
 .chat-image-card{margin:0;max-width:400px;border:1px solid #e3ebe7;border-radius:10px;background:#fbfdfc;overflow:hidden;box-shadow:0 2px 10px #253d320d}
 .chat-image-frame{display:block;width:100%;padding:0;border:0;background:#eef2f0;cursor:zoom-in;line-height:0}
 .chat-image-frame img{display:block;width:100%;height:auto;max-height:520px;object-fit:contain;background:#eef2f0}

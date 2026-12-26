@@ -472,6 +472,16 @@ html[data-theme] .message.user .message-content {
   color: var(--t-ink);
   box-shadow: 2px 2px 0 var(--p-hard);
 }
+html[data-theme] .message:not(.user) .message-content {
+  padding: 14px 17px;
+  border: 1px solid var(--t-line);
+  border-radius: 5px;
+  background: var(--t-surface);
+  box-shadow: 3px 3px 0 var(--p-hard);
+}
+html[data-theme] .md-rp-tag { border-color: var(--t-line-strong); background: var(--t-accent-soft); color: var(--t-ink); }
+html[data-theme] .md-rp-quote { color: var(--p-seal); background: var(--t-surface-2); }
+html[data-theme] .md-rp-action { color: var(--t-muted-strong); }
 html[data-theme] .message-meta { gap: 7px; margin-bottom: 6px; }
 html[data-theme] .message-meta b { font-family: var(--p-serif); font-size: 14px; font-weight: 600; color: var(--t-ink); }
 html[data-theme] .message-meta time { font-family: var(--p-mono); font-size: 11px; color: var(--t-muted); }

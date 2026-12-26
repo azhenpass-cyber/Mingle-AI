@@ -86,6 +86,39 @@ function withHtmlFrameSetup(source, frameId, context) {
 ${bridge}`;
 }
 
+const RP_TEXT_RE = /(【[^【】\n]{1,60}】|「[^「」\n]{1,300}」|『[^『』\n]{1,300}』|（[^（）\n]{1,300}）)/g;
+
+/** 软件层美化：把角色扮演正文里的【标签】、引号台词、括号动作包装成可样式化的 span，不改原文内容。 */
+function enhanceRoleplayText(root) {
+  if (!root) return;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  for (const node of nodes) {
+    const text = node.nodeValue || '';
+    if (!text || !/[【「『（]/.test(text)) continue;
+    if (node.parentElement?.closest('pre,code,iframe,script,style,a,button,.md-code,.md-html,.md-rp-tag,.md-rp-quote,.md-rp-action')) continue;
+    RP_TEXT_RE.lastIndex = 0;
+    let match;
+    let last = 0;
+    let changed = false;
+    const fragment = document.createDocumentFragment();
+    while ((match = RP_TEXT_RE.exec(text))) {
+      changed = true;
+      if (match.index > last) fragment.appendChild(document.createTextNode(text.slice(last, match.index)));
+      const token = match[0];
+      const span = document.createElement('span');
+      span.className = token.startsWith('【') ? 'md-rp-tag' : token.startsWith('（') ? 'md-rp-action' : 'md-rp-quote';
+      span.textContent = token;
+      fragment.appendChild(span);
+      last = match.index + token.length;
+    }
+    if (!changed) continue;
+    if (last < text.length) fragment.appendChild(document.createTextNode(text.slice(last)));
+    node.parentNode?.replaceChild(fragment, node);
+  }
+}
+
 export function Markdown({ content, renderHtml = true, htmlContext = null }) {
   const ref = useRef(null);
   const html = useMemo(() => safeParse(content), [content]);
@@ -116,6 +149,7 @@ export function Markdown({ content, renderHtml = true, htmlContext = null }) {
     if (!root) return;
     // 切换 renderHtml 或内容变化时，从原始 sanitized HTML 重建 DOM，避免旧代码块/iframe 包裹残留。
     root.innerHTML = html;
+    enhanceRoleplayText(root);
     root.querySelectorAll('pre').forEach((pre) => {
       if (pre.parentElement?.classList.contains('md-code')) return;
       const code = pre.querySelector('code');

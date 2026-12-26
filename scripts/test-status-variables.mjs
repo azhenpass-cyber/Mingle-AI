@@ -132,6 +132,20 @@ test('源码检查：仅在变量卡会话给最新 AI 回复补占位符，不�
   assert.match(sessionModel, /stripVariableDataTags/);
 });
 
+test('源码检查：角色扮演正文美化（【标签】/“台词”/（动作）与助手背景板）', () => {
+  const md = read('src/markdown.jsx');
+  const css = read('src/chat.css');
+  const paper = read('src/paper.css');
+  assert.match(md, /enhanceRoleplayText\(root\)/);
+  assert.match(md, /md-rp-tag/);
+  assert.match(md, /md-rp-quote/);
+  assert.match(md, /md-rp-action/);
+  assert.match(css, /\.md-rp-tag\{/);
+  assert.match(css, /\.md-rp-quote\{/);
+  assert.match(css, /\.message:not\(\.user\) \.message-content\{/);
+  assert.match(paper, /html\[data-theme\] \.message:not\(\.user\) \.message-content/);
+});
+
 for (const [name, fn] of tests) {
   try {
     await fn();
