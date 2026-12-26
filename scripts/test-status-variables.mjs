@@ -235,6 +235,9 @@ test('源码检查：按角色卡隔离正则/世界书/状态变量（不串卡
   const cardImport = read('src/cardimport.js');
   const scope = read('src/cardScope.js');
   assert.match(app, /migrateCardScopes\(\{ personas: next\.personas/);
+  assert.match(app, /cardWorldbookScopeMigrated/);
+  assert.match(app, /enableBoundWorldBooks\(old\.worldBooks, target\.id\)/);
+  assert.match(app, /if \(personaId\) imported\.enabled = true/);
   assert.match(app, /scopedWorldBooksForPersona\(st\.worldBooks, persona, st\.personas\)/);
   assert.match(app, /scopedWorldBooksForPersona\(stNow\.worldBooks/);
   assert.match(app, /scopedWorldBooksForPersona\(state\.worldBooks \|\| \[\], persona/);

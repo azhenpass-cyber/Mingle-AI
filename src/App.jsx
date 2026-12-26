@@ -1603,6 +1603,11 @@ export default function App() {
         next.worldBooks = scoped.worldBooks;
         next.regexRules = scoped.regexRules;
       }
+      // 一次性迁移：角色卡自带世界书重新自动挂上启用（之后用户手动取消会保留）；共享世界书不动。
+      if (next.settings.cardWorldbookScopeMigrated !== true) {
+        next.worldBooks = next.worldBooks.map((book) => (book && book.personaId ? { ...book, enabled: true } : book));
+        next.settings.cardWorldbookScopeMigrated = true;
+      }
       next.appearanceArchives = normalizeAppearanceArchives(saved.appearanceArchives);
       next.workflows = Array.isArray(saved.workflows) ? saved.workflows.map(normalizeWorkflow) : [];
       // 图片缓存：图片文件已持久化，按提示词索引；重启后先对齐聊天图片块，避免重复生图
@@ -3052,6 +3057,9 @@ export default function App() {
   function updateSession(idToUpdate, change) {
     setState((old) => ({ ...old, sessions: old.sessions.map((item) => (item.id === idToUpdate ? { ...item, ...change, updatedAt: stamp() } : item)) }));
   }
+  function enableBoundWorldBooks(worldBooks, walletPersonaId) {
+    return (worldBooks || []).map((book) => (book && book.personaId && book.personaId === walletPersonaId && book.enabled === false ? { ...book, enabled: true } : book));
+  }
   function newSession(nextPersonaId = personaId, greetingIndex = 0) {
     const personas = stateRef.current.personas || [];
     if (!personas.length) {
@@ -3069,7 +3077,7 @@ export default function App() {
     }
     const defaultPresetId = resolveSessionPreset(stateRef.current.presets, stateRef.current.settings?.defaultPresetId)?.id || DEFAULT_PRESET_ID;
     const session = buildSession(personas, target.id, greetingIndex, stateRef.current.settings?.userName || '你', defaultPresetId);
-    setState((old) => ({ ...old, sessions: [session, ...old.sessions], lastSessionId: session.id }));
+    setState((old) => ({ ...old, worldBooks: enableBoundWorldBooks(old.worldBooks, target.id), sessions: [session, ...old.sessions], lastSessionId: session.id }));
     setSessionId(session.id); setPersonaId(session.personaId); setPersonaPickerOpen(false); goView('chat');
     return true;
   }
@@ -3211,7 +3219,7 @@ export default function App() {
     const defaultPresetId = resolveSessionPreset(stateRef.current.presets, stateRef.current.settings?.defaultPresetId)?.id || DEFAULT_PRESET_ID;
     const base = buildSession(stateRef.current.personas, session.personaId, 0, stateRef.current.settings?.userName || '你', defaultPresetId);
     const next = { ...base, providerId: session.providerId || '', model: session.model || '', presetId: resolveSessionPreset(stateRef.current.presets, session.presetId)?.id || defaultPresetId, temperature: session.temperature ?? null, maxTokens: session.maxTokens ?? null };
-    setState((old) => ({ ...old, sessions: [next, ...old.sessions] }));
+    setState((old) => ({ ...old, worldBooks: enableBoundWorldBooks(old.worldBooks, next.personaId), sessions: [next, ...old.sessions] }));
     setSessionId(next.id); setPersonaId(next.personaId); goView('chat');
     setToast('已开始新聊天。');
   }
