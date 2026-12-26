@@ -274,6 +274,20 @@ test('切换聊天自动切换世界书：当前卡绑定书启用、其它卡�
   assert.match(app, /current\?\.personaId \|\| persona\?\.id/);
 });
 
+test('回归检查：外观/世界书面板/新导入提示词规则/手动勾选不串', () => {
+  const app = read('src/App.jsx');
+  const scope = read('src/cardScope.js');
+  assert.match(app, /按角色卡自动切换/);
+  assert.match(app, /conversationWorldBooks\.map\(/);
+  assert.match(app, /collectCharacterAppearances\(projectionWorldBooks, st\.settings\)/);
+  assert.match(app, /collectCharacterAppearances\(scopedWorldBooksForPersona\(stNow\.worldBooks, personaForArchive/);
+  assert.match(app, /collectCharacterAppearances\(scopedWorldBooksForPersona\(stNow\.worldBooks, streamingPersona/);
+  assert.match(app, /seedAppearanceArchive\(\{ worldBooks: scopedWorldBooksForPersona\(st\.worldBooks, persona/);
+  assert.match(app, /inferPromptOnlyRule\(rule\)/);
+  assert.ok(app.includes("}, [ready, current?.id, current?.personaId, persona?.id]);"), '切换世界书 effect 不应依赖 worldBooks，避免打断用户手动勾选/反复重渲染');
+  assert.match(scope, /export function inferPromptOnlyRule/);
+});
+
 for (const [name, fn] of tests) {
   try {
     await fn();

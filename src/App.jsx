@@ -8,7 +8,7 @@ const SettingsPage = lazy(() => import('./settings.jsx').then((module) => ({ def
 import { applyRegexRules, buildMemoryInfo, normalizeMemory, normalizeRegexImport, normalizeRegexRule } from './texttools.js';
 import { buildStatusVariables, usesStatusPlaceholder } from './statusVariables.js';
 import { simplifyPersona, simplifyWorldBook, simplifyRegexRules } from './chineseConvert.js';
-import { activeWorldBooksForPersona, migrateCardScopes, regexRulesForPersona, scopedWorldBooksForPersona } from './cardScope.js';
+import { activeWorldBooksForPersona, inferPromptOnlyRule, migrateCardScopes, regexRulesForPersona, scopedWorldBooksForPersona } from './cardScope.js';
 import { Markdown, stripMarkdown } from './markdown.jsx';
 import { buildChatMessagesWithMeta, mergePersonas, normalizePersona, toCharacterCardV2, toCharacterCardV3 } from './characters.js';
 import { buildRoleGuardRetryMessage, detectReasoningIdentityLeak, detectRoleIdentityLeak, isIdentityMetaQuery } from './roleGuard.js';
@@ -169,7 +169,7 @@ function buildChatPromptProjection({ st, session, persona, history, draftText, a
     : null;
   const canGenerateImages = Boolean(imageProvider) && (imageProvider.kind !== 'comfyui' || Boolean(imageWorkflow) || Boolean(imageProvider.workflow));
   const chatImageCount = st.settings.chatImageCount ?? 'auto';
-  const imageAppearances = collectCharacterAppearances(st.worldBooks, st.settings);
+  const imageAppearances = collectCharacterAppearances(projectionWorldBooks, st.settings);
   const archivePersona = resolvePersona(st, session);
   const appearanceArchive = archivePersona?.id ? (st.appearanceArchives?.[archivePersona.id] || null) : null;
   const storyContextText = storyContextTextOf(effectiveHistory, 6, 2400);
@@ -1833,7 +1833,7 @@ export default function App() {
     if (!ready || !persona?.id) return;
     const st = stateRef.current;
     const existing = st.appearanceArchives?.[persona.id] || null;
-    const seeded = seedAppearanceArchive({ worldBooks: st.worldBooks, settings: st.settings, existing });
+    const seeded = seedAppearanceArchive({ worldBooks: scopedWorldBooksForPersona(st.worldBooks, persona, st.personas), settings: st.settings, existing });
     const hasCharacters = Object.keys(seeded.characters || {}).length > 0;
     if (!hasCharacters && !existing) return;
     const comparable = (value) => (value ? JSON.stringify({ ...value, updatedAt: '' }) : '');
@@ -1854,7 +1854,7 @@ export default function App() {
       if (nextBooks.every((book, index) => book === worldBooks[index])) return old;
       return { ...old, worldBooks: nextBooks };
     });
-  }, [ready, current?.id, current?.personaId, persona?.id, state.worldBooks]);
+  }, [ready, current?.id, current?.personaId, persona?.id]);
 
   // 输入框高度自适应：默认 38px 单行，随内容增长最高 160px（避免 rows=2 常驻占高）。
   useEffect(() => {
@@ -2614,7 +2614,7 @@ export default function App() {
         const archiveKey = personaForArchive?.id || sessionNow?.personaId || '';
         const archiveBase = archiveKey ? (stNow.appearanceArchives?.[archiveKey] || null) : null;
         const knownNames = [
-          ...collectCharacterAppearances(stNow.worldBooks, stNow.settings),
+          ...collectCharacterAppearances(scopedWorldBooksForPersona(stNow.worldBooks, personaForArchive, stNow.personas), stNow.settings),
           { name: stNow.settings.userName || '你', isUser: true, aliases: ['你', '用户', '主角'] },
         ];
         // T36：只有本轮真的输出了 <appearance> 才更新档案/衣服；过滤/截断/漏块时保留上一轮 present，
@@ -2940,7 +2940,7 @@ export default function App() {
     // 流式内容里还没有完整外观块时，不能把 present 清空；只有解析到本轮外观块才临时合并。
     const streamingArchive = streamingAppearance.entries.length
       ? mergeAppearanceUpdate(streamingArchiveBase, streamingAppearance, [
-        ...collectCharacterAppearances(stNow.worldBooks, stNow.settings),
+        ...collectCharacterAppearances(scopedWorldBooksForPersona(stNow.worldBooks, streamingPersona, stNow.personas), stNow.settings),
         { name: stNow.settings.userName || '你', isUser: true, aliases: ['你', '用户', '主角'] },
       ], { sessionId: current?.id || '' })
       : streamingArchiveBase;
@@ -3440,7 +3440,7 @@ export default function App() {
     return imported;
   }
   function importRegexRulesFromCard(rawCard, personaId = '') {
-    const rules = simplifyRegexRules(normalizeRegexImport(rawCard)).map((rule) => (personaId ? { ...rule, personaId } : rule));
+    const rules = simplifyRegexRules(normalizeRegexImport(rawCard)).map((rule) => ({ ...inferPromptOnlyRule(rule), ...(personaId ? { personaId } : {}) }));
     if (!rules.length) return 0;
     const oldRules = stateRef.current.regexRules || [];
     const keys = new Set(oldRules.map((rule) => `${rule.personaId || ''}\u0000${rule.pattern}\u0000${rule.flags}\u0000${rule.replacement}`));
@@ -4108,7 +4108,7 @@ export default function App() {
         const existingSummary = summaryBlocks.map((block, blockIndex) => `${blockIndex + 1}. ${block.title || '图片'}`).join('；');
         const fillInstruction = buildImageFillInstruction({
           missing: needNow, expected, actual: actual + validBlocks.length,
-          appearances: collectCharacterAppearances(stNow.worldBooks, stNow.settings),
+          appearances: collectCharacterAppearances(scopedWorldBooksForPersona(stNow.worldBooks, personaObj, stNow.personas), stNow.settings),
           promptMode: normalizeImagePromptMode(stNow.settings.imagePromptMode),
           realism: isRealisticWorkflow(fillWorkflow),
           styleExamples: [...existingBlocks, ...validBlocks].map((block) => block.prompt).filter(Boolean),
@@ -4894,7 +4894,7 @@ export default function App() {
       worldBooks = [...worldBooks, wb];
     }
     if (payload?.card && typeof payload.card === 'object') {
-      const rules = (simplifyRegexRules(normalizeRegexImport(payload.card) || [])).map((rule) => ({ ...rule, personaId: targetPersona.id }));
+      const rules = (simplifyRegexRules(normalizeRegexImport(payload.card) || [])).map((rule) => ({ ...inferPromptOnlyRule(rule), personaId: targetPersona.id }));
       if (rules.length) {
         const keys = new Set(regexRules.map((rule) => `${rule.personaId || ''}\u0000${rule.pattern}\u0000${rule.flags}\u0000${rule.replacement}`));
         const fresh = rules.filter((rule) => {
@@ -6349,7 +6349,8 @@ export default function App() {
     }
     const last = messages[messages.length - 1];
     const scopedBooks = scopedWorldBooksForPersona(state.worldBooks || [], persona, state.personas || []);
-    const key = `${current.id}:${persona?.id || ''}:${messages.length}:${last?.id || ''}:${String(last?.content || '').length}:${scopedBooks.length}`;
+    const booksKey = scopedBooks.map((book) => `${book.id}:${book.enabled !== false ? 1 : 0}:${book.updatedAt || ''}`).join(',');
+    const key = `${current.id}:${persona?.id || ''}:${messages.length}:${last?.id || ''}:${String(last?.content || '').length}:${last?.versionIndex ?? 0}:${booksKey}`;
     if (statusVarsCacheRef.current.key !== key) {
       const data = buildStatusVariables({ messages, worldBooks: scopedBooks, messageId: last?.id || '', userName: state.settings.userName || '你', charName: persona?.name || '' });
       statusVarsCacheRef.current = { sessionId: current.id, key, data };
@@ -7162,14 +7163,14 @@ export default function App() {
             <button type="button" className="conversation-setting-link" onClick={() => { closeConversationPanel(); openSettings('presets'); }}>管理预设</button>
           </section>
           <section className="conversation-setting-section">
-            <div className="conversation-setting-label"><BookOpen size={14} /><span>世界书</span><em>全局启用</em></div>
-            {state.worldBooks.length ? <div className="conversation-worldbook-list">
-              {state.worldBooks.map((book) => <label key={book.id} className="conversation-worldbook-row" title={book.name}>
+            <div className="conversation-setting-label"><BookOpen size={14} /><span>世界书</span><em>按角色卡自动切换</em></div>
+            {conversationWorldBooks.length ? <div className="conversation-worldbook-list">
+              {conversationWorldBooks.map((book) => <label key={book.id} className="conversation-worldbook-row" title={book.name}>
                 <input type="checkbox" checked={book.enabled !== false} onChange={(event) => toggleWorldBookEnabled(book.id, event.target.checked)} />
                 <span>{book.name}</span>
-                <small>{book.entries?.length || 0} 条</small>
+                <small>{book.personaId ? '本卡绑定' : '共享'} · {book.entries?.length || 0} 条</small>
               </label>)}
-            </div> : <p className="conversation-empty">还没有世界书。</p>}
+            </div> : <p className="conversation-empty">当前角色卡没有绑定世界书，可在「管理世界书」里导入或启用共享世界书。</p>}
             <button type="button" className="conversation-setting-link" onClick={() => { closeConversationPanel(); openSettings('worldbooks'); }}>管理世界书</button>
           </section>
           <section className="conversation-setting-section">

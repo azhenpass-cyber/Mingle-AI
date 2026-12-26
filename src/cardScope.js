@@ -128,7 +128,7 @@ function inferRegexOwnerId(rule, personas, worldBooks) {
   return bestScore > 0 && !tied ? bestId : '';
 }
 
-function inferPromptOnlyRule(rule) {
+export function inferPromptOnlyRule(rule) {
   if (!rule || typeof rule !== 'object') return rule;
   if (rule.promptOnly === true ? rule.markdownOnly !== true : false) return rule;
   const name = String(rule.name || '');
