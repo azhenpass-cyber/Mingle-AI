@@ -130,7 +130,7 @@ test('源码检查：仅在变量卡会话给最新 AI 回复补占位符，不�
   assert.match(app, /usesStatusPlaceholder\(current\.messages \|\| \[\]\)/);
   assert.match(app, /message\.id === latestAssistantId/);
   assert.match(app, /StatusPlaceHolderImpl/);
-  assert.match(app, /htmlContext=\{statusVars \? \{ messageId: message\.id, stat_data: statusVars\.stat_data \} : null\}/);
+  assert.match(app, /htmlContext=\{\{ messageId: message\.id, message: rawContent, stat_data: statusVars\?\.stat_data \|\| null/);
   const sessionModel = read('src/sessionModel.js');
   assert.match(sessionModel, /stripVariableDataTags/);
 });
@@ -241,7 +241,7 @@ test('源码检查：按角色卡隔离正则/世界书/状态变量（不串卡
   assert.match(app, /scopedWorldBooksForPersona\(st\.worldBooks, persona, st\.personas\)/);
   assert.match(app, /scopedWorldBooksForPersona\(stNow\.worldBooks/);
   assert.match(app, /scopedWorldBooksForPersona\(state\.worldBooks \|\| \[\], persona/);
-  assert.match(app, /applyRegexRules\(segment\.text, regexRulesForPersona\(state\.regexRules, persona\?\.id\)\)/);
+  assert.match(app, /applyRegexRules\(segment\.text, personaRegexRules\)/);
   assert.match(app, /function importRegexRulesFromCard\(rawCard, personaId = ''\)/);
   assert.match(app, /function importWorldBook\(raw, filename = '', personaId = ''\)/);
   assert.match(characters, /onImportWorldBook\(worldBook, '', imported\?\.id\)/);
@@ -286,6 +286,22 @@ test('回归检查：外观/世界书面板/新导入提示词规则/手动勾�
   assert.match(app, /inferPromptOnlyRule\(rule\)/);
   assert.ok(app.includes("}, [ready, current?.id, current?.personaId, persona?.id]);"), '切换世界书 effect 不应依赖 worldBooks，避免打断用户手动勾选/反复重渲染');
   assert.match(scope, /export function inferPromptOnlyRule/);
+});
+
+test('回归检查：```text 包裹的完整 HTML 文档也能渲染，并注入原文消息与世界书接口', () => {
+  const md = read('src/markdown.jsx');
+  const app = read('src/App.jsx');
+  assert.match(md, /function looksLikeHtmlDocument/);
+  assert.match(md, /looksLikeHtmlDocument\(source\)/);
+  assert.match(md, /message:c\.message\|\|''/);
+  assert.match(md, /window\.getWorldbook=function/);
+  assert.match(md, /window\.getCharWorldbookNames=function/);
+  assert.match(md, /return \[msg\];/, 'getChatMessages 需同步返回数组：兼容同步读取和 await 两种写法');
+  assert.match(app, /htmlNeedsWorldbooks/);
+  assert.match(app, /htmlContext=\{\{ messageId: message\.id, message: rawContent, stat_data/);
+  assert.match(app, /Number\(Boolean\(b\.personaId\)\) - Number\(Boolean\(a\.personaId\)\)/, '世界书桥接应把本卡绑定书排在共享书前面作为主世界书');
+  // 预览清理 maintext / Status_block
+  assert.equal(stripVariableDataTags('<maintext>正文<Status_block>YAML</Status_block></maintext>尾').replace(/\s+/g, ' ').trim(), '正文 尾');
 });
 
 for (const [name, fn] of tests) {

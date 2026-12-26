@@ -54,6 +54,13 @@ function safeParse(content) {
 
 let htmlFrameSeq = 0;
 
+function looksLikeHtmlDocument(source) {
+  const trimmed = String(source ?? '').replace(/^﻿/, '').trim();
+  if (!trimmed) return false;
+  const stripped = trimmed.replace(/^(?:<!--[\s\S]*?-->\s*)+/, '');
+  return /^<!doctype\s+html/i.test(stripped) || /^<html[\s>]/i.test(stripped) || /^<body[\s>]/i.test(stripped);
+}
+
 function escapeJsonForInlineScript(value) {
   return JSON.stringify(value ?? null)
     .replace(/</g, '\\u003c')
@@ -67,9 +74,11 @@ function escapeJsonForInlineScript(value) {
 function buildHtmlContextBridge(context) {
   const safe = {
     messageId: String(context?.messageId || ''),
+    message: String(context?.message || ''),
     stat_data: context?.stat_data && typeof context.stat_data === 'object' && !Array.isArray(context.stat_data) ? context.stat_data : {},
+    worldbooks: Array.isArray(context?.worldbooks) ? context.worldbooks : [],
   };
-  return `<script>(function(){var c=${escapeJsonForInlineScript(safe)};window.__MINGLE_HTML_CONTEXT__=c;window.getCurrentMessageId=function(){return c.messageId||'current';};window.getChatMessages=function(id){var msg={message_id:id||c.messageId||'current',data:{stat_data:c.stat_data||{}}};return Promise.resolve([msg]);};window.getVariables=function(){return c.stat_data||{};};})();<\/script>`;
+  return `<script>(function(){var c=${escapeJsonForInlineScript(safe)};window.__MINGLE_HTML_CONTEXT__=c;window.getCurrentMessageId=function(){return c.messageId||'current';};window.getLastMessageId=function(){return c.messageId||'current';};window.getChatMessages=function(id){var msg={message_id:id||c.messageId||'current',message:c.message||'',data:{stat_data:c.stat_data||{}}};return [msg];};window.getVariables=function(){return c.stat_data||{};};window.getCharWorldbookNames=function(){var primary=c.worldbooks[0]?c.worldbooks[0].name:'';return {primary:primary,secondary:c.worldbooks.slice(1).map(function(b){return b.name;})};};window.getWorldbook=function(name){var book=c.worldbooks.find(function(b){return b.name===name;})||c.worldbooks[0];return Promise.resolve(book?book.entries:[]);};})();<\/script>`;
 }
 
 /** 状态栏 iframe 内部去掉滚动条并统一盒模型，避免卡片出现双滚动条；再注入高度上报脚本。 */
@@ -122,7 +131,13 @@ function enhanceRoleplayText(root) {
 export function Markdown({ content, renderHtml = true, htmlContext = null }) {
   const ref = useRef(null);
   const html = useMemo(() => safeParse(content), [content]);
-  const htmlContextKey = useMemo(() => { try { return JSON.stringify(htmlContext ?? null); } catch { return ''; } }, [htmlContext]);
+  const includeWorldbooks = /getWorldbook\s*\(/.test(String(content || ''));
+  const htmlContextKey = useMemo(() => {
+    try {
+      if (!htmlContext) return '';
+      return JSON.stringify({ ...htmlContext, worldbooks: includeWorldbooks ? htmlContext.worldbooks : [] });
+    } catch { return ''; }
+  }, [htmlContext, includeWorldbooks]);
 
   useEffect(() => {
     function onMessage(event) {
@@ -154,9 +169,9 @@ export function Markdown({ content, renderHtml = true, htmlContext = null }) {
       if (pre.parentElement?.classList.contains('md-code')) return;
       const code = pre.querySelector('code');
       const lang = (code?.className.match(/language-([\w+-]+)/) || [])[1] || 'code';
-      // 正则/状态栏常输出 ```html 代码块：按 html 渲染到隔离沙箱 iframe，而不是当纯代码显示。
-      if (renderHtml && /^(html|htm)$/i.test(lang)) {
-        const source = (code ? code.textContent : pre.textContent) || '';
+      const source = (code ? code.textContent : pre.textContent) || '';
+      // 正则/状态栏常输出 ```html 或 ```text 包裹的完整 HTML 文档：按 html 渲染到隔离沙箱 iframe，而不是当纯代码显示。
+      if (renderHtml && (/^(html|htm)$/i.test(lang) || looksLikeHtmlDocument(source))) {
         const frameId = `md-html-${++htmlFrameSeq}`;
         const wrap = document.createElement('div');
         wrap.className = 'md-html';
@@ -167,7 +182,8 @@ export function Markdown({ content, renderHtml = true, htmlContext = null }) {
         iframe.setAttribute('loading', 'lazy');
         iframe.setAttribute('referrerpolicy', 'no-referrer');
         iframe.dataset.frameId = frameId;
-        iframe.srcdoc = withHtmlFrameSetup(source, frameId, htmlContext);
+        const frameContext = htmlContext ? (includeWorldbooks ? htmlContext : { ...htmlContext, worldbooks: [] }) : null;
+        iframe.srcdoc = withHtmlFrameSetup(source, frameId, frameContext);
         wrap.appendChild(iframe);
         pre.parentNode.insertBefore(wrap, pre);
         pre.remove();

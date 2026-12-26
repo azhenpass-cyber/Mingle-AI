@@ -406,6 +406,15 @@ export default function App() {
   const persona = state.personas.find((item) => item.id === (current?.personaId || personaId)) || state.personas[0] || null;
   // 世界书按角色卡隔离：只显示/使用当前角色卡绑定世界书与共享世界书，避免上一张卡的世界书串进来。
   const conversationWorldBooks = scopedWorldBooksForPersona(state.worldBooks || [], persona, state.personas || []);
+  const personaRegexRules = regexRulesForPersona(state.regexRules, persona?.id);
+  // 部分卡片（如“一体式美化状态栏/剧情推进”）的 HTML 脚本会读取原始消息内容与当前角色世界书。
+  const htmlNeedsWorldbooks = personaRegexRules.some((rule) => /getWorldbook\s*\(/.test(String(rule.replacement || '')));
+  const htmlWorldBookContext = htmlNeedsWorldbooks
+    ? [...conversationWorldBooks].sort((a, b) => Number(Boolean(b.personaId)) - Number(Boolean(a.personaId))).map((book) => ({
+      name: book.name || '',
+      entries: (book.entries || []).map((entry) => ({ name: entry.name || entry.comment || '', content: entry.content || '', enabled: entry.enabled !== false })),
+    }))
+    : [];
   const activeProvider = resolveChatProvider(state, current);
   const activeImageProvider = resolveImageProvider(state);
 
@@ -6394,7 +6403,7 @@ export default function App() {
       {segments.map((segment, i) => {
         if (segment.type === 'text') {
           if (!segment.text.trim()) return null;
-          return <Markdown key={`${message.id}-t-${i}`} content={applyRegexRules(segment.text, regexRulesForPersona(state.regexRules, persona?.id))} renderHtml={state.settings.renderHtmlBlocks !== false && !message.streaming} htmlContext={statusVars ? { messageId: message.id, stat_data: statusVars.stat_data } : null} />;
+          return <Markdown key={`${message.id}-t-${i}`} content={applyRegexRules(segment.text, personaRegexRules)} renderHtml={state.settings.renderHtmlBlocks !== false && !message.streaming} htmlContext={{ messageId: message.id, message: rawContent, stat_data: statusVars?.stat_data || null, worldbooks: htmlWorldBookContext }} />;
         }
         return renderChatImageBlock(message, i, segment.block, blocks[segment.index]);
       })}
@@ -6418,7 +6427,7 @@ export default function App() {
       {showLatestPanels && <div className="msg-preset-panels">
         {visiblePanels.map((panel, index) => <details className="msg-preset-panel" key={`${message.id}-panel-${index}`}>
           <summary>{panel.title}{panel.partial ? '（未完成）' : ''}</summary>
-          <div className="msg-preset-panel-body">{applyRegexRules(panel.body, regexRulesForPersona(state.regexRules, persona?.id))}</div>
+          <div className="msg-preset-panel-body">{applyRegexRules(panel.body, personaRegexRules)}</div>
         </details>)}
       </div>}
       {showInlineContinue && <div className="inline-continue-row">

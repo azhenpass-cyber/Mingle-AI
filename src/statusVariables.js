@@ -380,6 +380,8 @@ export function usesStatusPlaceholder(messages, persona) {
 /** 预览/摘要用：去掉状态卡、场景数据块、变量更新等元数据标签。 */
 export function stripVariableDataTags(text) {
   return String(text ?? '')
+    .replace(/<Status_block>[\s\S]*?<\/Status_block>/gi, ' ')
+    .replace(/<\/?maintext[^>]*>/gi, ' ')
     .replace(/<UpdateVariable>[\s\S]*?<\/UpdateVariable>/gi, ' ')
     .replace(/<Analysis>[\s\S]*?<\/Analysis>/gi, ' ')
     .replace(/<RoundSummary>[\s\S]*?<\/RoundSummary>/gi, ' ')
