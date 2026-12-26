@@ -16,6 +16,7 @@ import {
 import { toSimplifiedChinese, simplifyDeep, simplifyPersona, simplifyWorldBook, simplifyRegexRule, simplifyRegexRules } from '../src/chineseConvert.js';
 import { migrateCardScopes, regexRulesForPersona, scopedWorldBooksForPersona, inferWorldBookOwnerId, activeWorldBooksForPersona } from '../src/cardScope.js';
 import { applyRegexRules } from '../src/texttools.js';
+import { replaceExternalLibsOffline, needsOfflineLibReplace } from '../src/offlineAssets.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
@@ -302,6 +303,29 @@ test('回归检查：```text 包裹的完整 HTML 文档也能渲染，并注入
   assert.match(app, /Number\(Boolean\(b\.personaId\)\) - Number\(Boolean\(a\.personaId\)\)/, '世界书桥接应把本卡绑定书排在共享书前面作为主世界书');
   // 预览清理 maintext / Status_block
   assert.equal(stripVariableDataTags('<maintext>正文<Status_block>YAML</Status_block></maintext>尾').replace(/\s+/g, ' ').trim(), '正文 尾');
+});
+
+test('离线库替换：卡片 HTML 的 Tailwind/js-yaml/jQuery/FontAwesome CDN 全部替换为本地内联', () => {
+  const html = `<html><head>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdn.jsdelivr.net/npm/font-awesome@4.7.0/css/font-awesome.min.css" rel="stylesheet" />
+    <script src="https://cdn.jsdelivr.net/npm/js-yaml@4.1.0/dist/js-yaml.min.js"></script>
+    <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+  </head><body></body></html>`;
+  assert.equal(needsOfflineLibReplace(html), true);
+  const libs = { tailwind: '/*TW*/', yaml: '/*YAML*/', jquery: '/*JQ*/', fontawesome: '/*FA*/' };
+  const out = replaceExternalLibsOffline(html, libs);
+  assert.equal(/cdn\.tailwindcss\.com|jsdelivr\.net|code\.jquery\.com/i.test(out), false);
+  assert.ok(out.includes('<script>/*TW*/</script>'));
+  assert.ok(out.includes('<script>/*YAML*/</script>'));
+  assert.ok(out.includes('<script>/*JQ*/</script>'));
+  assert.ok(out.includes('<style>/*FA*/</style>'));
+  const faCss = read('src/vendor/font-awesome.offline.css.txt');
+  assert.equal(/url\((?!"?data:)/i.test(faCss), false, 'FontAwesome CSS 不应再引用外部字体 URL');
+  assert.ok(faCss.includes('data:font/woff2;base64,'));
+  const md = read('src/markdown.jsx');
+  assert.match(md, /needsOfflineLibReplace\(source\)/);
+  assert.match(md, /replaceExternalLibsOffline\(source, libs\)/);
 });
 
 for (const [name, fn] of tests) {

@@ -429,7 +429,7 @@ test('security: 正则 HTML 代码块使用最小沙箱 iframe，不授予 same-
     assert.equal(markdownSource.includes(forbidden), false, `不应授予 iframe 权限：${forbidden}`);
   }
   assert.ok(markdownSource.includes("iframe.setAttribute('referrerpolicy', 'no-referrer')"));
-  assert.ok(markdownSource.includes('iframe.srcdoc = withHtmlFrameSetup(source, frameId, frameContext)'));
+  assert.ok(markdownSource.includes('iframe.srcdoc = withHtmlFrameSetup(htmlSource, frameId, frameContext)'));
   assert.ok(markdownSource.includes('frame.contentWindow === event.source'), 'postMessage 高度上报必须校验来源 iframe');
   assert.ok(markdownSource.includes('frame.dataset.frameId === data.id'), 'postMessage 高度上报必须校验 frame id');
   assert.ok(markdownSource.includes('Math.min(1200, Math.max(36, Math.ceil(height)))'), 'height 上报必须限幅');

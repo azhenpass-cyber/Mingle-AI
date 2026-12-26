@@ -1,0 +1,8 @@
+Offline vendor assets used to replace CDN references inside character-card HTML panels.
+
+- tailwind.browser.txt: Tailwind CSS Play CDN (browser build), https://cdn.tailwindcss.com (MIT License)
+- js-yaml.min.txt: js-yaml 4.1.0, https://cdn.jsdelivr.net/npm/js-yaml@4.1.0/dist/js-yaml.min.js (MIT License)
+- jquery.min.txt: jQuery 3.6.0, https://code.jquery.com/jquery-3.6.0.min.js (MIT License)
+- font-awesome.offline.css.txt: Font Awesome 4.7.0 CSS with embedded woff2 font, https://cdn.jsdelivr.net/npm/font-awesome@4.7.0/ (SIL OFL 1.1 fonts / MIT CSS)
+
+These files are bundled locally so HTML panels do not depend on network/CDN availability.

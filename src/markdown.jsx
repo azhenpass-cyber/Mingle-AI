@@ -20,6 +20,7 @@ import rust from 'highlight.js/lib/languages/rust';
 import php from 'highlight.js/lib/languages/php';
 import diff from 'highlight.js/lib/languages/diff';
 import 'highlight.js/styles/github.css';
+import { loadOfflineLibs, needsOfflineLibReplace, replaceExternalLibsOffline } from './offlineAssets.js';
 
 // 只注册常用语言，避免把 highlight.js 全量 190+ 语言打进主包（可减小主 JS 约 half）
 hljs.registerLanguage('javascript', javascript);
@@ -58,7 +59,7 @@ function looksLikeHtmlDocument(source) {
   const trimmed = String(source ?? '').replace(/^﻿/, '').trim();
   if (!trimmed) return false;
   const stripped = trimmed.replace(/^(?:<!--[\s\S]*?-->\s*)+/, '');
-  return /^<!doctype\s+html/i.test(stripped) || /^<html[\s>]/i.test(stripped) || /^<body[\s>]/i.test(stripped);
+  return /^<!doctype\s+html\b/i.test(stripped) || /^<html[\s>]/i.test(stripped) || /^<body[\s>]/i.test(stripped);
 }
 
 function escapeJsonForInlineScript(value) {
@@ -161,7 +162,8 @@ export function Markdown({ content, renderHtml = true, htmlContext = null }) {
 
   useEffect(() => {
     const root = ref.current;
-    if (!root) return;
+    if (!root) return undefined;
+    let cancelled = false;
     // 切换 renderHtml 或内容变化时，从原始 sanitized HTML 重建 DOM，避免旧代码块/iframe 包裹残留。
     root.innerHTML = html;
     enhanceRoleplayText(root);
@@ -183,10 +185,20 @@ export function Markdown({ content, renderHtml = true, htmlContext = null }) {
         iframe.setAttribute('referrerpolicy', 'no-referrer');
         iframe.dataset.frameId = frameId;
         const frameContext = htmlContext ? (includeWorldbooks ? htmlContext : { ...htmlContext, worldbooks: [] }) : null;
-        iframe.srcdoc = withHtmlFrameSetup(source, frameId, frameContext);
+        const finishFrame = (htmlSource) => {
+          if (cancelled || !iframe.isConnected) return;
+          iframe.srcdoc = withHtmlFrameSetup(htmlSource, frameId, frameContext);
+        };
         wrap.appendChild(iframe);
         pre.parentNode.insertBefore(wrap, pre);
         pre.remove();
+        if (needsOfflineLibReplace(source)) {
+          loadOfflineLibs()
+            .then((libs) => finishFrame(replaceExternalLibsOffline(source, libs)))
+            .catch(() => finishFrame(source));
+        } else {
+          finishFrame(source);
+        }
         return;
       }
       const wrap = document.createElement('div');
@@ -211,6 +223,7 @@ export function Markdown({ content, renderHtml = true, htmlContext = null }) {
       wrap.appendChild(pre);
       if (code) { try { hljs.highlightElement(code); } catch { /* 高亮失败时保留纯文本 */ } }
     });
+    return () => { cancelled = true; };
     // htmlContext 变化（例如新的 <UpdateVariable> 更新了 stat_data）时需要重建 iframe 刷新状态栏。
   }, [html, renderHtml, htmlContextKey]);
 
