@@ -1428,7 +1428,7 @@ function memberAliasEntries(members) {
       for (const alias of member.aliases) add(alias, memberId);
     }
   }
-  // 长别名优先，避免 @秦书 抢先匹配 @秦书瑶。
+  // 长别名优先，避免 @秦书 抢先匹配 @示例角色。
   entries.sort((left, right) => right.alias.length - left.alias.length || left.alias.localeCompare(right.alias));
   return entries;
 }

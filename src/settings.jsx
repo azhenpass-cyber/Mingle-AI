@@ -1428,7 +1428,7 @@ function IdentitySection({ settings, onUpdateSettings, onToast, onDirtyChange })
         </div>
       </div>
       <label className="st-field">用户描述
-        <textarea rows={4} maxLength={2000} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="例如：阿振，男，20 岁，大学生；黑色短发，常穿深色连帽外套；性格沉稳、话不多。" />
+        <textarea rows={4} maxLength={2000} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="例如：示例用户，男，20 岁，大学生；黑色短发，常穿深色连帽外套；性格沉稳、话不多。" />
         <small>AI 每次都会读到，最高优先级；建议写清性别/年龄/身份/外貌/服装/性格。与预设或世界书冲突时以这里为准；留空则不注入。{description.length}/2000</small>
       </label>
       <label className="st-field">用户外观标签

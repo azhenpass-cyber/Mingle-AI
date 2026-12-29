@@ -227,7 +227,7 @@ function emptyEntry(name, isUser = false) {
     faceless: false,
     eyes: '', face: '', hair: '', body: '', clothing: '', accessories: '', marks: '',
     gender: '',
-    // 内部元数据：世界书关键词里的别名（如「书瑶」→「秦书瑶」），用于解析 characters / 外观块里的别名。
+    // 内部元数据：世界书关键词里的别名（如「书瑶」→「示例角色」），用于解析 characters / 外观块里的别名。
     aliases: [],
     source: 'worldbook',
     updatedAt: '',
@@ -541,7 +541,7 @@ export function parseAppearanceBlock(text) {
           continue;
         }
         if (!value) {
-          // 「秦书瑶：」视为角色名标题
+          // 「示例角色：」视为角色名标题
           currentName = nameCandidate;
           ensureEntry(nameCandidate);
           continue;
@@ -549,7 +549,7 @@ export function parseAppearanceBlock(text) {
         // 未知字段（带值）：忽略
         continue;
       }
-      // 没有冒号的单独一行：短名字标题（如「秦书瑶」）
+      // 没有冒号的单独一行：短名字标题（如「示例角色」）
       const bare = cleanName(line);
       if (bare && bare.length <= 24 && !/\s/.test(bare) && !IGNORED_LABELS.has(bare.toLowerCase()) && !CLOTHING_TEST_RE.test(bare) && !/^[<{[]/.test(bare)) {
         currentName = bare;

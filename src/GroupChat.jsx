@@ -1056,7 +1056,7 @@ function GroupEditorModal({
                     ref={nameRef}
                     value={name}
                     maxLength={MAX_GROUP_NAME_CHARS}
-                    placeholder="例如：星澄学园·宿舍夜谈"
+                    placeholder="例如：示例学园·宿舍夜谈"
                     onChange={(event) => { setName(event.target.value); if (error) setError(''); }}
                   />
                 </label>
@@ -2785,7 +2785,7 @@ export default function GroupChat({
     const member = membersById.get(message.senderId);
     const persona = member ? personaById.get(member.personaId) : null;
     const senderName = message.senderName || member?.name || persona?.name || 'AI';
-    // 单张角色卡/自动识别成员共享 GM 卡：消息头不再显示“角色卡：星澄学园”，避免误以为成员是这张卡。
+    // 单张角色卡/自动识别成员共享 GM 卡：消息头不再显示“角色卡：示例学园”，避免误以为成员是这张卡。
     const showRoleCard = Boolean(persona?.name)
       && persona.name !== senderName
       && !sharedCardMode

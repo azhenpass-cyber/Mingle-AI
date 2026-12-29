@@ -33,7 +33,7 @@ function uniqueList(list) {
 
 function characterNameOf(entry) {
   const raw = textOf(entry?.name);
-  // 世界书条目常命名为「NPC｜林兰馨｜核心卡（完整）」，取中间的角色名作为展示名
+  // 世界书条目常命名为「NPC｜示例角色｜核心卡（完整）」，取中间的角色名作为展示名
   const parts = raw.split(/[｜|]/).map((part) => part.trim()).filter(Boolean);
   if (parts.length >= 2) return parts[1];
   return raw || textOf((Array.isArray(entry?.keywords) ? entry.keywords : [])[0]) || '角色';
